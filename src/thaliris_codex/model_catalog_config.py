@@ -5,7 +5,6 @@ The exporter must exclude this override and establish freshness independently.
 """
 from __future__ import annotations
 
-from copy import deepcopy
 import hashlib
 import inspect
 import json
@@ -17,13 +16,27 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 
-from . import wait_guidance_config as field
+from . import catalog_instruction_bytes, wait_guidance_config as field
 
 KEY = "model_catalog_json"
 RECORD_KEY = "native_model_catalog"
 NAME = "thaliris-model-catalog.json"
 MARKER = "# thaliris:model-catalog\n"
 TARGET = "- Avoid performing blocking sleep or wait calls longer than 60 seconds, as they may prevent you from communicating with the user for their duration."
+_COMMENTARY_HEADING = "## Intermediate commentary"
+_TOOL_PREAMBLE = "If the user's request requires calling tools, start with a message in the `commentary` channel. "
+_COMMUNICATION = "Prefer sending consistent, frequent communication to the user during your turn. "
+_LONG_WAIT = (
+    "When the user asks you to wait or monitor through completion or if it's needed for a longer horizon task, "
+    "you can sleep for as long as is required (generally 60 seconds by default) between checks."
+)
+_CADENCE = ", and should not be left without a commentary update for more than 60 seconds during ongoing work"
+_DEFAULT_INTERVAL = " (generally 60 seconds by default)"
+_COMMENTARY_CLAUSES = {
+    _TOOL_PREAMBLE + "The user appreciates consistent, frequent communication during your turn" + _CADENCE + ".": _CADENCE,
+    _TOOL_PREAMBLE + _COMMUNICATION + _LONG_WAIT: _DEFAULT_INTERVAL,
+    _TOOL_PREAMBLE + _COMMUNICATION + "You don’t need to send updates while nothing has changed. " + _LONG_WAIT: _DEFAULT_INTERVAL,
+}
 _CLI_VERSION_PATTERN = re.compile(
     r"^codex-cli (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -94,10 +107,11 @@ def reuse_contract(source: str, evidence: dict) -> dict | None:
     if not isinstance(cli_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", cli_sha):
         return None
     try:
-        implementation = inspect.getsource(patch_catalog)
+        implementation = [inspect.getsource(fn) for fn in (patch_catalog, _instruction_spans, catalog_instruction_bytes)]
     except (OSError, TypeError):
         return None
-    transformation = {"format": "exact-target-line-v1", "target": TARGET,
+    transformation = {"format": "scoped-instruction-spans-v2", "target": TARGET,
+                      "commentary_heading": _COMMENTARY_HEADING, "commentary_clauses": _COMMENTARY_CLAUSES,
                       "contexts": _KNOWN_TARGET_CONTEXT,
                       "implementation": implementation}
     profile = _MODEL_PROFILES[source]
@@ -168,9 +182,59 @@ def status(name: str, *, changed: bool = False, **facts) -> dict:
             "online_freshness": "UNKNOWN", **facts}
 
 
+def _instruction_spans(value, *, known_context, known_absent, require_target):
+    """Identify the legacy whole line and the observed clauses in their official section."""
+    lines = value.splitlines(keepends=True)
+    occurrences = value.count(TARGET)
+    if known_absent and occurrences:
+        return [], "KNOWN_ABSENT_MODEL_CHANGED"
+    if occurrences > 1:
+        return [], "TARGET_MULTIPLE_MATCHES"
+    if require_target and not known_absent and not occurrences:
+        return [], "TARGET_ABSENT_UNEXPECTED"
+
+    spans = []
+    offset = 0
+    section = ""
+    fence = ""
+    saw_target = saw_commentary = False
+    for index, line in enumerate(lines):
+        text = line.rstrip("\r\n")
+        delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", text)
+        if fence or delimiter:
+            if not fence:
+                fence = delimiter[1]
+            elif delimiter and delimiter[1].startswith(fence) and not delimiter[2].strip():
+                fence = ""
+            offset += len(line)
+            continue
+        if text.startswith("#"):
+            section = text
+        if text == TARGET:
+            if known_context:
+                neighbors = (lines[index - 1].rstrip("\r\n") if index else None,
+                             lines[index + 1].rstrip("\r\n") if index + 1 < len(lines) else None)
+                if neighbors != known_context:
+                    return [], "TARGET_LOCATION_CHANGED"
+            saw_target = True
+            spans.append((offset, offset + len(line)))
+        elif section == _COMMENTARY_HEADING and (clause := _COMMENTARY_CLAUSES.get(text)):
+            if known_absent:
+                return [], "KNOWN_ABSENT_MODEL_CHANGED"
+            if saw_commentary:
+                return [], "TARGET_MULTIPLE_MATCHES"
+            saw_commentary = True
+            left = offset + text.index(clause)
+            spans.append((left, left + len(clause)))
+        offset += len(line)
+    if occurrences and not saw_target:
+        return [], "TARGET_CHANGED_OR_EMBEDDED"
+    return spans, None
+
+
 def patch_catalog(raw: bytes, *, cli_version: str | None = None,
                   source: str | None = None) -> tuple[bytes | None, dict]:
-    """Remove the target only from compatible model templates.
+    """Remove observed wait policies only in catalog-supplied instruction fields.
 
     The source-specific model roster and adjacent target lines form the
     compatibility contract. CLI version strings are recorded as provenance,
@@ -184,7 +248,6 @@ def patch_catalog(raw: bytes, *, cli_version: str | None = None,
         return None, status("CATALOG_JSON_UNSUPPORTED", error=str(exc))
     if not isinstance(catalog, dict) or not isinstance(catalog.get("models"), list) or not catalog["models"]:
         return None, status("CATALOG_SCHEMA_UNSUPPORTED")
-    patched = deepcopy(catalog)
     count = 0
     profile = None
     if source is not None:
@@ -197,7 +260,9 @@ def patch_catalog(raw: bytes, *, cli_version: str | None = None,
     known_matched = profile["matched"] if profile else frozenset()
     seen_slugs: set[str] = set()
     template_statuses = {"EXACT_MATCH": 0, "KNOWN_ABSENT": 0}
-    for model in patched["models"]:
+    edits = {}
+    base_count = 0
+    for index, model in enumerate(catalog["models"]):
         if not isinstance(model, dict):
             return None, status("MODEL_SCHEMA_UNSUPPORTED")
         slug = model.get("slug")
@@ -207,43 +272,41 @@ def patch_catalog(raw: bytes, *, cli_version: str | None = None,
             return None, status("DUPLICATE_MODEL_IDENTITY", model_slug=slug)
         seen_slugs.add(slug)
         messages = model.get("model_messages")
-        if not isinstance(messages, dict) or "instructions_template" not in messages:
+        if messages is not None and not isinstance(messages, dict):
             return None, status("MODEL_TEMPLATE_UNSUPPORTED", model_slug=slug)
-        template = messages["instructions_template"]
-        if not isinstance(template, str):
+        template = (messages or {}).get("instructions_template")
+        if template is not None and not isinstance(template, str):
             return None, status("MODEL_TEMPLATE_UNSUPPORTED", model_slug=slug)
-        occurrences = template.count(TARGET)
-        if slug in known_absent:
-            if occurrences:
-                return None, status("KNOWN_ABSENT_MODEL_CHANGED", model_slug=slug)
-            template_statuses["KNOWN_ABSENT"] += 1
-            continue
-        if occurrences > 1:
-            return None, status("TARGET_MULTIPLE_MATCHES", model_slug=slug)
-        if occurrences == 1:
-            lines = template.splitlines(keepends=True)
-            match_indexes = [index for index, line in enumerate(lines)
-                             if line.rstrip("\r\n") == TARGET]
-            if len(match_indexes) != 1:
-                return None, status("TARGET_CHANGED_OR_EMBEDDED", model_slug=slug)
-            target_index = match_indexes[0]
-            if slug in known_matched:
-                neighbors = (
-                    lines[target_index - 1].rstrip("\r\n") if target_index else None,
-                    lines[target_index + 1].rstrip("\r\n") if target_index + 1 < len(lines) else None,
-                )
-                if neighbors != _KNOWN_TARGET_CONTEXT[slug]:
-                    return None, status("TARGET_LOCATION_CHANGED", model_slug=slug)
-            messages["instructions_template"] = "".join(
-                line for index, line in enumerate(lines) if index != target_index
+        fields = [] if template is None else [(("model_messages", "instructions_template"), template)]
+        if model.get("base_instructions") is not None:
+            if not isinstance(model["base_instructions"], str):
+                return None, status("MODEL_TEMPLATE_UNSUPPORTED", model_slug=slug, field="base_instructions")
+            fields.append((("base_instructions",), model["base_instructions"]))
+        if not fields:
+            return None, status("MODEL_TEMPLATE_UNSUPPORTED", model_slug=slug)
+        for path, value in fields:
+            is_template = len(path) == 2
+            spans, error = _instruction_spans(
+                value, known_context=_KNOWN_TARGET_CONTEXT[slug] if slug in known_matched else None,
+                known_absent=slug in known_absent, require_target=is_template or template is None,
             )
-            count += 1
-            template_statuses["EXACT_MATCH"] += 1
-        else:
-            return None, status("TARGET_ABSENT_UNEXPECTED", model_slug=slug)
-    if not count:
+            if error:
+                return None, status(error, model_slug=slug, field=".".join(path))
+            if spans:
+                edits[("models", index, *path)] = spans
+                if not is_template:
+                    base_count += 1
+        if template is not None:
+            template_statuses["KNOWN_ABSENT" if slug in known_absent else "EXACT_MATCH"] += 1
+            count += int(slug not in known_absent)
+    if not edits:
         return None, status("NO_COMPATIBLE_TARGETS")
-    return (json.dumps(patched, ensure_ascii=False, indent=2) + "\n").encode(), status("COMPATIBLE", patched_templates=count, template_statuses=template_statuses)
+    try:
+        patched = catalog_instruction_bytes.remove_spans(raw, catalog, edits)
+    except ValueError as exc:
+        return None, status("CATALOG_SCHEMA_UNSUPPORTED", error=str(exc))
+    return patched, status("COMPATIBLE", patched_templates=count, patched_base_instructions=base_count,
+                           removed_spans=sum(map(len, edits.values())), template_statuses=template_statuses)
 
 
 def fragment(home: Path, newline: str) -> str:
@@ -406,6 +469,9 @@ def export_upstream(home: Path, *, source: str = "online", timeout: float = 90) 
                 output_messages = output_models[model["slug"]].get("model_messages")
                 output_template = output_messages.get("instructions_template") if isinstance(output_messages, dict) else None
                 if cached_template is not None and cached_template != output_template:
+                    raise ValueError("ONLINE_CACHE_EXPORT_MISMATCH")
+                cached_base = model.get("base_instructions")
+                if cached_base is not None and cached_base != output_models[model["slug"]].get("base_instructions"):
                     raise ValueError("ONLINE_CACHE_EXPORT_MISMATCH")
         if digest(Path(executable).read_bytes()) != cli_hash:
             raise ValueError("CLI_CHANGED_DURING_EXPORT")

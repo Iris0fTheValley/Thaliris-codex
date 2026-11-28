@@ -7,6 +7,7 @@ all generated catalog/configuration/state inside a disposable temporary tree.
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from collections import deque
 from dataclasses import dataclass
 import hashlib
@@ -21,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from typing import Any
 from urllib.request import ProxyHandler, build_opener
 import uuid
@@ -185,6 +187,7 @@ class CapturedRequest:
 class ResponsesMock:
     def __init__(self) -> None:
         self.requests: list[CapturedRequest] = []
+        self.profile_spawns: dict[str, dict] = {}
         self._lock = threading.Lock()
         self._requests_changed = threading.Condition(self._lock)
         owner = self
@@ -252,6 +255,10 @@ class ResponsesMock:
             if item.get("role") == "user" or item.get("type") == "agent_message"
         ), "")
         response_id = "mock_" + uuid.uuid4().hex
+        for marker, args in self.profile_spawns.items():
+            call = "call-" + args["task_name"]
+            if marker in task and call not in flat:
+                return _tool_response(response_id, [(call, "collaboration", "spawn_agent", args)])
         if DIRECT_CHILD_RESUME_PROMPT in task:
             return _message_response(response_id)
         if PARENT_RESUME_PROMPT in task and PARENT_FOLLOWUP_CALL not in flat:
@@ -307,7 +314,7 @@ class ResponsesMock:
         with self._lock:
             return list(self.requests)
 
-    def wait_for_markers(self, markers: tuple[str, ...], timeout: float = 45) -> list[CapturedRequest]:
+    def wait_for_markers(self, markers: tuple[str, ...], timeout: float = 45, *, exclude_calls=None) -> list[CapturedRequest]:
         # Parent tool arguments contain the child's task marker too. Only an
         # actual child request without the spawning call establishes capture.
         excluded_calls = {
@@ -317,6 +324,7 @@ class ResponsesMock:
             IMPLEMENTER_FOLLOWUP: PARENT_FOLLOWUP_CALL,
             DIRECT_CHILD_RESUME_PROMPT: PARENT_ATTACHMENT_CALL,
         }
+        excluded_calls.update(exclude_calls or {})
 
         def captured(marker: str) -> bool:
             excluded = excluded_calls.get(marker)
@@ -577,23 +585,23 @@ def _isolated_env(home: Path, scratch: Path) -> dict[str, str]:
     return env
 
 
-def _prepare_native_profile(home: Path, role: str) -> tuple[Path, str]:
-    name = f"thaliris-{role}"
-    profile = codex_adapter._agent_profile(name, role, None, None)
-    path = home / f"{name}.toml"
+def _prepare_native_profile(home: Path, filename: str, binding: tuple) -> str:
+    model, effort, role = binding
+    profile = codex_adapter._agent_profile(filename[:-5], role, model, effort)
+    path = home / filename
     path.write_bytes(profile)
     import tomllib
 
     parsed = tomllib.loads(profile.decode("utf-8"))
     instructions = parsed.get("developer_instructions")
     if not isinstance(instructions, str) or not instructions:
-        raise VerificationError(f"canonical native {name} profile has no developer instructions")
-    if "model" in parsed or "model_reasoning_effort" in parsed:
-        raise VerificationError(f"canonical native {name} profile unexpectedly owns model routing")
-    return path, instructions
+        raise VerificationError(f"canonical native {filename} profile has no developer instructions")
+    _expect((parsed.get("model"), parsed.get("model_reasoning_effort")) == (model, effort),
+            f"canonical {filename} profile disagrees with its registered model route")
+    return instructions
 
 
-def _write_home_config(home: Path, mock: ResponsesMock, catalog_path: Path) -> None:
+def _write_home_config(home: Path, mock: ResponsesMock, catalog_path: Path, *, additional_profile=None) -> None:
     rows = [
         f"model = {_json_text('gpt-6-luna')}",
         "model_reasoning_effort = \"max\"",
@@ -604,9 +612,11 @@ def _write_home_config(home: Path, mock: ResponsesMock, catalog_path: Path) -> N
         f"[model_providers.mock_provider]\nname = \"Local mock provider\"\nbase_url = {_json_text(mock.base_url)}\nwire_api = \"responses\"\nrequest_max_retries = 0\nstream_max_retries = 0\nsupports_websockets = false\nrequires_openai_auth = false",
         "[features.multi_agent_v2]\nenabled = true\nsubagent_developer_instructions = \"" + DEFAULT_CHILD_SENTINEL + "\"",
     ]
-    for role in ("implementer", "reviewer", "investigator"):
-        name = f"thaliris-{role}"
-        rows.append(f"[agents.{name}]\ndescription = {_json_text('synthetic native profile for runtime evidence')}\nconfig_file = {_json_text('./' + name + '.toml')}")
+    paths = {filename[:-5]: "./" + filename for filename in roles.agent_profiles()}
+    if additional_profile:
+        paths[additional_profile.stem] = str(additional_profile.resolve(strict=True))
+    for name, path in paths.items():
+        rows.append(f"[agents.{name}]\ndescription = {_json_text('native profile for runtime evidence')}\nconfig_file = {_json_text(path)}")
     (home / "config.toml").write_text("\n\n".join(rows) + "\n", encoding="utf-8")
 
 
@@ -628,34 +638,23 @@ def _select_request(requests: list[CapturedRequest], marker: str, *, exclude: tu
 def _verify_catalog_patch(raw: bytes, patched: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
     original = json.loads(raw)
     updated = json.loads(patched)
-    original_by_slug = {item["slug"]: item for item in original["models"]}
-    updated_by_slug = {item["slug"]: item for item in updated["models"]}
-    _expect(original_by_slug.keys() == updated_by_slug.keys(), "strict catalog patch changed model identities")
+    expected = deepcopy(original)
     exact_changed = 0
-    for slug, before in original_by_slug.items():
-        after = updated_by_slug[slug]
-        before_template = (before.get("model_messages") or {}).get("instructions_template")
-        after_template = (after.get("model_messages") or {}).get("instructions_template")
-        if before_template is not None:
-            expected = before_template
-            if model_catalog_config.TARGET in expected:
-                exact_changed += 1
-                lines = before_template.splitlines(keepends=True)
-                exact_lines = [line for line in lines if line.rstrip("\r\n") == model_catalog_config.TARGET]
-                _expect(len(exact_lines) == 1, f"bundled catalog template contains an embedded or duplicated target for {slug}")
-                expected = "".join(line for line in lines if line != exact_lines[0])
-            _expect(after_template == expected, f"catalog patch changed non-target template bytes for {slug}")
-            _expect(model_catalog_config.TARGET not in (after_template or ""), f"patched model template retained the exact managed sentence for {slug}")
-            before_messages = dict(before.get("model_messages") or {})
-            after_messages = dict(after.get("model_messages") or {})
-            before_messages.pop("instructions_template", None)
-            after_messages.pop("instructions_template", None)
-            _expect(before_messages == after_messages, f"catalog patch changed non-template message fields for {slug}")
-        left = dict(before)
-        right = dict(after)
-        left.pop("model_messages", None)
-        right.pop("model_messages", None)
-        _expect(left == right, f"catalog patch changed non-instruction model fields for {slug}")
+    for model in expected["models"]:
+        for container, field in ((model, "base_instructions"), (model.get("model_messages") or {}, "instructions_template")):
+            value = container.get(field)
+            if not isinstance(value, str):
+                continue
+            lines = value.splitlines(keepends=True)
+            for index, line in enumerate(lines):
+                text = line.rstrip("\r\n")
+                if text == model_catalog_config.TARGET:
+                    lines[index] = ""
+                    exact_changed += 1
+                elif text in model_catalog_config._COMMENTARY_CLAUSES:
+                    lines[index] = line.replace(model_catalog_config._COMMENTARY_CLAUSES[text], "")
+            container[field] = "".join(lines)
+    _expect(updated == expected, "catalog differs outside the official instruction spans")
     _expect(exact_changed > 0, "bundled catalog had no exact managed template line to patch")
     return original, updated
 
@@ -686,7 +685,101 @@ def _catalog_instruction_text(developers: list[str], template: str) -> tuple[str
     return text, count, form
 
 
-def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
+def _wait_policy_counts(body):
+    instructions = "\n".join([body.get("instructions") or "", *_developer_texts(body)])
+    return {name: instructions.count(needle) for name, needle in (
+        ("blocking", model_catalog_config.TARGET), ("commentary", model_catalog_config._CADENCE),
+        ("default_interval", model_catalog_config._DEFAULT_INTERVAL))}
+
+
+def _capture_profiles(server, mock, project, profiles, *, patched):
+    matrix = {}
+    bindings = {name[:-5]: binding for name, binding in roles.agent_profiles().items()}
+    for index, name in enumerate([*profiles, "default", "explorer", "worker"]):
+        task_name = f"profile_{index}"
+        prompt = f"THALIRIS_MATRIX_START_{index}."
+        child_prompt = f"THALIRIS_MATRIX_CHILD_{index}."
+        args = {"task_name": task_name, "message": child_prompt, "fork_turns": "none", "agent_type": name}
+        if name in bindings:
+            model, effort, role = bindings[name]
+            if model is None:
+                model, effort = roles.ROLE_MODEL_ROUTING_DEFAULTS[role]
+                args.update(model=model, reasoning_effort=effort)
+        else:
+            model, effort = None, None
+        mock.profile_spawns[prompt] = args
+        thread = server.request("thread/start", {"model": "gpt-6.2-sol", "modelProvider": "mock_provider",
+                                "cwd": str(project), "sandbox": "read-only", "approvalPolicy": "never"})
+        parent = _turn_params(thread, name=name)["threadId"]
+        server.start_turn(parent, prompt)
+        call = "call-" + task_name
+        captured = mock.wait_for_markers((child_prompt,), exclude_calls={child_prompt: call})
+        child = _select_request(captured, child_prompt, exclude=(call,))
+        _expect(bool(child.thread_id) and child.thread_id != parent, f"{name} has no independent native child request")
+        if name in profiles:
+            _expect(profiles[name] in _developer_texts(child.body), f"{name} missing its rendered native profile")
+        if name in bindings:
+            _expect((child.body.get("model"), (child.body.get("reasoning") or {}).get("effort")) == (model, effort),
+                    f"{name} native model route differs from registration")
+        counts = _wait_policy_counts(child.body)
+        _expect((sum(counts.values()) == 0) == patched, f"{name} wait policy delivery differs from selected catalog: {counts}")
+        matrix[name] = {"model": child.body.get("model"), "effort": (child.body.get("reasoning") or {}).get("effort"),
+                        "wait_policy_counts": counts, "thread_id": child.thread_id,
+                        "body_sha256": hashlib.sha256(json.dumps(child.body, sort_keys=True).encode()).hexdigest()}
+    return matrix
+
+
+def _capture_base_fallback(executable, scratch, project, mock, catalog, *, patched, source):
+    """Remove the optional template in a scratch catalog to distinguish the base route."""
+    home = scratch / "fallback-home"
+    home.mkdir()
+    value = deepcopy(catalog)
+    model = next(m for m in value["models"] if m["slug"] == "gpt-6.2-astra")
+    marker = "THALIRIS_BASE_FIELD_ONLY"
+    model["base_instructions"] += "\n" + marker
+    model["model_messages"] = None
+    path = home / model_catalog_config.NAME
+    raw = json.dumps(value).encode()
+    if patched:
+        raw, result = model_catalog_config.patch_catalog(raw, source=source)
+        _expect(raw is not None, f"base-only catalog refused: {result}")
+    path.write_bytes(raw)
+    for name, binding in roles.agent_profiles().items():
+        _prepare_native_profile(home, name, binding)
+    _write_home_config(home, mock, path)
+    env = _isolated_env(home, scratch)
+    proxy = OutboundDenyProxy()
+    proxy.install_in(env)
+    server = None
+    records = {}
+    try:
+        server = AppServer(executable, home, project, env)
+        for case, override in (("fallback", None), ("explicit", "THALIRIS_EXPLICIT_BASE: Keep the 60 seconds question deadline.")):
+            params = {"model": model["slug"], "modelProvider": "mock_provider", "cwd": str(project),
+                      "sandbox": "read-only", "approvalPolicy": "never", "developerInstructions": ROOT_DEVELOPER_SENTINEL}
+            if override:
+                params["baseInstructions"] = override
+            thread = server.request("thread/start", params)
+            prompt = "THALIRIS_BASE_PROBE_" + case
+            server.start_turn(_turn_params(thread, name=case)["threadId"], prompt)
+            request = _select_request(mock.wait_for_markers((prompt,)), prompt)
+            body = request.body
+            delivered = [body.get("instructions") or "", *_developer_texts(body)]
+            _expect(any(ROOT_DEVELOPER_SENTINEL in s for s in delivered), f"{case} lost explicit developer instructions")
+            _expect(any((override or marker) in s for s in delivered), f"{case} did not deliver the selected base instructions")
+            counts = _wait_policy_counts(body)
+            _expect((sum(counts.values()) == 0) == (patched or override is not None), f"{case} unexpected policy: {counts}")
+            records[case] = {"wait_policy_counts": counts, "explicit_developer": True, "selected_base": True,
+                             "body_sha256": hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()}
+        return records
+    finally:
+        if server is not None:
+            server.close()
+        proxy.close()
+
+
+def run_verification(*, patched_catalog_enabled: bool = True, additional_profile: Path | None = None,
+                     online_export: Path | None = None) -> dict[str, Any]:
     executable, cli_version = _find_codex()
     with tempfile.TemporaryDirectory(prefix="thaliris-model-catalog-runtime-") as scratch_text:
         scratch = Path(scratch_text).resolve()
@@ -697,19 +790,22 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
         (project / "AGENTS.md").write_text(AGENTS_SENTINEL + "\n", encoding="utf-8")
         env = _isolated_env(home, scratch)
 
-        export = subprocess.run(
-            [str(executable), "debug", "models", "--bundled"],
-            cwd=str(project), env=env, capture_output=True, timeout=35, check=False,
-        )
-        if export.returncode != 0:
-            raise VerificationError("installed CLI bundled catalog export failed: " + export.stderr.decode("utf-8", "replace")[-1200:])
+        source = "online" if online_export else "bundled"
+        if online_export:
+            raw_catalog = online_export.read_bytes()
+        else:
+            export = subprocess.run([str(executable), "debug", "models", "--bundled"],
+                                    cwd=str(project), env=env, capture_output=True, timeout=35, check=False)
+            if export.returncode != 0:
+                raise VerificationError("installed CLI bundled catalog export failed: " + export.stderr.decode("utf-8", "replace")[-1200:])
+            raw_catalog = export.stdout
         patched, patch_status = model_catalog_config.patch_catalog(
-            export.stdout, cli_version=cli_version, source="bundled"
+            raw_catalog, cli_version=cli_version, source=source
         )
-        _expect(patched is not None and patch_status.get("status") == "COMPATIBLE", "strict patch did not accept the installed CLI bundle")
-        original_catalog, patched_catalog = _verify_catalog_patch(export.stdout, patched)
+        _expect(patched is not None and patch_status.get("status") == "COMPATIBLE", "strict patch did not accept the selected catalog")
+        original_catalog, patched_catalog = _verify_catalog_patch(raw_catalog, patched)
         catalog_path = home / model_catalog_config.NAME
-        catalog_path.write_bytes(patched if patched_catalog_enabled else export.stdout)
+        catalog_path.write_bytes(patched if patched_catalog_enabled else raw_catalog)
         available = {model.get("slug") for model in patched_catalog["models"]}
         route_models = {
             "implementer": roles.ROLE_MODEL_ROUTING_DEFAULTS["implementer"],
@@ -719,17 +815,23 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
         for role, (model, _effort) in route_models.items():
             _expect(model in available, f"selected {role} model is absent from the installed bundled catalog: {model}")
 
-        profiles: dict[str, str] = {}
-        for role in ("implementer", "reviewer", "investigator"):
-            _path, profile_instructions = _prepare_native_profile(home, role)
-            profiles[role] = profile_instructions
+        profiles = {name[:-5]: _prepare_native_profile(home, name, binding)
+                    for name, binding in roles.agent_profiles().items()}
+        if additional_profile is not None:
+            raw_profile = additional_profile.read_bytes()
+            profile = tomllib.loads(raw_profile.decode())
+            name = additional_profile.stem
+            _expect(name == profile.get("name") and name not in profiles and
+                    set(profile) == {"name", "description", "developer_instructions"},
+                    "the additional probe requires a distinct, instructions-only native profile")
+            profiles[name] = profile["developer_instructions"]
 
         mock = ResponsesMock()
         outbound_deny_proxy = OutboundDenyProxy()
         outbound_deny_proxy.install_in(env)
         server: AppServer | None = None
         try:
-            _write_home_config(home, mock, catalog_path)
+            _write_home_config(home, mock, catalog_path, additional_profile=additional_profile)
             health_opener = build_opener(ProxyHandler({}))
             with health_opener.open(mock.base_url.removesuffix("/v1") + "/health", timeout=3) as health:
                 _expect(health.read() == b"ok", "local Responses mock failed its loopback health preflight")
@@ -814,13 +916,16 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
                 _expect(body.get("model") == expected_model, f"native {role} child request did not use routed model {expected_model}")
                 _expect((body.get("reasoning") or {}).get("effort") == expected_effort, f"native {role} child request did not use routed effort {expected_effort}")
                 dev_texts = _developer_texts(body)
-                _expect(any(text == profiles[role] for text in dev_texts), f"native {role} profile developer instructions did not reach the actual child request")
+                _expect(profiles["thaliris-" + role] in dev_texts, f"native {role} profile developer instructions did not reach the actual child request")
                 flat = _request_text(body)
                 _expect(prompt_marker in flat, f"native {role} child task input was not captured")
                 _expect(all(marker not in flat for marker in forbidden_markers), f"fresh {role} child inherited parent or default developer/history content")
                 _expect(request.thread_id is not None, f"native {role} request omitted thread-id needed for lifecycle checks")
 
             _expect(all(request.body.get("model") in available for request in first_requests), "captured local request used a model outside the isolated patched catalog")
+            profile_matrix = _capture_profiles(server, mock, project, profiles, patched=patched_catalog_enabled)
+            base_routes = _capture_base_fallback(executable, scratch, project, mock, original_catalog,
+                                                 patched=patched_catalog_enabled, source=source)
 
             # Fork a completed Controller thread without an override and prove
             # that its developer/bootstrap instructions remain in the request.
@@ -879,7 +984,7 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
             _expect(direct_resume_body.get("model") == route_models["implementer"][0], "directly resumed child changed its routed model")
             _expect((direct_resume_body.get("reasoning") or {}).get("effort") == route_models["implementer"][1], "directly resumed child changed its routed effort")
             direct_resume_developers = _developer_texts(direct_resume_body)
-            _expect(any(text == profiles["implementer"] for text in direct_resume_developers), "direct child resume replaced persisted role developer instructions")
+            _expect(profiles["thaliris-implementer"] in direct_resume_developers, "direct child resume replaced persisted role developer instructions")
             _expect(all(RESUME_OVERRIDE_SENTINEL not in text for text in direct_resume_developers), "direct child resume override leaked into the actual resumed request")
 
             # A cold parent resume owns child reentry. Update the scratch role
@@ -889,8 +994,6 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
             parent_id = root_thread["threadId"]
             server.close()
             server = None
-            import tomllib
-
             profile_path = home / "thaliris-implementer.toml"
             profile_value = tomllib.loads(profile_path.read_text(encoding="utf-8"))
             profile_value["developer_instructions"] += "\n\n" + RESUMED_ROLE_SENTINEL
@@ -913,7 +1016,7 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
             _expect((resumed_body.get("reasoning") or {}).get("effort") == route_models["implementer"][1], "resumed implementer changed routed effort")
             resumed_developers = _developer_texts(resumed_body)
             resumed_current_profile_delivered = any(RESUMED_ROLE_SENTINEL in text for text in resumed_developers)
-            resumed_original_profile_preserved = any(text == profiles["implementer"] for text in resumed_developers)
+            resumed_original_profile_preserved = profiles["thaliris-implementer"] in resumed_developers
             _expect(resumed_current_profile_delivered or resumed_original_profile_preserved, "cold resumed child lost both original and current role developer instructions")
             _expect(all(marker not in _request_text(resumed_body) for marker in (ROOT_DEVELOPER_SENTINEL, RESUME_OVERRIDE_SENTINEL)), "fresh resumed task inherited parent or direct-resume override text")
             _expect(all(request.body.get("model") in available for request in mock.snapshot()), "captured local request used a model outside the isolated patched catalog")
@@ -924,12 +1027,16 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
                 "acceptance_scope": "catalog instruction regression; native delivery limitations are reported separately",
                 "cli_version": cli_version,
                 "cli_path_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-                "catalog_source": "installed CLI debug models --bundled",
+                "catalog_source": "provided online export" if online_export else "installed CLI debug models --bundled",
+                "catalog_source_sha256": hashlib.sha256(raw_catalog).hexdigest(),
                 "catalog_variant": "managed" if patched_catalog_enabled else "unpatched baseline",
                 "catalog_models": len(original_catalog["models"]),
                 "catalog_patched_templates": patch_status.get("patched_templates"),
                 "model_catalog_json_loaded": True,
                 "catalog_instruction_delivery": delivery_form,
+                "profile_matrix": profile_matrix,
+                "base_routes": base_routes,
+                "root_wait_policy_counts": _wait_policy_counts(root_body),
                 "local_responses_requests": len(all_requests),
                 "denied_background_requests": len(outbound_deny_proxy.destinations),
                 "external_model_requests": 0,
@@ -957,10 +1064,14 @@ def run_verification(*, patched_catalog_enabled: bool = True) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="print a machine-readable result")
-    parser.parse_args(argv)
+    parser.add_argument("--additional-profile", type=Path,
+                        help="also capture one existing instructions-only custom profile in the isolated mock")
+    parser.add_argument("--online-export", type=Path, help="use a supplied online catalog export offline")
+    args = parser.parse_args(argv)
     try:
-        baseline = run_verification(patched_catalog_enabled=False)
-        result = run_verification()
+        baseline = run_verification(patched_catalog_enabled=False, additional_profile=args.additional_profile,
+                                    online_export=args.online_export)
+        result = run_verification(additional_profile=args.additional_profile, online_export=args.online_export)
         # Native fork/cold-resume injection can retain replayed instructions.
         # Compare actual requests on both catalogs; never label an unsupported
         # injection as successful merely because regression parity passes.
@@ -973,6 +1084,11 @@ def main(argv: list[str] | None = None) -> int:
             prior = baseline_phases[current["phase"]]
             _expect({k: v for k, v in current.items() if k != "body_sha256"} == {k: v for k, v in prior.items() if k != "body_sha256"}, f"managed catalog changed actual request evidence for {current['phase']}")
         result["baseline_request_evidence"] = baseline["request_evidence"]
+        result["baseline_profile_matrix"] = baseline["profile_matrix"]
+        result["baseline_base_routes"] = baseline["base_routes"]
+        result["baseline_root_wait_policy_counts"] = baseline["root_wait_policy_counts"]
+        _expect(sum(baseline["root_wait_policy_counts"].values()) > 0
+                and sum(result["root_wait_policy_counts"].values()) == 0, "root retained official wait policy")
         result["baseline_local_responses_requests"] = baseline["local_responses_requests"]
         result["native_catalog_parity"] = True
         result["native_delivery_limitations"] = {

@@ -105,10 +105,16 @@ def test_installed_codex_emits_patched_catalog_and_role_instructions_to_mock_res
     assert evidence["catalog_patched_templates"] > 0
     assert evidence["model_catalog_json_loaded"] is True
     assert evidence["captured_roles"]["Controller"]["model_switch_template_lines"] >= 3
-    assert evidence["captured_roles"]["Implementer"]["model"] == "gpt-6-luna"
-    assert evidence["captured_roles"]["Implementer"]["effort"] == "max"
-    assert evidence["captured_roles"]["Reviewer"]["model"] == "gpt-6.1-sol"
-    assert evidence["captured_roles"]["Reviewer"]["effort"] == "high"
+    for role in ("Implementer", "Reviewer"):
+        captured = evidence["captured_roles"][role]
+        assert (captured["model"], captured["effort"]) == runtime_module.roles.ROLE_MODEL_ROUTING_DEFAULTS[role.lower()]
+    names = {filename[:-5] for filename in runtime_module.roles.agent_profiles()} | {"default", "explorer", "worker"}
+    assert set(evidence["profile_matrix"]) == set(evidence["baseline_profile_matrix"]) == names
+    for name in names:
+        assert sum(evidence["baseline_profile_matrix"][name]["wait_policy_counts"].values()) > 0
+        assert sum(evidence["profile_matrix"][name]["wait_policy_counts"].values()) == 0
+    assert sum(evidence["baseline_base_routes"]["fallback"]["wait_policy_counts"].values()) > 0
+    assert sum(evidence["base_routes"]["fallback"]["wait_policy_counts"].values()) == 0
     assert evidence["captured_roles"]["nested Investigator Scanner"]["fresh"] is True
     assert evidence["fork_resume"]["preserved_parent_instructions"] is True
     assert evidence["native_catalog_parity"] is True
