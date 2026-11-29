@@ -40,6 +40,14 @@ def publish(root: Path, task_id: str, identity: str, kind: str) -> None:
         "task_id": task_id, "kind": kind, "identity_hash": identity}, sort_keys=True) + "\n").encode())
 
 
+def has_actor_record(kind: str, identity: str) -> bool:
+    """A visible record is deny-only evidence during failed navigation."""
+    try:
+        return next(_directory(kind, identity).glob("*.json"), None) is not None
+    except (OSError, ValueError):
+        return False
+
+
 def resolve(payload: dict, cwd_root: Path, *, requested_root: Path | None = None) -> Path | None:
     cwd_root = cwd_root.resolve()
     requested_root = requested_root.resolve() if requested_root is not None else None

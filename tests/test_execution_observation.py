@@ -27,11 +27,14 @@ def test_foreground_action_routes_unchanged_and_source_cannot_execute(tmp_path, 
     assert len(captured) == 1
 
 
-def test_one_canonical_selection_per_role_and_controller():
+def test_owned_wait_helper_is_discoverable_without_injecting_its_full_procedure():
     text = execution_observation.INSTRUCTIONS.strip()
     for role in roles.role_choices():
         if role != "controller":
-            assert roles.get_role(role).instructions.count(text) == 1
+            instructions = roles.get_role(role).instructions
+            assert instructions.count("execution-wait --tool-source") == 1
+            assert text not in instructions
+    assert text not in controller_instructions.resident("runner")
     assert controller_instructions.render().count(text) == 1
 
 

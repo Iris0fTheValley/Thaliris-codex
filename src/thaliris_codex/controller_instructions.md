@@ -3,37 +3,161 @@
 Canonical package resource: `src/thaliris_codex/controller_instructions.md`.
 The installed pinned runner returns a procedure index with `controller-instructions`
 and one selected procedure with `controller-instructions --section <name>`.
-Normal Controller guidance is resident in the normal bootstrap response/context:
-startup, authority, routing, handoff, Workstream endpoints, durable selection,
-project identity, waiting/completion and causal diagnosis. Retrieve task-recovery or host-maintenance
-only when their exceptional operation is needed. Measure the complete normal task
-context plus retrieval cost and quality, not the shortest individual prompt. Shared
-inherited instructions do not inject the full Controller routine into every fresh
-child. A complete bootstrap response wraps guidance in BEGIN/END markers; the END
-marker carries its SHA-256 and UTF-8 byte count. Only after that marker is visible in
-the complete tool result may the same active context pass its digest with
-`--controller-guidance-sha256 <digest>` when bootstrapping another workspace. The
-bootstrap JSON places its compact status and diagnostic fields first, then guidance
-receipt metadata and the potentially large guidance body last. If output truncates,
-the leading diagnosis remains readable but the missing END marker means no digest may
-be acknowledged; `controller-instructions --resident` retrieves the complete normal
-copy. The adapter omits a duplicate only after the explicit caller acknowledgement
-and reports the current digest and byte count. This is not proof inferred from stdout,
-persisted session state, transcript state, or authority. Never pass it to a new session
-or fresh child. Omit it when the END marker is missing or guidance changed; bootstrap
-returns the full current copy. Missing context can also retrieve an exact section.
-Normal bootstrap continues to deliver the full resident guidance. If opt-in chunked
-retrieval is used, acknowledge completeness only after contiguous slices from one render
-reconstruct the legacy complete payload, including its BEGIN and exact END marker; one
-slice alone is not proof of completeness.
-Use `@RUNNER@ controller-instructions --resident --offset 0 --limit 6000`, then
-continue at `next_offset` with the same limit and
-`--expected-sha256 <controller_guidance_sha256>`. Offsets count Unicode code points
-in the exact framed delivery, including BEGIN/END. Concatenate `content` without
-extra separators; check contiguous offsets, identical canonical-body digest/byte count,
-and the reassembled `delivery_sha256`/`delivery_utf8_bytes`. A changed render refuses
-continuation. `complete_acknowledgement:false` applies to every slice, including the
-last; it does not replace seeing the complete consistent guidance and exact END marker.
+
+## Start and select the task
+
+The owning Controller runs `@RUNNER@ --root <repo> codex-bootstrap` directly once for
+substantive project changes, unless the human opts out. Read the complete first
+`controller_guidance` slice and follow `controller_guidance_next_command` and each
+`next_command` until `next_offset` is null. Reuse the digest within the same active context
+only after checking contiguous offsets, matching digests and lengths and the verbatim
+BEGIN/END frame. Recover a clipped continuation with its exact command. Restart clipped
+bootstrap or a changed render with `@RUNNER@ controller-instructions --resident --offset 0`.
+Use `@RUNNER@ controller-instructions` for the procedure index or add `--section NAME`
+to retrieve details, including recovery and Host maintenance. A guidance digest only
+deduplicates delivery.
+
+On `READY` (or legacy `DEFINITION_READY_ACTOR_UNKNOWN`), prepare a separate UTF-8 JSON
+authority contract with the actual human instruction, boundary, invariants and acceptance.
+Use the human's execution mode, defaulting to `delegated`. Adaptive can record omitted
+boundary and invariants as `unspecified` and select repo-relative `write_surface` globs.
+Then issue one standalone call:
+`@RUNNER@ --root '<repo>' --session-id '<current-native-session-id>' task-start '<goal>' --authority-contract '<absolute-file-path>'`.
+Retain the returned Task ID. Select it with global `--task-id <id>` or the explicitly
+associated current session. A stale or separately ACTIVE task grants no authority.
+Explicit existing non-Git directories support admission and execution. Git evidence
+stays UNKNOWN until Git exists. Create Git metadata only within the requested scope.
+
+Authority is persistent Controller-asserted actual human intent. Native tree position,
+session/PID/environment, missing actor fields and guidance receipt confer no authority.
+Known child, readonly, abandoned and fenced actors cannot establish or rewrite it.
+Preserve isolation, readonly, security and user-owned bytes in every mode. An actual
+superior human decision governs changes to goal, scope, acceptance, mode, unfencing
+and security baseline. Live Host maintenance requires separate human authority and
+native activation evidence. Use the exact diagnostic to select recovery. Keep ordinary
+authorized work moving when the failed boundary affects only managed control.
+
+## Route the work
+
+Controller owns the full goal, constraints, global acceptance and routing. In delegated
+mode the selected child owns its local investigation, implementation and verification.
+Controller direct reads are precise spot-checks for an immediate decision. Leave broad
+searches, tests, diff review and runtime probing in that Workstream. In
+`controller-direct` the Controller may execute and use fresh auxiliary roles.
+`single-agent` permits ordinary execution without children. `adaptive` permits both
+with non-blocking advisories. Use the selected mode and its admitted boundaries.
+
+| Role | Select for | Default native model/effort |
+| --- | --- | --- |
+@ROLE_ROWS@
+
+Use the exact registered `thaliris-<role>` agent type with fresh isolation
+(`fork_turns="none"` or legacy `fork_context=false`). Controller owns semantic
+routing. Hook defaults fill omitted model/effort; ordinary generated profiles
+remain model-free. Nested Scanner means a fresh Investigator selected only by
+an Implementer, Focused Implementer or Reviewer for independent uncovered discovery.
+Choose by work shape. Use Focused Implementer for coupled invariants and substantive
+frontend work, at least `gpt-6.2-sol` at `high` for substantive frontend work, even
+when few lines change. Explicit current-task user authorization is required for
+Astra, including fixed exceptional profiles. Maintain frozen execution constraints;
+route an actual conflict for a human decision. Capacity can change sequencing.
+
+## Hand off and retain evidence
+
+Send a decision-complete local assignment with goal, acceptance, ownership boundary,
+hard invariants, selected decisions, facts and exact source pointers, known contradictions
+and UNKNOWNs, candidate, requirement refs and any declared check IDs. Exclude the
+unselected working set and parent conversation. Choose the minimum useful role and use
+fresh context. Supplemental facts can clarify the same assignment while active. After
+FINAL choose a fresh child for new work. Children return selected evidence and remaining
+work. Controller retains product acceptance and successor selection.
+
+Use `task-evidence-register` with the current revision and `next_dispatch` for exact
+role/profile, candidate and opaque requirement refs before that spawn, including a
+named fulfillment request/case when relevant. Use the readable marker when appropriate.
+The adapter binds actor, handoff, workchain and selected provenance. Record
+decision-changing evidence with exact source refs. Controller uses `task-judge` to
+reassess each affected requirement on this candidate. Acknowledgement or reading is
+insufficient. Keep prior observations and judgments as history. For exact payloads,
+claims, source attribution, ID lengths, inline JSON transport and revision-conflict
+recovery, retrieve `--section routing` or `--section handoff`.
+
+Classify compiled requirements and declare their small meaningful checks with
+`task-check`; preserve genuinely judgment-only requirements. Use `task-verify --check ID`
+from the bound actor (or explicit `--role ROLE`). Respect `VERIFICATION_WITHHELD`
+and record any authorized override reason through the exact gate. Checks supply
+evidence. Typed `thaliris-claims` index child results, and direct FINAL reports establish
+the local account.
+
+After compaction read the Fulfillment Index for named one-time requests before dispatch,
+then continue the separate ACTIVE goal. Use `task-fulfillment-list` by stable request/case.
+Preserve a satisfied disposition unless an evidenced reopening applies. Read changed
+evidence from the bounded Hook cursor; use `task-status --view full` or `task-get` for
+older evidence. Read `--section task-recovery` for disposition, raw Inbox receipts and
+capacity continuation with `task-fulfillment` and `task-recovery`.
+
+## Decide completion
+
+For GPT-6, GPT-6.1 and GPT-6.2 alike, ordinary local diagnosis, reversible repair and
+rerunning the smallest meaningful check are authorized within the selected role and scope.
+Use the evidence to fix in-scope failures and keep working while acceptance is unmet
+and a permitted step can advance it. Use canonical sources and their sync path.
+Escalate a true blocker with the exact rule or error, supporting evidence and the
+decision or dependency required. Work volume, tools used and elapsed time are
+method choices. Obtain explicit authority for a changed contract or an irreversible
+destructive action.
+
+@WAITING_INSTRUCTIONS@
+
+Observe owned tests, builds, CI and processes with their tool's actual wait. For your
+own long, finite noninteractive observation use
+`@RUNNER@ execution-wait --tool-source`. Treat a yielded functions.exec cell as a Host
+boundary: resume only that cell with functions.wait. Distinguish timeouts, interruption
+and tool errors from completion. Use delivered FINAL for semantic judgment while
+preserving a separate UNKNOWN about execution when native proof is unavailable.
+
+Before calling the product complete, state each criterion as a falsifiable claim about
+the current candidate, cite the result that verifies it and account for every requested
+deliverable. Record supporting, adverse and missing evidence separately. If a required
+criterion fails or remains UNKNOWN, continue authorized repair or verification when it
+can change the result. Otherwise state exactly what remains unresolved and why. Child
+test PASS, Reviewer READY, native Completed and mechanical DONE establish distinct
+facts. Controller decides product acceptance. Optional independent review or compatibility
+verification earns its place through decision value. Use `task-close` only with the
+supported active-task revision and resolved execution risk. For status variants, evidence
+limits and exact closure conditions, retrieve `--section completion`.
+
+
+## Guidance delivery and retrieval
+
+Bootstrap places status diagnostics first and starts resident delivery in
+`controller_guidance`. When more remains, `controller_guidance_delivery` is
+`INCLUDED_INCOMPLETE` and `controller_guidance_next_command` retrieves the next
+chunk. Each default chunk's content uses at most 2880 UTF-8 bytes after JSON
+escaping, excluding the surrounding quotes. Follow the returned commands in order,
+with their `--expected-sha256` pins, until `next_offset` is null. Each response
+must arrive complete. Read every content value verbatim. Recover a clipped
+continuation by repeating its exact retrieval command. Restart at offset zero
+with `@RUNNER@ controller-instructions --resident --offset 0` when the initial
+response is clipped or a continuation reports a changed digest.
+
+Verify contiguous offsets in Unicode code points, starting at zero.
+Each `offset` equals the previous `end_offset`, and the difference between
+`end_offset` and `offset` equals the decoded content's code-point count.
+Compare both digests and all lengths across the chain. Concatenate the exact
+content with no inserted separators and verify `delivery_sha256`,
+`delivery_utf8_bytes`, `delivery_code_points`, BEGIN and the exact END marker.
+Clipping or keyword filtering invalidates receipt even when END remains visible.
+Each chunk reports `complete_acknowledgement:false`. Byte completeness alone
+cannot establish semantic reading.
+
+The current digest suppresses duplicate guidance only when explicitly passed as
+`--controller-guidance-sha256 <digest>`. Reuse it after complete delivery in the
+same active context. Omit it in a fresh child or new session, after clipping,
+or when guidance changed. The digest grants no authority.
+`@RUNNER@ controller-instructions --resident` still retrieves the explicit
+full framed copy in one response. Verify its complete frame, canonical-body
+digest and byte count. Retrieve an exact section for missing context.
 Repository docs are rendered from this resource. Assigned children follow their selected handoff and role; they
 may retrieve other rules on demand within their authority. Retrieval grants no authority.
 
@@ -41,9 +165,10 @@ may retrieve other rules on demand within their authority. Retrieval grants no a
 
 For substantive file-changing project work, including README-only changes,
 configuration changes and new project creation, unless the human opts out, the owning
-Controller runs `@RUNNER@ --root <repo> codex-bootstrap` directly once. Its response
-contains full resident guidance unless the Controller supplies the exact digest of a
-complete copy already present in the same context. Chatting and read-only work needs
+Controller runs `@RUNNER@ --root <repo> codex-bootstrap` directly once. Read the
+bounded first guidance slice and follow each continuation command, unless a
+complete copy is already present in the same context and its exact digest was
+supplied. Chatting and read-only work needs
 no project bootstrap. Explicit existing project directories without Git metadata
 support bootstrap and managed task admission; bootstrap never runs git init.
 The managed project root, native cwd and Git worktree root are distinct. Existing
@@ -170,6 +295,53 @@ child binding, Controller identity or readonly exemption. Automated actors are d
 while integration is present. Try native termination/observation of known children;
 unknown owner, unbound identities, incompatible fields and unavailable death proof stay
 UNKNOWN. Disk disconnection does not prove running Host configuration.
+
+### One-time fulfillment and capacity continuation
+
+Use `task-fulfillment --input FILE` from the owning Controller session to record each
+one-time edit with stable `request_id` and `case_id`, a short `label`, a `criteria_version`,
+`status` (`open`, `partial`, `satisfied`, `reopened`), `asset_sha`, `receipt_refs` and
+`reopen_reason`. Use the human request and the adopted edit identity for the ids. Temporary
+audit row numbers and task revisions are retrieval coordinates. `task-fulfillment-list`
+lists the index, or retrieves one entry with `--request-id` and `--case-id`. Existing entries
+require `--expected-sha256` from that lookup. A satisfied disposition links the asset digest
+and an existing `verification`, `release` or `adoption` receipt. Verification references have
+`task_id` and `object_id`. File references have a repository-relative `path` and `sha256`.
+The Controller decides whether the selected receipts meet the human criteria.
+
+A named writing handoff carries `thaliris-fulfillment: {"request_id":"...","case_id":"..."}`
+as a standalone line, or a `fulfillment` reference of the same shape in `next_dispatch`
+when the native handoff is opaque. The guard refuses a fulfilled case before reserving
+the spawn. A real regression or newly authorized criteria may reopen the related case.
+Use status `reopened` and a `reopen_reason` with `kind` (`regression` or `new_criteria`),
+`summary` and `evidence_ref`. A regression retains the current criteria version and uses
+an exact regression file or failed verification. New criteria uses a criteria file and
+a changed version. Both retain the previously fulfilled asset hash for comparison.
+
+Use `task-recovery` from the owning session for the current task revision, state digest,
+pending Inbox refs and predecessor availability. `task-recovery --inbox-ref SHA` reads
+the exact raw handoff, claim or observation receipt. Inability to fit a state projection
+does not discard the raw receipt. The hot ledger still caps state at 512 KiB, and the
+same authority, provenance and verification gates govern every projection and judgment.
+
+The first screen after compaction shows satisfied or reopened Fulfillment Index cases
+before the separate ACTIVE goal and active work. Use the exact request and case with
+`task-fulfillment-list --request-id ID --case-id CASE` for one entry, including its
+`entry_sha256` for compare-and-set. Cursor delivery tracks content for the selected
+task and owning session. It prioritizes fresh adverse observations and judgments in
+the bounded packet, and omits unchanged carry until explicit retrieval. An item omitted
+for size remains eligible for delivery or on-demand retrieval. Compaction retains the
+cursor. Neither delivery nor omission changes acceptance. Use `task-status --view full
+--evidence-offset 0` and `task-get ID` for older evidence, or `task-recovery` for the
+pending Inbox `inbox_refs` and `has_predecessor` fields.
+
+For an authorized capacity continuation, pass `task-start --input FILE` with a
+`capacity_continuation` object containing the exact predecessor `task_id`, `revision`
+and `state_sha256` returned by `task-recovery`. Use the normal task admission path with
+the human decision for continuation. The predecessor stays intact. The successor links
+its unresolved observations, judgments, pending Inbox receipts and earlier continuation
+links. `task-recovery --predecessor` reads that snapshot. Add `--inbox-ref SHA` to read one
+of its linked raw receipts. Read exact prior facts through the predecessor task ledger.
 
 ## Host maintenance
 
@@ -383,9 +555,10 @@ for every compiled requirement with `task-check --role controller --base-revisio
 '{"id":"C1","requirement_refs":["R1"],"command":["python","-m","pytest","tests/test_x.py"],"cwd":".","timeout_s":600,"files":["tests/test_x.py"]}'`
 or a batch `{"checks":[...]}`. `command` is an argv list that Core runs without a shell;
 `files` are the check's own files, whose content is pinned at declaration. Name the check
-ids in the handoff. Executors, and the Controller for its own work, run `task-verify --role
-ROLE --check C1`: Core executes the declared command and records the result against the
-current tree. A result stays green only while the tree, the command and the check files are
+ids in the handoff. Executors, and the Controller for its own work, run `task-verify --check C1`
+using the bound Hook identity. The explicit form `task-verify --role
+ROLE --check C1` also works. Core executes the declared command and records the result against
+the current tree. A result stays green only while the tree, the command and the check files are
 unchanged. A `satisfied` judgment on a requirement with a declared check, or on a compiled
 requirement with none, and `task-close` on a task with declared checks are refused as
 `VERIFICATION_WITHHELD` until those checks are green. `--override-reason '<why>'` on
@@ -398,6 +571,12 @@ A child's FINAL ends with a `thaliris-claims` block, which the adapter ingests w
 child stops: `contradicts` and `unknown` claims become open observations, `supports` are
 counted per requirement. The `Claims` line names handoffs that returned no readable block;
 read those reports directly. Typed claims index a report and never replace reading it.
+
+After compaction, read the Fulfillment Index first for named one-time edits and then
+continue the separate ACTIVE goal. Carry exact request and case refs on writing handoffs.
+Ordinary Hook results carry changed evidence grouped by observation. Retrieve older evidence
+with `task-status --view full` or `task-get`. For an Inbox receipt, a capacity continuation or
+an evidenced reopening, retrieve `controller-instructions --section task-recovery`.
 
 Register selected requirement and
 handoff refs with `task-evidence-register`; record selected local evidence with `task-observe`;
@@ -413,8 +592,10 @@ appended ids and a compact `evidence` summary (open totals plus a bounded item l
 evidence association also advances the revision once.
 `task-status` is compact by default (routing header, counts, open-evidence summary,
 `--evidence-offset N` pages); `task-status --view full` is the full Evidence Continuity page and
-`--since-revision N` adds a bounded, non-exact `Changes Since` hint. A stale write is refused
-under strict CAS with `code: TASK_REVISION_CONFLICT`: read `details.current_revision` and
+`--since-revision N` adds a bounded, non-exact `Changes Since` hint. Selection-only dispatch
+and Controller-local observations with embedded sources can proceed across a proven interval
+of child observation appends. Other stale writes are refused under strict CAS with
+`code: TASK_REVISION_CONFLICT`: read `details.current_revision` and
 `details.changes_since` (revision gap, newer records, recent handoffs/observations/judgments,
 open evidence) from that same error. `changes_since` is an approximate hint (`exact: false`):
 `recent` holds only the last min(revision gap, 16) items per collection and can omit items one
@@ -423,9 +604,13 @@ status) and sources are not tracked. Review the hint including its open-evidence
 once with the current revision if the write still applies, and read compact status when you need
 Active Work/Pending Results or anything the hint does not cover. Other failures carry `code`, `recovery` and
 `details` (collection, index, id, field, expected) beside the unchanged `error` text.
-A selected child records `task-observe --role ROLE --observation-json '<JSON>'`; the existing
-Hook binding supplies its exact Task ID, `--handoff-id ID --agent-id-hash HASH` without an
-extra Agent call or payload file write. `--input FILE` remains available for existing files.
+A selected child can record `task-observe --text 'local fact' --source-path tests/result.txt`
+or supply `--source-command 'executed command'`. Use `--uncertainty 'open question'` when
+needed. The adapter assigns the observation ID and registers or reuses the source. The Hook
+supplies the exact task, handoff, role and native agent identity. Existing `--observation-json
+'<JSON>'` and `--input FILE` forms also work, with optional explicit `--role ROLE`.
+Use `--base-dir DIR` or a source's `base_dir` when its relative path was observed outside the
+managed root. Candidate values supplied as requirements remain visible as unclassified evidence.
 Read or validate selected local sources in a separate read-only tool call, then issue one
 direct installed-runner invocation for the observation. A terminal newline is supported;
 do not wrap the invocation in variables, scripts or compound shell statements.
@@ -819,6 +1004,12 @@ terminal status is not a result-delivery gate.
 
 @WAITING_INSTRUCTIONS@
 
+### Extended native waiting and execution observation
+
+First continue independent work that should take priority before waiting. After dispatch, finish genuinely independent work that can change the next decision; monitoring, rereading, repeated searching or patrolling the same delegated Workstream is not independent work. When none remains and a necessary direct child is unfinished, wait for a decision-changing native event instead of continuing that patrol. Only call wait_agent for an unfinished direct child whose result is necessary, with no other higher-priority work. This policy applies at every authorized delegation layer, including Implementer or Reviewer waiting for an Investigator Scanner; observe only your direct dependencies. First confirm the current Host's meaningful-event early return, user interruption, child notifications and actual tool maximum; unconfirmed capabilities remain UNKNOWN. With confirmed meaningful-event early return and user interruption and no interim decision, default to the supported 60-minute window (timeout_ms=3600000); completion can wake the parent early. Windows are not execution deadlines. If stage checks are necessary or early return is unreliable, recommend 60 seconds for very short tasks, 10–60 minutes for ordinary tasks, and about 30 minutes for longer-task stage checks. Actual tool limits, explicit applicable higher-level limits and exceptions take precedence; neither fixed 60 seconds nor fixed 60 minutes fits every task. Historical averages must not force early wakes. Wait for decision-changing native events across parallel direct dependencies, without per-child polling loops. Distinguish native completion, ordinary messages, timeout, exceptions and UNKNOWN: messages and timeouts do not prove completion; exceptions do not fabricate terminal evidence. A wake-only result needs one available exact native status check; use valid completion once without repeated confirmation. After timeout, reassess the necessary direct dependency and available independent work before any further wait; do not repeat useless waits indefinitely. Do not substitute sleep, high-frequency queries, heartbeat services or status-only model wakeups. Do not poll a finished child or create repeated status-only reasoning turns solely to observe unchanged state when native waiting is available. Tests, builds, CI and external processes belong to their direct executor: use the corresponding tool's actual waiting capability, not wait_agent parameters.
+
+@EXECUTION_OBSERVATION_INSTRUCTIONS@
+
 After user/model steering or turn interruption, an earlier dependency view may be stale.
 Use one exact current status snapshot when needed before waiting again. Wait only when the
 necessary direct dependency is still unfinished; do not wait on one already interrupted,
@@ -912,3 +1103,12 @@ native completion or acceptance guarantees for CI. Reviewer `READY` reports its
 selected read-only challenge; Controller integrates it with the objective, criteria
 and available evidence when deciding product completion. Choose fresh sessions by remaining independence and total context reconstruction cost, never a
 mechanical duration/call threshold or a local PASS alone.
+
+Use the exact failure to choose the next operation:
+
+- `CONTINUITY_INVALID` with a namespaced ID limit. Shorten the local observation and embedded source IDs to 23 characters and retry through the same bound handoff.
+- `THALIRIS_UNSUPPORTED_SHELL_QUOTE`. Use a UTF-8 `--input FILE` or JSON Unicode escapes in inline JSON. For a PowerShell single-quoted shell literal, double each ASCII apostrophe.
+- `INPUT_JSON_INVALID`. Save one UTF-8 JSON object and retry one standalone invocation with `--input FILE`. For supported inline operations the Hook, relying on native `updatedInput`, supplies the base64 transport.
+- `TASK_REVISION_CONFLICT`. Read `details.current_revision` and `details.changes_since` from the error. Reconcile the change and submit against the current revision only if the write still applies.
+- `THALIRIS_CONTROLLER_IDENTITY_NOT_INJECTED` on a compound command. Retry the affected operation as one direct pinned-runner invocation. If that direct form still lacks identity, inspect Hook trust and the owning-session association without synthesizing an actor hash.
+- `STATE_SCHEMA_INCOMPATIBLE`. Select the exact task and inspect the runner/state schema before using the explicit authorized recovery path in `--section task-recovery`.

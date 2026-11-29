@@ -1,0 +1,206 @@
+"""Host-side delivery cursor and first-screen recovery context."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from thaliris import core, fulfillment, recovery
+
+
+def named_request(text: str) -> tuple[str, str] | None:
+    markers = re.findall(r"(?m)^thaliris-fulfillment:[ \t]*([^\r\n]*)\r?$", text)
+    if not markers:
+        return None
+    if len(markers) != 1:
+        raise ValueError("pass one exact fulfillment request/case marker")
+    return request_ref(json.loads(markers[0]))
+
+
+def request_ref(item: object) -> tuple[str, str]:
+    if not isinstance(item, dict) or set(item) != {"request_id", "case_id"}:
+        raise ValueError("fulfillment marker requires request_id and case_id")
+    return (core._bounded_label(item["request_id"], "request id"), core._bounded_label(item["case_id"], "case id"))
+
+
+def _fingerprint(value: object) -> str:
+    return hashlib.sha256(recovery.canonical_json(value)).hexdigest()
+
+
+def _truncated_delivery(field: str, item: dict, budget: int) -> dict | None:
+    """Return a bounded, explicitly retrievable summary that fits this packet."""
+    identifier = item.get("observation_id") if field == "unincorporated" else item.get("id")
+    if not isinstance(identifier, str):
+        return None
+
+    if field == "unincorporated":
+        summary = {key: item[key] for key in (
+            "observation_id", "candidate", "requirement_ref", "requirement_refs",
+            "requirement_refs_total", "classification", "classification_reason", "submitted_requirement",
+        ) if key in item}
+        claim = item.get("claim")
+        if isinstance(claim, dict):
+            # Keep adverse polarity and claim identity visible; exact cited evidence
+            # remains in the Core ledger and can be fetched with the marker below.
+            summary["claim"] = {key: claim[key] for key in ("requirement", "polarity", "basis") if key in claim}
+        excerpt = item.get("excerpt") if isinstance(item.get("excerpt"), str) else ""
+        summary["excerpt"] = ""
+    else:
+        summary = {key: item[key] for key in (
+            "id", "candidate", "requirement_ref", "outcome", "observation_ref_count",
+        ) if key in item}
+        excerpt = ""
+        summary["summary"] = ""
+
+    summary["summary_truncated"] = True
+    summary["on_demand"] = f"task-get {identifier}"
+
+    def shaped(length: int) -> dict:
+        value = dict(summary)
+        if field == "unincorporated":
+            value["excerpt"] = excerpt[:length]
+        else:
+            value["summary"] = excerpt[:length]
+        return value
+
+    if len(recovery.canonical_json(shaped(0))) > budget:
+        return None
+    low, high = 0, len(excerpt)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(recovery.canonical_json(shaped(middle))) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return shaped(low)
+
+
+def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lines: dict, *, reset: bool) -> bool:
+    """Select changed entries and save the exact content cursor for this task/session.
+
+    This marker has no authority or acceptance significance. The caller owns the
+    project lock. Older and omitted items remain retrievable from the ledger.
+    """
+    groups, unresolved, latest = recovery.grouped_evidence(state)
+    by_collection = {
+        "unincorporated": groups,
+        "unresolved_judgments": unresolved,
+        "latest_judgments": latest,
+    }
+    previous = {}
+    path = None
+    try:
+        path = recovery._task_file(root, state["task_id"], f"evidence-cursors/{session_hash}.json")
+        # A compaction clears model context, not delivery history. Keeping the
+        # cursor leaves already delivered carry available on demand while new
+        # or changed evidence remains eligible for the next bounded packet.
+        if path.exists():
+            previous = json.loads(path.read_bytes())
+            if not isinstance(previous, dict):
+                previous = {}
+    except (OSError, ValueError):
+        packet["cursor_status"] = "UNKNOWN"
+    seen = {}
+    remaining = 3200
+    omitted = {}
+    selected = {field: [] for field in by_collection}
+    pending = []
+    field_order = {field: index for index, field in enumerate(by_collection)}
+    for field, items in by_collection.items():
+        old = previous.get(field, {})
+        if not isinstance(old, dict):
+            old = {}
+        current = seen[field] = {}
+        for index, item in enumerate(items):
+            key = item["observation_id"] if field == "unincorporated" else item["id"]
+            digest = _fingerprint(item)
+            prior = old.get(key)
+            if isinstance(prior, str):
+                # Retain only a previously delivered fingerprint for a still
+                # open item. An omitted change keeps its older fingerprint,
+                # so it remains pending on the next native delivery.
+                current[key] = prior
+            if digest == prior:
+                current[key] = digest
+                continue
+            visible = item
+            refs = item.get("requirement_refs", [])
+            if len(refs) > 12:
+                visible = {**item, "requirement_refs": refs[:12], "requirement_refs_total": len(refs)}
+            size = len(recovery.canonical_json(visible))
+            claim = item.get("claim")
+            polarity = claim.get("polarity") if isinstance(claim, dict) else None
+            adverse = polarity in {"contradicts", "unknown"} or item.get("outcome") in {"repair", "unknown"}
+            pending.append((0 if adverse else 1, field_order[field], index, field, key, digest, visible, size))
+
+    # Select fresh adverse evidence first, then other fresh changes, with
+    # stable collection and ledger order as tie breakers. Older unchanged carry
+    # stays available through the on-demand task-status / task-get paths.
+    for _, _, _, field, key, digest, visible, size in sorted(pending, key=lambda item: item[:3]):
+        if size <= remaining:
+            selected[field].append(visible)
+            seen[field][key] = digest
+            remaining -= size
+        else:
+            summary = _truncated_delivery(field, visible, remaining)
+            if summary is not None:
+                selected[field].append(summary)
+                # The bounded summary is itself delivered: its exact ID and
+                # retrieval marker keep the full adverse evidence reachable.
+                seen[field][key] = digest
+                remaining -= len(recovery.canonical_json(summary))
+            omitted[field] = omitted.get(field, 0) + 1
+    for field, items in by_collection.items():
+        packet[field] = selected[field]
+        packet[field + "_total"] = len(items)
+    # A newly recorded verification result can have exactly the same standing
+    # counts as a previous run. Keep the result identity in the cursor as well.
+    seen["diagnostics"] = _fingerprint([packet["unassociated_handoffs_total"], packet["unassociated_handoffs"],
+        packet.get("unassociated_handoffs_status"), packet.get("inbox_pending"), lines,
+        [row["id"] for row in state["verification_results"]]])
+    # Omitted full bodies do not make an unchanged Hook changed. A visible
+    # summary advances the content cursor; an item with no room even for that
+    # summary remains unacknowledged and will be retried when space is available.
+    changed = previous != seen
+    if changed and path is not None:
+        try:
+            core._atomic_write(path, recovery.canonical_json(seen))
+        except OSError:
+            packet["cursor_status"] = "UNKNOWN"
+    if previous.get("diagnostics") == seen["diagnostics"]:
+        packet.pop("unassociated_handoffs", None)
+        packet.pop("inbox_pending", None)
+        lines.clear()
+    packet["on_demand"] = "task-status --view full --evidence-offset 0; task-get <id>; task-recovery"
+    if omitted:
+        packet["changed_items_available_on_demand"] = omitted
+    return changed
+
+
+def recovery_first_screen(root: Path, state: dict | None) -> str:
+    output = []
+    try:
+        entries = fulfillment.entries(root)
+    except (OSError, ValueError, TypeError):
+        entries = []
+        output.append("Fulfillment Index is UNKNOWN. Resolve it before re-dispatching named one-time work.")
+    satisfied = [item for item in entries if item["status"] == "satisfied"]
+    if satisfied:
+        output.append("Fulfilled one-time requests. Preserve these dispositions across compaction.")
+        for item in satisfied[:12]:
+            output.append(f"- {item['request_id']}/{item['case_id']} ({item['criteria_version']}) {item['label']}")
+        if len(satisfied) > 12:
+            output.append(f"{len(satisfied)} satisfied in total.")
+        output.append("Use task-fulfillment-list for all entries. Reopen only on an evidenced regression or changed criteria.")
+    reopened = [item for item in entries if item["status"] == "reopened"]
+    if reopened:
+        output.append("Reopened requests: " + " | ".join(f"{item['request_id']}/{item['case_id']}" for item in reopened[:6]))
+    if state is not None and state["status"] == "ACTIVE":
+        output.append(f"ACTIVE goal ({state['task_id']}): {state['goal'][:512]}")
+        if state["active_work"]:
+            output.append("Active work: " + " | ".join(item[:200] for item in state["active_work"][:4]))
+        if "capacity-continuation" in core._known_ids(state, "evidence_refs"):
+            output.append("Read the predecessor's unresolved links with task-recovery --predecessor.")
+    return "\n".join(output)

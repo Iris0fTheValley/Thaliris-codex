@@ -1,0 +1,44 @@
+{
+  "source": {
+    "rollout": "sessions/2026/11/20/rollout-2026-11-20T22-10-58-01a1c8e6-8ba6-7851-ada9-a615876d3e1b_01a1fc15-ef91-7091-b976-6c8385fedac6.jsonl",
+    "sha256": "de12a5caec18582a5dc41870fdbe3239ca6d0450d6ea3c79f4962224dff3f1af",
+    "replay_boundary": "Project the exact ContextCompaction completion boundaries into SessionStart(source=compact), the adapter recovery ingress. The original rollout events do not attest native Hook delivery."
+  },
+  "request": {
+    "ordinal": 54550,
+    "line": 10940,
+    "timestamp": "2026-11-21T14:56:18.727Z",
+    "item_id": "01a1fe9b-b11d-7e82-b3b8-bcab9c0ea956",
+    "client_id": "965ef6c4-cf0d-4f59-960d-2a16304c345a",
+    "camera_criteria_quote": "这些用生图工具重做示例，当前的不够直观，只做备用参考示例，不做主视觉图",
+    "camera_criteria_readings": [
+      "Only the existing examples are relegated to reserve reference. New images may become main visuals.",
+      "The reserve-reference-only restriction also applies to the newly generated examples."
+    ],
+    "cases": [
+      {"case_id": "photography-low-angle", "label": "摄影::低机位"},
+      {"case_id": "photography-high-angle", "label": "摄影::高机位"},
+      {"case_id": "photography-wide-angle", "label": "摄影::广角镜头"},
+      {"case_id": "photography-telephoto-compression", "label": "摄影::长焦压缩"},
+      {"case_id": "photography-shallow-depth-of-field", "label": "摄影::浅景深"},
+      {"case_id": "photography-deep-depth-of-field", "label": "摄影::深景深"},
+      {"case_id": "photography-zoom", "label": "摄影::变焦"},
+      {"case_id": "color-complementary-contrast", "label": "色彩::互补色对撞"},
+      {"case_id": "composition-frame-within-frame", "label": "构图::框中框"}
+    ]
+  },
+  "compactions": [
+    {"ordinal": 55455, "line": 11845, "timestamp": "2026-11-21T15:48:09.066Z", "turn_id": "01a1fec9-8972-76e2-99a6-e5f7401c41b1", "item_id": "01a1fec9-fc37-76f1-a700-c5269e5e729b"},
+    {"ordinal": 57420, "line": 13810, "timestamp": "2026-11-21T18:15:01.256Z", "turn_id": "01a1fec9-8972-76e2-99a6-e5f7401c41b1", "item_id": "01a1ff50-47fd-7e51-9f77-20bc8017680a"},
+    {"ordinal": 59476, "line": 15866, "timestamp": "2026-11-21T20:47:43.192Z", "turn_id": "01a1ffb6-e9e1-7362-a258-89d8ece58f70", "item_id": "01a1ffdb-0d44-7a10-b068-3852359797d2"}
+  ],
+  "historical_evidence": {
+    "initial_report": {"ordinal": 55419, "line": 11809, "observation": "Reported seven new camera main visuals, old assets in a reference area, a retained complementary-color main with added example, and replacement of the frame-within-frame example."},
+    "observed_main_assets": {"ordinal": 58263, "line": 14653, "exit_code": 0, "observation": "Detail-data output lists the new camera and frame-within-frame main assets and retained complementary-color main asset. It does not establish the actual disposition of all secondary examples."},
+    "later_reports": [{"ordinal": 58659, "line": 15049}, {"ordinal": 60054, "line": 16444}],
+    "independent_release_between_first_and_second_compaction": "UNKNOWN",
+    "camera_historical_acceptance": "UNKNOWN pending interpretation of the reserve-reference clause",
+    "other_historical_acceptance": "Reports support the two distinct color and composition requests. No source-asset identity or Controller satisfaction is inferred.",
+    "mechanism_test_adoption": "The replay injects an explicit fixture-only Controller adoption receipt for each case to test retention of existing dispositions. This is not historical adoption evidence."
+  }
+}

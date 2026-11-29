@@ -1,16 +1,19 @@
 """Lossless inline task-observe data across native shell/argv boundaries.
 
 This is transport within the existing operation, never an authority source.
-Only a literal JSON object is encoded; executable shell syntax stays visible.
+Only literal observation operands are encoded; executable shell syntax stays visible.
 """
 from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import Collection
 import json
+import re
 
 PREFIX = "utf8-base64:"
 OBSERVATION_OPTION = "--observation-json"
+_TEXT_OPTIONS = {"--text", "--source-path", "--source-command", "--uncertainty"}
 # The one inline-JSON option each direct operation accepts. Controller writes
 # use the generic --json; a readonly child keeps --observation-json.
 INLINE_OPTIONS = {
@@ -19,6 +22,7 @@ INLINE_OPTIONS = {
     "task-check": "--json",
     "task-evidence-register": "--json",
     "task-update": "--json",
+    "task-fulfillment": "--json",
     "identity-note": "--json",
 }
 
@@ -27,30 +31,37 @@ class UnsupportedShellQuote(ValueError):
     """The original shell syntax cannot safely be normalized."""
 
 
-def decode(value: str) -> object:
+def reject_unsafe_powershell_quotes(command: str, options: Collection[str] = frozenset(INLINE_OPTIONS.values()) | _TEXT_OPTIONS) -> None:
+    """Keep the inline diagnostic ahead of standalone command recognition."""
+    if any("\u2018" <= char <= "\u201f" for char in command) and any(option in command for option in options):
+        raise UnsupportedShellQuote("use JSON Unicode escapes for PowerShell smart quotes")
+
+
+def decode_text(value: str) -> str:
     if value.startswith(PREFIX):
         try:
-            value = base64.b64decode(value[len(PREFIX):], altchars=b"-_", validate=True).decode("utf-8")
+            return base64.b64decode(value[len(PREFIX):], altchars=b"-_", validate=True).decode("utf-8")
         except (ValueError, UnicodeError, binascii.Error) as exc:
             raise ValueError("invalid task-observe inline UTF-8 transport") from exc
-    return json.loads(value)
+    return value
 
 
-def literal_object_argument(command: str, *, powershell: bool, option: str = OBSERVATION_OPTION) -> str | None:
-    """Replace one single-quoted JSON argument, preserving every other byte.
+def decode(value: str) -> object:
+    return json.loads(decode_text(value))
 
-    The caller must independently prove the trusted standalone task-observe
-    route. Read literal shell words, including PowerShell doubled apostrophes
-    and POSIX adjacent quoted fragments. Expansions are never evaluated or
-    hidden. Malformed/legacy native-escaped JSON retains its original path.
-    """
+
+def _encode(value: str) -> str:
+    return PREFIX + base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii")
+
+
+def _literal_words(command: str, powershell: bool, options: set[str]) -> list[tuple[str, int, int]] | None:
+    """Read literal shell words with their raw spans, preserving shell expansions."""
     # PowerShell treats smart quotes as delimiters, including inside an ASCII
     # quoted string. Our deliberately small reader only understands ASCII
     # quotes. Refuse the whole inline command rather than hide syntax that the
     # original shell would execute. POSIX keeps these characters as data.
-    if powershell and option in command and any(
-            "\u2018" <= char <= "\u201f" for char in command):
-        raise UnsupportedShellQuote("use JSON Unicode escapes for PowerShell smart quotes")
+    if powershell:
+        reject_unsafe_powershell_quotes(command, options)
     words: list[tuple[str, int, int]] = []
     index = 0
     while index < len(command):
@@ -85,6 +96,14 @@ def literal_object_argument(command: str, *, powershell: bool, option: str = OBS
                 value.append(char)
                 index += 1
         words.append(("".join(value), start, index))
+    return words
+
+
+def literal_object_argument(command: str, *, powershell: bool, option: str = OBSERVATION_OPTION) -> str | None:
+    """Replace one literal JSON object operand of a proven standalone invocation."""
+    words = _literal_words(command, powershell, {option})
+    if words is None:
+        return None
     options = [i for i, (word, _, _) in enumerate(words) if word == option]
     if len(options) != 1 or options[0] + 1 >= len(words):
         return None
@@ -98,7 +117,42 @@ def literal_object_argument(command: str, *, powershell: bool, option: str = OBS
     if not isinstance(body, dict):
         return None
     try:
-        encoded = PREFIX + base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii")
+        encoded = _encode(value)
     except UnicodeError:
         return None
     return command[:start] + encoded + command[end:]
+
+
+def literal_text_arguments(command: str, *, powershell: bool) -> str | None:
+    """Encode quoted shorthand values within a proven standalone observation call."""
+    words = _literal_words(command, powershell, _TEXT_OPTIONS)
+    if words is None:
+        return None
+    replacements = []
+    for index, (word, start, end) in enumerate(words):
+        option, equals, inline = word.partition("=")
+        if option not in _TEXT_OPTIONS or not command.startswith(option, start):
+            continue
+        if equals:
+            if not command.startswith(option + "=", start):
+                continue
+            start += len(option) + 1
+            value = inline
+        elif index + 1 < len(words) and command[start:end] == option:
+            value, start, end = words[index + 1]
+        else:
+            continue
+        raw = command[start:end]
+        if raw[:1] not in {"'", '"'}:
+            continue
+        if powershell and re.fullmatch(r"'(?:[^']|'')*'|\"[^\"]*\"", raw) is None:
+            return None
+        try:
+            replacements.append((start, end, _encode(value)))
+        except UnicodeError:
+            return None
+    if not replacements:
+        return None
+    for start, end, encoded in reversed(replacements):
+        command = command[:start] + encoded + command[end:]
+    return command

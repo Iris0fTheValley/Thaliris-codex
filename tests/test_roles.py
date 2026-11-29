@@ -114,7 +114,7 @@ def test_ordinary_profiles_inherit_selection_and_static_astra_profiles_stay_fixe
         assert "model choice follows the current semantic slice" not in value["developer_instructions"]
         assert "Facts unknown route to Investigator" not in value["developer_instructions"]
         if role in {"implementer", "focused-implementer"}:
-            assert roles._EXECUTOR_INSTRUCTIONS in value["developer_instructions"]
+            assert "rerun the smallest meaningful check without approval" in value["developer_instructions"]
     for role in ("focused-implementer", "reasoning-specialist"):
         for effort, suffix in (("medium", "astra-medium"), ("xhigh", "xhigh")):
             name = f"thaliris-{role}-{suffix}.toml"
@@ -124,6 +124,27 @@ def test_ordinary_profiles_inherit_selection_and_static_astra_profiles_stay_fixe
         value = tomllib.loads(codex_adapter._agent_profile(name[:-5], role, model, effort).decode())
         expected = ("gpt-6.2-astra", effort) if "astra-medium" in name or name.endswith("-xhigh.toml") else ("gpt-6-luna", "xhigh")
         assert (value["model"], value["model_reasoning_effort"]) == expected
+
+
+def test_agent_profile_prompts_use_readable_toml_multiline_strings_with_exact_roundtrip() -> None:
+    edge_cases = (
+        "\nleading and trailing newlines\n",
+        'embedded """ quotes, \\\\slashes, tabs\t, carriage\rreturns, and control \x01',
+        "Unicode stays readable: café 🪷",
+    )
+    for value in edge_cases:
+        serialized = codex_adapter._toml_multiline_basic_string(value)
+        assert tomllib.loads("prompt = " + serialized)["prompt"] == value
+
+    for name, (model, effort, role) in roles.agent_profiles().items():
+        raw = codex_adapter._agent_profile(name.removesuffix(".toml"), role, model, effort)
+        text = raw.decode("utf-8")
+        parsed = tomllib.loads(text)
+        assert parsed["developer_instructions"] == roles.profile_instructions(role, name.removesuffix(".toml"))
+        assert 'developer_instructions = """### Role Mission\n' in text
+        prompt_assignment = next(line for line in text.splitlines() if line.startswith("developer_instructions = "))
+        assert len(prompt_assignment) < 180
+        assert len(text.splitlines()) > 12
 
 
 @pytest.mark.parametrize("constraint", [None, "luna-only"])

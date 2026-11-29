@@ -74,7 +74,7 @@ def _selected_message(candidate: str = "candidate-current", refs: list[str] | No
 
 
 def _spawn(root: Path, role: str, agent: str, *, parent: dict[str, object] | None = None,
-           marker: str | None = None) -> tuple[dict[str, object], str]:
+           marker: str | None = None, capture: list[str] | None = None) -> tuple[dict[str, object], str]:
     selected_model = roles.ROLE_MODEL_ROUTING_DEFAULTS.get(role)
     selection = ({"model": selected_model[0], "reasoning_effort": selected_model[1]}
                  if selected_model is not None else {})
@@ -91,9 +91,11 @@ def _spawn(root: Path, role: str, agent: str, *, parent: dict[str, object] | Non
     decision = lifecycle.handle_hook(root, "PreToolUse", request)
     assert not decision or json.loads(decision)["hookSpecificOutput"].get("permissionDecision") != "deny", decision
     child = _identity(role, agent)
-    lifecycle.handle_hook(root, "PostToolUse", {**request, "tool_response": {"agent_id": agent, "nickname": None}})
+    first_delivery = lifecycle.handle_hook(root, "PostToolUse", {**request, "tool_response": {"agent_id": agent, "nickname": None}})
     assert lifecycle._record_subagent_start(root, child)
-    lifecycle.handle_hook(root, "PostToolUse", {**request, "tool_response": {"task_name": f"/root/{agent}"}})
+    second_delivery = lifecycle.handle_hook(root, "PostToolUse", {**request, "tool_response": {"task_name": f"/root/{agent}"}})
+    if capture is not None:
+        capture.extend(item for item in (first_delivery, second_delivery) if item)
     task_id = core.task_show(root)["state"]["task_id"]
     record = next(item for item in lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)["children"]
                   if item.get("agent_id_hash") == lifecycle._identity_hash(agent))
@@ -395,14 +397,16 @@ def test_opaque_native_spawn_reports_gap_then_exact_controller_association_suppo
     # payload_hash matched those opaque strings, not the intended plaintext.
     # This real-shaped input must stay opaque. The explicit association path
     # preserves native provenance without pretending marker extraction worked.
-    child, handoff_id = _spawn(root, "implementer", "opaque-native-parent", marker="gAAAAABopaqueHostMessage")
-    raw = lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="list_agents", tool_response={"agents": []}))
+    delivered = []
+    child, handoff_id = _spawn(root, "implementer", "opaque-native-parent", marker="gAAAAABopaqueHostMessage", capture=delivered)
+    raw = next(item for item in delivered if "Selected observations for unassociated handoffs" in item)
     context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
     packet = json.loads(context.splitlines()[-1])
     assert packet["unassociated_handoffs"] == [{"handoff_id": handoff_id,
         "role": "implementer", "parent_handoff_id": None}]
     assert packet["unassociated_handoffs_total"] == 1
     assert "task-evidence-register" in context
+    assert lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="list_agents", tool_response={"agents": []})) == ""
     with pytest.raises(ValueError, match="selected handoff has no evidence association"):
         codex_adapter.task_observe(root, "implementer", handoff_id, lifecycle._identity_hash("opaque-native-parent"),
                                    observation_json=json.dumps(_observation("O-opaque")))
@@ -458,8 +462,9 @@ def test_two_dispatched_regions_keep_local_provenance_and_controller_global_judg
     authority_before = task_authority.check(root)["contract"]
     goal_before = core.task_show(root)["state"]["goal"]
     handoffs = []
+    delivered = []
     for region in ("navigation", "evidence"):
-        child, handoff = _spawn(root, "investigator", f"region-{region}", marker=_selected_message())
+        child, handoff = _spawn(root, "investigator", f"region-{region}", marker=_selected_message(), capture=delivered)
         handoffs.append(handoff)
         codex_adapter.task_observe(root, "investigator", handoff, lifecycle._identity_hash(f"region-{region}"),
                                    observation_json=json.dumps(_observation(f"O-{region}")))
@@ -476,7 +481,8 @@ def test_two_dispatched_regions_keep_local_provenance_and_controller_global_judg
         {"agent_name": f"/root/region-{region}", "agent_status": {"completed": f"distilled {region} conclusion"}}
         for region in ("navigation", "evidence")]}))
     context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
-    assert "O-navigation" in context and "O-evidence" in context
+    assert "O-navigation" in "\n".join(delivered)
+    assert "O-evidence" in context and "O-navigation" not in context
     # One precise post-result read is equally legal. The model determines its
     # immediate decision purpose; native completion cannot judge acceptance.
     assert lifecycle.handle_hook(root, "PreToolUse", _event(tool_name="Bash",

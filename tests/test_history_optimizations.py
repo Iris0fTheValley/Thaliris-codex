@@ -5,6 +5,7 @@ completed result text is synthetic. These tests do not probe native wake ingress
 """
 import hashlib
 import json
+import os
 import shlex
 
 import pytest
@@ -149,6 +150,70 @@ def test_empty_and_ended_native_dependencies_do_not_enter_long_wait(evidence_tas
     # not_found cannot erase terminal facts.
     observe_native(root, [{"agent_name": "/root/interrupted", "agent_status": "not_found"}], call_id="absent")
     assert "THALIRIS_WAIT_NO_UNFINISHED_DEPENDENCY" in wait(root)
+
+
+@pytest.mark.parametrize(("tool_name", "input_key", "target_key"), [
+    ("send_message", "tool_input", "target"),
+    ("collaboration.followup_task", "tool_input", "target"),
+    ("collaborationsend_input", "input", "id"),
+])
+def test_stopped_child_denies_communication_aliases(evidence_task, tool_name, input_key, target_key):
+    root, _ = evidence_task
+    child, _ = _spawn(root, "investigator", "stopped-child")
+    request = _event(tool_name=tool_name, **{input_key: {target_key: "/root/stopped-child", "message": "supplement"}})
+    assert lifecycle._active_child_communication(root, request)
+    assert lifecycle.handle_hook(root, "SubagentStop", child) == ""
+    assert not lifecycle._active_child_communication(root, request)
+
+    decision = json.loads(lifecycle.handle_hook(root, "PreToolUse", request))["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    reason = decision["permissionDecisionReason"]
+    assert "THALIRIS_CHILD_STOP_OBSERVED: SubagentStop observed" in reason
+    assert "send_message cannot wake an idle V2 child" in reason
+    assert "list_agents once" in reason and "close_agent if idle or completed" in reason
+    assert 'fork_turns="none"' in reason
+
+
+def test_stopped_direct_dependency_is_not_waitable_or_native_terminal(evidence_task):
+    root, task_id = evidence_task
+    child, _ = _spawn(root, "investigator", "stopped-child")
+    assert wait(root) == ""
+    assert lifecycle.handle_hook(root, "SubagentStop", child) == ""
+    path = lifecycle._lifecycle_path(root, task_id)
+    row = lifecycle._load_lifecycle(path, task_id)["children"][0]
+    assert row["stop_observed"] is not None
+    assert not lifecycle._native_execution_terminal(row)
+
+    decision = json.loads(wait(root))["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    reason = decision["permissionDecisionReason"]
+    assert "THALIRIS_WAIT_CHILD_STOP_OBSERVED: SubagentStop observed" in reason
+    assert "list_agents once" in reason and "close_agent if idle or completed" in reason
+    assert not lifecycle.native_execution_closed(root)
+    revision = core.task_show(root)["state"]["revision"]
+    with pytest.raises(core.ThalirisError) as caught:
+        codex_adapter.task_close(root, revision)
+    assert caught.value.code == "TASK_NATIVE_EXECUTION_RISK"
+
+
+def test_stopped_direct_dependency_does_not_block_wait_for_active_sibling(evidence_task):
+    root, _ = evidence_task
+    stopped, _ = _spawn(root, "investigator", "stopped-child")
+    _spawn(root, "investigator", "active-sibling")
+    assert lifecycle.handle_hook(root, "SubagentStop", stopped) == ""
+    assert wait(root) == ""
+
+    observe_native(root, [{"agent_name": "/root/active-sibling", "agent_status": {"completed": None}}])
+    assert "THALIRIS_WAIT_CHILD_STOP_OBSERVED" in wait(root)
+
+
+def test_nested_wait_denies_stopped_direct_dependency_only_for_its_parent(evidence_task):
+    root, _ = evidence_task
+    parent, _ = _spawn(root, "implementer", "executor")
+    scanner, _ = _spawn(root, "investigator", "scanner", parent=parent)
+    assert lifecycle.handle_hook(root, "SubagentStop", scanner) == ""
+    assert "THALIRIS_WAIT_CHILD_STOP_OBSERVED" in wait(root, parent)
+    assert wait(root) == ""
 
 
 def test_close_unbound_conflict_selector_is_exact_after_disposed_child(evidence_task):
@@ -383,20 +448,53 @@ def test_nested_reservation_is_local_and_collision_cannot_hide_its_other_partici
 
 def test_resident_chunks_reassemble_exact_unicode_delivery(monkeypatch):
     monkeypatch.setattr(guidance, "resident", lambda runner: "字😀e\u0301\n" * 31 + runner)
-    chunks = []
+    rows = []
     offset, digest = 0, None
     while offset is not None:
         row = guidance.resident_chunk("runner", offset=offset, limit=7, expected_sha256=digest)
         digest = row["controller_guidance_sha256"]
         assert row["complete_acknowledgement"] is False
-        chunks.append(row["content"])
+        if row["next_offset"] is None:
+            assert row["next_command"] is None
+        else:
+            assert row["next_command"].endswith(
+                f"--offset {row['next_offset']} --limit 7 --expected-sha256 {digest}"
+            )
+        rows.append(row)
         offset = row["next_offset"]
-    delivery = "".join(chunks)
+    delivery = "".join(item["content"] for item in rows)
     assert delivery == guidance.delivered_resident("runner")
-    assert hashlib.sha256(delivery.encode()).hexdigest() == row["delivery_sha256"]
-    assert len(delivery.encode()) == row["delivery_utf8_bytes"]
-    assert row["controller_guidance_utf8_bytes"] == len(guidance.resident("runner").encode())
+    assert hashlib.sha256(delivery.encode()).hexdigest() == rows[-1]["delivery_sha256"]
+    assert len(delivery.encode()) == rows[-1]["delivery_utf8_bytes"]
+    assert rows[-1]["controller_guidance_utf8_bytes"] == len(guidance.resident("runner").encode())
     assert "THALIRIS CONTROLLER GUIDANCE END" in delivery
+
+    def complete(sequence):
+        expected_offset = 0
+        for item in sequence:
+            assert item["offset"] == expected_offset
+            assert item["controller_guidance_sha256"] == digest
+            assert item["controller_guidance_utf8_bytes"] == rows[0]["controller_guidance_utf8_bytes"]
+            assert item["delivery_sha256"] == rows[0]["delivery_sha256"]
+            assert item["delivery_utf8_bytes"] == rows[0]["delivery_utf8_bytes"]
+            assert item["delivery_code_points"] == rows[0]["delivery_code_points"]
+            expected_offset = item["end_offset"]
+        assert sequence[-1]["next_offset"] is None
+        stitched = "".join(item["content"] for item in sequence)
+        assert len(stitched) == rows[0]["delivery_code_points"]
+        assert len(stitched.encode()) == rows[0]["delivery_utf8_bytes"]
+        assert hashlib.sha256(stitched.encode()).hexdigest() == rows[0]["delivery_sha256"]
+
+    complete(rows)
+    with pytest.raises(AssertionError):
+        complete(rows[1:])
+    with pytest.raises(AssertionError):
+        complete([rows[1], rows[0], *rows[2:]])
+    with pytest.raises(AssertionError):
+        complete([rows[0], rows[-1]])
+    with pytest.raises(AssertionError):
+        complete([rows[0], *rows[2:]])
+
     with pytest.raises(core.ThalirisError, match="digest differs"):
         guidance.resident_chunk("changed-runner", offset=7, limit=7, expected_sha256=digest)
     with pytest.raises(ValueError, match="continuation requires"):
@@ -416,3 +514,45 @@ def test_chunk_cli_preserves_full_default_and_rejects_invalid_options(tmp_path, 
     command = "thaliris controller-instructions --resident --offset 0 --limit 6000"
     assert lifecycle._exact_standalone_controller_instructions_request({"tool_name": "Bash", "tool_input": {"command": command}})
     assert not lifecycle._exact_standalone_controller_instructions_request({"tool_name": "Bash", "tool_input": {"command": command + " --surprise x"}})
+    continuation = guidance.resident_chunk("thaliris", offset=0, limit=11)
+    assert lifecycle._exact_standalone_controller_instructions_request({
+        "tool_name": "Bash", "tool_input": {"command": continuation["next_command"]},
+    })
+    assert lifecycle._exact_standalone_controller_instructions_request({
+        "tool_name": "Bash",
+        "tool_input": {"command": "thaliris controller-instructions --resident --offset 0"},
+    })
+
+
+def test_default_resident_chunk_bounds_json_escaping(monkeypatch, tmp_path, capsys):
+    runner = tmp_path / lifecycle.HOST_RUN_SCRIPT_NAME
+    runner.touch()
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: runner.resolve())
+    monkeypatch.setattr(guidance, "resident", lambda _runner: "字😀e\u0301\0\n" * 1024)
+    assert cli.main([
+        "--root", str(tmp_path), "controller-instructions", "--resident", "--offset", "0",
+    ]) == 0
+    output = capsys.readouterr().out
+    assert len(output.encode()) <= 4500
+    row = json.loads(output)
+    encoded_content = json.dumps(row["content"], ensure_ascii=False).encode()
+    assert len(encoded_content) - 2 <= guidance.RESIDENT_CHUNK_JSON_BYTES
+    assert len(row["content"]) == row["end_offset"]
+    assert row["next_offset"] == row["end_offset"]
+    assert row["complete_acknowledgement"] is False
+    assert "--limit" not in row["next_command"]
+    assert row["next_command"].startswith(f"{guidance.runner_command(runner)} controller-instructions ")
+    assert lifecycle._exact_standalone_controller_instructions_request({
+        "tool_name": "functions.exec_command",
+        "tool_input": {"cmd": row["next_command"], "shell": "powershell" if os.name == "nt" else "bash"},
+    })
+    bootstrap_fields = guidance.guidance_delivery_fields("thaliris")
+    assert bootstrap_fields["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
+    assert bootstrap_fields["controller_guidance"] == row["content"]
+
+    cli_args = ["controller-instructions", "--resident", "--offset", str(row["next_offset"])]
+    assert cli.main(cli_args + ["--expected-sha256", "a" * 64]) != 0
+    assert "CONTROLLER_GUIDANCE_CHANGED" in capsys.readouterr().out
+    assert cli.main(cli_args) != 0
+    assert "continuation requires --expected-sha256" in capsys.readouterr().out

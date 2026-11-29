@@ -28,6 +28,7 @@ from tests.test_evidence_continuity_adapter import (
 )
 
 OWNER = "evidence-controller-session"
+OWNER_HASH = lifecycle._identity_hash(OWNER)
 PASSING = [sys.executable, "-c", "raise SystemExit(0)"]
 FAILING = [sys.executable, "-c", "raise SystemExit(3)"]
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -187,7 +188,8 @@ def test_controller_declares_verifies_and_the_gate_withholds_until_green_or_over
     assert code == 2 and withheld["code"] == "VERIFICATION_WITHHELD" and _revision(root) == revision
     assert withheld["details"]["withheld"][0]["checks"][0] == {"id": "C1", "status": "unrun"}
 
-    code, red = _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1")
+    code, red = _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1",
+                     "--controller-session-id-hash", OWNER_HASH)
     assert code == 0 and red["result"]["outcome"] == "FAIL" and red["result"]["status"] == "red", red
     assert red["result"]["exit_code"] == 3 and "evidence" in red and red["Verification"]["red"] == 1
     assert core.task_get(root, "C1.r1")["object"]["observed_by"] == "controller"
@@ -209,7 +211,7 @@ def test_controller_declares_verifies_and_the_gate_withholds_until_green_or_over
     code, superseded = _declare(root, task_id, capsys, _check(command=PASSING), "--supersede")
     assert code == 0 and superseded["checks"][0]["declaration"] == 2
     code, green = _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1",
-                       "--base-revision", str(_revision(root)))
+                       "--base-revision", str(_revision(root)), "--controller-session-id-hash", OWNER_HASH)
     assert code == 0 and green["result"]["status"] == "green" and green["result"]["fresh"] is True, green
     # Green grants nothing: no judgment appeared; the model still judges.
     assert [item["id"] for item in _state(root)["evidence_continuity"]["judgments"]] == ["J1"]
@@ -243,21 +245,33 @@ def test_close_is_withheld_until_the_controller_records_an_override(typed_task, 
     assert {item["requirement"] for item in closed["surfaced"]} == {"R2"}
 
 
-def test_check_and_verify_actor_rules_at_the_cli_boundary(typed_task, capsys):
+def test_check_and_verify_actor_rules_at_the_cli_boundary(typed_task, capsys, monkeypatch):
     root, task_id = typed_task
     code, refused = _run(root, task_id, capsys, "task-check", "--role", "implementer", "--base-revision", str(_revision(root)),
                          "--json", json.dumps(_check()))
     assert code == 2 and refused["error"] == "only Controller may perform this operation"
     assert "checks" not in _state(root)
     assert _declare(root, task_id, capsys, _check())[0] == 0
-    code, missing = _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C-absent")
+
+    def refuse_execution(*args):
+        pytest.fail("declared argv ran despite a refused verification")
+
+    monkeypatch.setattr(core, "_run_declared_check", refuse_execution)
+    controller = ("task-verify", "--role", "controller")
+    owner = ("--controller-session-id-hash", OWNER_HASH)
+    code, unbound = _run(root, task_id, capsys, *controller, "--check", "C1")
+    assert code == 2 and unbound["code"] == "THALIRIS_CONTROLLER_IDENTITY_NOT_INJECTED"
+    code, wrong_owner = _run(root, task_id, capsys, *controller, "--check", "C1",
+                             "--controller-session-id-hash", "0" * 64)
+    assert code == 2 and wrong_owner["code"] == "THALIRIS_CONTROLLER_NOT_OWNER"
+    code, missing = _run(root, task_id, capsys, *controller, "--check", "C-absent", *owner)
     assert code == 2 and missing["code"] == "CHECK_NOT_FOUND"
-    code, mixed = _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1", "--handoff-id", "handoff-x")
+    code, mixed = _run(root, task_id, capsys, *controller, "--check", "C1", "--handoff-id", "handoff-x", *owner)
     assert code == 2 and "takes no handoff" in mixed["error"]
     # A role label alone is no identity: a child needs its exact live handoff binding.
     code, unbound = _run(root, task_id, capsys, "task-verify", "--role", "implementer", "--check", "C1")
     assert code == 2 and "exact live native handoff producer" in unbound["error"]
-    code, stale = _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1", "--base-revision", "1")
+    code, stale = _run(root, task_id, capsys, *controller, "--check", "C1", "--base-revision", "1", *owner)
     assert code == 2 and stale["code"] == "TASK_REVISION_CONFLICT"
     assert not [item for item in _state(root)["verification_results"] if "check_id" in item]
 
@@ -321,7 +335,7 @@ def test_a_ledger_edit_during_a_check_run_is_refused_and_never_anchored(typed_ta
 
     monkeypatch.setattr(core, "_run_declared_check", edited_during_run)
     with pytest.raises(ValueError, match="TASK_AUTHORITY_STATE_CHANGED"):
-        codex_adapter.task_verify(root, "controller", "C1")
+        codex_adapter.task_verify(root, "controller", "C1", controller_session_id_hash=OWNER_HASH)
     # No result was appended and the changed bytes were not checkpointed over.
     with pytest.raises(ValueError, match="TASK_AUTHORITY_STATE_CHANGED"):
         task_authority.check(root)
@@ -677,7 +691,8 @@ def test_a_withheld_check_is_shown_with_no_open_observation_and_stays_bounded(ty
     assert "Verification: 1 unrun of 1 declared checks" in context and "--override-reason" in context
     assert "A green check grants nothing." in context
 
-    assert _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1")[0] == 0
+    assert _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1",
+                "--controller-session-id-hash", OWNER_HASH)[0] == 0
     # All green, nothing open and no judgment yet: there is nothing to re-present.
     assert lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response="ok")) == ""
     # A source change makes the result stale for the current tree, which is shown again.
@@ -748,15 +763,20 @@ def test_child_guidance_states_task_verify_and_the_exact_claim_block():
 
 def test_controller_guidance_states_the_verification_first_routine():
     resident = controller_instructions.resident("runner")
+    details = controller_instructions.render(section="routing")
+    completion = controller_instructions.render(section="completion")
+    for phrase in ("compiled requirements", "task-check", "task-verify --check ID",
+                   "VERIFICATION_WITHHELD", "judgment-only requirements", "thaliris-claims"):
+        assert phrase in resident, phrase
     for phrase in (
         "Mechanism may\nwithhold; only a model may grant",
         "`kind` is `compiled`", "`judgment-only` (the default when\nomitted)", "task-check --role controller",
-        "task-verify --role\nROLE --check C1", "`VERIFICATION_WITHHELD`", "--override-reason '<why>'",
-        "A green check grants nothing", "`task-check --supersede`", "as `surfaced`",
-        "single-agent or adaptive", "Adaptive is the quick admission", "advisories never block",
+        "task-verify --check C1", "`VERIFICATION_WITHHELD`", "--override-reason '<why>'",
+        "A green check grants nothing", "`task-check --supersede`", "advisories never block",
         "prefer escalating\nto delegated with `task-mode`", "`thaliris-claims` block",
     ):
-        assert phrase in resident, phrase
+        assert phrase in details, phrase
+    assert "returns the\n`surfaced` judgment-only and partial requirements" in completion
     # Superseded statements were replaced, not left beside the new rule.
     assert "before recording `DONE`; it does not" not in resident
     assert "delegated, controller-direct\nor single-agent. Omitted" not in resident
@@ -827,7 +847,7 @@ def test_released_predecessor_profiles_still_upgrade_only_with_exact_bytes_and_f
 def test_adapter_and_core_versions_are_paired():
     import thaliris
     import thaliris_codex
-    assert thaliris_codex.__version__ == "0.6.1"
+    assert thaliris_codex.__version__ == "0.6.2"
     project = tomllib.loads((REPOSITORY / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"] == "0.6.1" and project["dependencies"] == ["thaliris>=0.6.2,<0.7"]
-    assert thaliris.__version__ == "0.6.2"
+    assert project["version"] == "0.6.2" and project["dependencies"] == ["thaliris>=0.6.3,<0.7"]
+    assert thaliris.__version__ == "0.6.3"

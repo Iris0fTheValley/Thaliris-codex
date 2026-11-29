@@ -18,7 +18,7 @@ Thaliris builds on the native Agent capabilities of Hosts such as Codex, DeepSee
 
 > **Status: Beta.** Real refactoring work has shown an implementer dispatching an investigation, a Controller starting an independent review, and counterevidence driving repairs. The sample is too small to establish a general quality or cost advantage. See [empirical observations](#empirical-observations).
 >
-> **Versions:** this Codex integration describes adapter 0.6.1 and Core 0.6.2. Version numbers describe source, not an installation on a given machine; updated files in a repository or on disk do not prove that a running Host has loaded the new version.
+> **Versions:** this Codex integration describes adapter 0.6.2 and Core 0.6.3. Version numbers describe source, not an installation on a given machine; updated files in a repository or on disk do not prove that a running Host has loaded the new version.
 
 ## Why more than context management
 
@@ -210,7 +210,7 @@ Removing Thaliris should not make the underlying development process incorrect.
 
 ## Native Codex integration
 
-Thaliris-codex connects shared semantics to Codex's native Agents, role profiles, Hooks and session lifecycle. Its package requirement is `thaliris>=0.6.2,<0.7`; CI and release builds select the exact Core commit in `release/core.lock.json`. Core provides task records, evidence, cross-Host child handoffs and the task authority API; the Codex Adapter handles native admission, routing, identity association and lifecycle observation. See the [integration protocol](adapter/codex/README.md).
+Thaliris-codex connects shared semantics to Codex's native Agents, role profiles, Hooks and session lifecycle. Its package requirement is `thaliris>=0.6.3,<0.7`; CI and release builds select the exact Core commit in `release/core.lock.json`. Core provides task records, evidence, cross-Host child handoffs and the task authority API; the Codex Adapter handles native admission, routing, identity association and lifecycle observation. See the [integration protocol](adapter/codex/README.md).
 
 Default model and effort routing for ordinary roles is shown below. During managed dispatch, the Adapter supplies omitted selection fields only for an exact registered Thaliris role and preserves explicit choices:
 

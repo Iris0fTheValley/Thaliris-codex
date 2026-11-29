@@ -67,18 +67,37 @@ def test_ambiguous_session_refuses_parent_but_exact_repository_and_child_remain_
     assert "REPOSITORY_ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root.parent, "PreToolUse", event)
     assert repository_association.resolve(event, root) == root
     assert repository_association.resolve(event, other) == other
+    admission = {**event, "tool_name": "Bash", "tool_input": {
+        "command": f'thaliris --root "{other}" task-start goal --authority-contract authority.json'}}
+    assert lifecycle._associated_repository_root(root.parent, admission) == other
     assert lifecycle._claim_agent_association(root, task_id, lifecycle._identity_hash("exact-child"))
     assert repository_association.resolve({**event, "agent_id": "exact-child"}, root.parent) == root
+    with pytest.raises(ValueError, match="REPOSITORY_ASSOCIATION_CONFLICT"):
+        lifecycle._associated_repository_root(root.parent, {**admission, "agent_id": "exact-child"})
 
 
 @pytest.mark.parametrize("evidence_task", ["git", "nongit"], indirect=True)
 def test_stale_navigation_never_adopts_another_repository(evidence_task):
-    root, _ = evidence_task
+    root, task_id = evidence_task
     path = lifecycle._association_path(root, lifecycle._identity_hash("evidence-controller-session"))
     path.unlink()
     raw = lifecycle.handle_hook(root.parent, "PreToolUse", _event(cwd=str(root.parent), tool_name="spawn_agent",
         tool_input={"agent_type": "thaliris-investigator", "fork_turns": "none"}))
     assert "REPOSITORY_ASSOCIATION_UNKNOWN" in raw
+    admission = _event(cwd=str(root.parent), tool_name="Bash", tool_input={
+        "command": f'thaliris --root "{root}" task-start goal --authority-contract authority.json'})
+    assert "REPOSITORY_ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root.parent, "PreToolUse", admission)
+    native = _event(cwd=str(root.parent), tool_name="wait_agent", tool_input={"timeout_ms": 120_000})
+    explorer = {**native, "agent_id": "ordinary-explorer", "agent_type": "explorer"}
+    assert lifecycle.handle_hook(root.parent, "PreToolUse", explorer) == ""
+    assert "REPOSITORY_ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root.parent, "PreToolUse", native)
+    agent = "agent-with-stale-navigation"
+    agent_hash = lifecycle._identity_hash(agent)
+    assert lifecycle._claim_agent_association(root, task_id, agent_hash)
+    lifecycle._association_path(root, agent_hash, "agent").unlink()
+    assert "REPOSITORY_ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root.parent, "PreToolUse", {**native, "agent_id": agent})
+    assert "REPOSITORY_ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root.parent, "PreToolUse", {
+        **explorer, "tool_input": {"targets": [agent]}})
 
 
 def test_unmanaged_without_navigation_keeps_generic_passthrough(tmp_path):

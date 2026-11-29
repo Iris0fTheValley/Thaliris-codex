@@ -48,6 +48,21 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def assert_post_tool_use(root: Path, payload: dict) -> None:
+    """Accept the current nonblocking continuity packet after validating its shape."""
+    output = handle_hook(root, "PostToolUse", payload)
+    if not output:
+        return
+    envelope = json.loads(output)
+    specific = envelope["hookSpecificOutput"]
+    assert specific["hookEventName"] == "PostToolUse"
+    context = specific["additionalContext"]
+    assert context.startswith("Evidence Continuity at task revision ")
+    packet_json = context.rpartition("\n")[2]
+    packet = json.loads(packet_json)
+    assert type(packet.get("task_revision")) is int
+
+
 def test_project_init_does_not_re_attest_or_restart_for_host_hook_state(tmp_path: Path, monkeypatch) -> None:
     root = repo(tmp_path)
     runtime = root / ".context" / "audit" / "stale-session" / "runtime.json"
@@ -1164,9 +1179,9 @@ def spawn_start_with_host_task_name(root: Path, task_name: str, agent_id: str) -
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
     with patch.object(codex_app_server, "native_spawn_identity", return_value=agent_id):
-        assert handle_hook(root, "PostToolUse", {
+        assert_post_tool_use(root, {
             **spawn, "tool_response": json.dumps({"task_name": task_name}),
-        }) == ""
+        })
     assert handle_hook(root, "SubagentStart", hook_payload(agent_id=agent_id, agent_type="worker")) == ""
 
 
@@ -1180,9 +1195,9 @@ def reconcile(root: Path, agent_id: str, status: object) -> None:
         tool_use_id="list-status-" + agent_id,
     )
     assert handle_hook(root, "PreToolUse", call) == ""
-    assert handle_hook(root, "PostToolUse", {**call,
+    assert_post_tool_use(root, {**call,
         "tool_response": {"agents": [{"agent_name": agent_id, "agent_status": status}]},
-    }) == ""
+    })
 
 
 def test_subagent_start_binds_explicit_handoff_without_injecting_projection(tmp_path: Path) -> None:
@@ -1312,14 +1327,14 @@ def test_wait_capacity_does_not_promote_caller_duration(tmp_path: Path, monkeypa
     assert handle_hook(root, "PreToolUse", spawn) == ""
     assert "THALIRIS_WAIT_DEPENDENCY_UNKNOWN" in codex_adapter.audit_hook(root, "PreToolUse", wait)
     assert wait["tool_input"] == original_input
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
-        "agent_id": "pending-wait-child", "nickname": None}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {
+        "agent_id": "pending-wait-child", "nickname": None}})
     assert codex_adapter.audit_hook(root, "PreToolUse", wait) == ""
     assert wait["tool_input"] == original_input
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="wait_agent", tool_input={"timeout_ms": 120_000},
         tool_response={"timed_out": True},
-    )) == ""
+    ))
     assert codex_adapter.audit_hook(root, "PreToolUse", wait) == ""
     assert wait["tool_input"] == original_input
 
@@ -1334,12 +1349,12 @@ def test_completed_child_does_not_trigger_another_managed_wait(tmp_path: Path, m
     task_name, agent_id = "/root/completed-child", "native-completed-child"
     spawn_start_with_host_task_name(root, task_name, agent_id)
     stop(root, agent_id)
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response=json.dumps({"agents": [
             {"agent_name": task_name, "agent_status": {"completed": "FINAL"}},
         ]}),
-    )) == ""
+    ))
     wait = hook_payload(tool_name="wait_agent", tool_input={"timeout_ms": 30_000})
     assert "THALIRIS_WAIT_NO_UNFINISHED_DEPENDENCY" in codex_adapter.audit_hook(root, "PreToolUse", wait)
 
@@ -1354,8 +1369,8 @@ def test_unavailable_effective_wait_maximum_preserves_legal_timeout(tmp_path: Pa
     })
     spawn = hook_payload(tool_name="spawn_agent", tool_input={"fork_turns": "none", "agent_type": "worker", "message": "explicit task"})
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
-        "agent_id": "pending-wait-child", "nickname": None}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {
+        "agent_id": "pending-wait-child", "nickname": None}})
     wait = hook_payload(tool_name="wait_agent", tool_input={"timeout_ms": 30_000})
     assert codex_adapter.audit_hook(root, "PreToolUse", wait) == ""
     assert wait["tool_input"] == {"timeout_ms": 30_000}
@@ -1373,8 +1388,8 @@ def test_unknown_or_unsupported_host_does_not_normalize_pending_wait(tmp_path: P
         "fork_turns": "none", "agent_type": "worker", "message": "explicit task",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
-        "agent_id": "pending-wait-child", "nickname": None}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {
+        "agent_id": "pending-wait-child", "nickname": None}})
     wait = hook_payload(tool_name="wait_agent", tool_input={"timeout_ms": 30_000})
     assert codex_adapter.audit_hook(root, "PreToolUse", wait) == ""
     assert wait["tool_input"] == {"timeout_ms": 30_000}
@@ -1441,8 +1456,8 @@ def test_release_pinned_host_does_not_normalize_with_unknown_turn_cap(tmp_path: 
     # A reservation without an observed native identity remains UNKNOWN.
     assert "reserved dispatch has no observable native identity" in codex_adapter.audit_hook(root, "PreToolUse", wait)
     assert wait["tool_input"] == original_input
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
-        "agent_id": "pending-wait-child", "nickname": None}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {
+        "agent_id": "pending-wait-child", "nickname": None}})
     assert codex_adapter.audit_hook(root, "PreToolUse", wait) == ""
     assert wait["tool_input"] == original_input
 
@@ -1500,11 +1515,11 @@ def test_production_hooks_record_hashes_without_model_audit_or_correction(tmp_pa
     handoff = "CHILD_PRIVATE_HANDOFF"
 
     assert handle_hook(root, "UserPromptSubmit", hook_payload(prompt=prompt)) == ""
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="spawn_agent",
         tool_input={"fork_turns": "none", "agent_type": "worker", "message": handoff},
         tool_response={"success": True},
-    )) == ""
+    ))
     assert handle_hook(root, "Stop", hook_payload()) == ""
 
     runtime_path = next((root / ".context" / "audit").glob("*/runtime.json"))
@@ -2601,10 +2616,10 @@ def test_exact_pending_native_terminal_retires_reservation_and_allows_next_spawn
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
     handoff_id = lifecycle(root)["pending_authorized_spawn"]["handoff_id"]
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {"task_name": "/root/failed-child"}}) == ""
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, {**spawn, "tool_response": {"task_name": "/root/failed-child"}})
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents", tool_response={"agents": [{"agent_name": "/root/failed-child", "agent_status": "interrupted"}]},
-    )) == ""
+    ))
     state = lifecycle(root)
     assert state["pending_authorized_spawn"] is None
     child = state["children"][-1]
@@ -2627,11 +2642,11 @@ def test_pending_spawn_requires_native_terminal_status(tmp_path: Path, status: o
         "fork_turns": "none", "agent_type": "worker", "message": "handoff",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {"task_name": "/root/child"}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {"task_name": "/root/child"}})
     pending = lifecycle(root)["pending_authorized_spawn"]
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents", tool_response={"agents": [{"agent_name": "/root/child", "agent_status": status}]},
-    )) == ""
+    ))
     state = lifecycle(root)
     assert state["pending_authorized_spawn"] == pending
     assert state["children"] == []
@@ -2730,7 +2745,7 @@ def test_unknown_spawn_result_does_not_release_reservation(tmp_path: Path) -> No
         "fork_turns": "none", "agent_type": "worker", "message": "handoff",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {"detail": "no outcome"}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {"detail": "no outcome"}})
     assert lifecycle(root)["pending_authorized_spawn"] is not None
 
 
@@ -2782,10 +2797,10 @@ def test_string_spawn_response_records_native_task_name(tmp_path: Path) -> None:
         "fork_turns": "none", "agent_type": "worker", "message": "handoff",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {
+    assert_post_tool_use(root, {
         **spawn,
         "tool_response": json.dumps({"task_name": "/root/worker-1"}),
-    }) == ""
+    })
     assert lifecycle(root)["pending_authorized_spawn"]["task_name_hash"] == lifecycle_module._identity_hash("/root/worker-1")
 
 
@@ -2806,10 +2821,10 @@ def test_task_name_string_response_binds_distinct_host_child_id_through_close(tm
     assert child["task_name_hash"] != child["agent_id_hash"]
     stop(root, agent_id)
 
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response=json.dumps({"agents": [{"agent_name": task_name, "agent_status": {"completed": "result"}}]}),
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert "terminal_state" not in child
     assert child["native_terminal_status"] == "completed"
@@ -2823,10 +2838,10 @@ def test_string_list_response_does_not_reconcile_wrong_identity(tmp_path: Path) 
     spawn_start_with_host_task_name(root, task_name, agent_id)
     stop(root, agent_id)
 
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response=json.dumps({"agents": [{"agent_name": "/root/wrong-child", "agent_status": {"completed": "result"}}]}),
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert child["native_terminal_status"] is None
     with pytest.raises(ValueError, match="resolved native execution risk"):
@@ -2840,10 +2855,10 @@ def test_string_wait_response_is_not_completion_evidence(tmp_path: Path) -> None
     spawn_start_with_host_task_name(root, task_name, agent_id)
     stop(root, agent_id)
 
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="wait_agent", tool_input={"targets": [task_name]},
         tool_response=json.dumps({"agents": [{"agent_name": task_name, "agent_status": {"completed": "result"}}]}),
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert child["native_terminal_status"] is None
     with pytest.raises(ValueError, match="task-close requires"):
@@ -2858,10 +2873,10 @@ def test_desktop_wait_wake_needs_name_bound_list_status_before_close(tmp_path: P
     stop(root, agent_id)
 
     # Desktop's observed wait result is a wake signal without child status.
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="wait_agent", tool_input={"timeout_ms": 3_600_000},
         tool_response=json.dumps({"message": "Wait completed.", "timed_out": False}),
-    )) == ""
+    ))
     assert lifecycle(root)["children"][-1]["native_terminal_status"] is None
     with pytest.raises(core.ThalirisError) as caught:
         codex_adapter.task_close(root, core.task_show(root)["state"]["revision"])
@@ -2870,13 +2885,13 @@ def test_desktop_wait_wake_needs_name_bound_list_status_before_close(tmp_path: P
 
     # A real Desktop list response contains a root entry and a named child
     # whose completed variant carries the child's final text.
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response=json.dumps({"agents": [
             {"agent_name": "/root", "agent_status": "running"},
             {"agent_name": task_name, "agent_status": {"completed": "Probe completed normally."}},
         ]}),
-    )) == ""
+    ))
     assert lifecycle(root)["children"][-1]["native_terminal_status"] == "completed"
     assert codex_adapter.task_close(root, core.task_show(root)["state"]["revision"])["status"] == "DONE"
 
@@ -2888,10 +2903,10 @@ def test_string_interrupt_response_reconciles_exact_task_name(tmp_path: Path) ->
     spawn_start_with_host_task_name(root, task_name, agent_id)
     stop(root, agent_id)
 
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="interrupt_agent", tool_input={"target": task_name},
         tool_response=json.dumps({"previous_status": {"completed": "result"}}),
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert child["native_terminal_status"] == "completed"
     assert codex_adapter.task_close(root, core.task_show(root)["state"]["revision"])["status"] == "DONE"
@@ -2902,10 +2917,10 @@ def test_string_list_response_reconciles_completed_child_and_allows_close(tmp_pa
     _owned_task_start(root, "string list response", None, None)
     spawn_start(root, "worker-1")
     stop(root, "worker-1")
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response=json.dumps({"agents": [{"agent_name": "worker-1", "agent_status": {"completed": "result"}}]}),
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert "terminal_state" not in child
     assert child["native_terminal_status"] == "completed"
@@ -2922,10 +2937,10 @@ def test_malformed_or_non_dict_string_response_produces_no_completion_fact(tmp_p
     root = repo(tmp_path)
     _owned_task_start(root, "unknown string response", None, None)
     spawn_start(root, "worker-1")
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response=response,
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert "terminal_state" not in child
     assert child["native_terminal_status"] is None
@@ -2940,10 +2955,10 @@ def test_missing_stop_native_completed_proves_execution_closure(tmp_path: Path) 
     assert handle_hook(root, "PreToolUse", spawn) == ""
     handle_hook(root, "PostToolUse", {**spawn, "tool_response": {"agent_id": "worker-1", "nickname": None}})
     assert handle_hook(root, "SubagentStart", hook_payload(agent_id="worker-1", agent_type="worker")) == ""
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="list_agents",
         tool_response={"agents": [{"agent_name": "worker-1", "agent_status": {"completed": "result"}}]},
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert "terminal_state" not in child
     assert child["native_terminal_status"] == "completed"
@@ -3003,12 +3018,12 @@ def test_v1_wait_native_completed_closes_without_list_or_stop(tmp_path, result):
     spawn = hook_payload(tool_name="spawn_agent", tool_input={"fork_context": False,
         "agent_type": "worker", "message": "explicit V1 handoff"})
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
-        "agent_id": "v1-agent-id", "nickname": None}}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": {
+        "agent_id": "v1-agent-id", "nickname": None}})
     assert handle_hook(root, "SubagentStart", hook_payload(agent_id="v1-agent-id", agent_type="worker")) == ""
-    assert handle_hook(root, "PostToolUse", hook_payload(tool_name="wait_agent",
+    assert_post_tool_use(root, hook_payload(tool_name="wait_agent",
         tool_input={"targets": ["v1-agent-id"], "timeout_ms": 3600000},
-        tool_response=json.dumps({"status": {"v1-agent-id": {"completed": result}}, "timed_out": False}))) == ""
+        tool_response=json.dumps({"status": {"v1-agent-id": {"completed": result}}, "timed_out": False})))
     child = lifecycle(root)["children"][-1]
     assert child["native_terminal_source"] == "wait_agent"
     assert child["handoff_bound"] and child.get("stop_observed") is None
@@ -3049,7 +3064,10 @@ def test_v1_spawn_and_start_identity_corroboration_in_both_orders(tmp_path, star
     returned = {**spawn, "tool_response": {"agent_id": returned_id, "nickname": "display only"}}
     for event, payload in (("SubagentStart", started), ("PostToolUse", returned)) if start_first else (
         ("PostToolUse", returned), ("SubagentStart", started)):
-        assert handle_hook(root, event, payload) == ""
+        if event == "PostToolUse":
+            assert_post_tool_use(root, payload)
+        else:
+            assert handle_hook(root, event, payload) == ""
     handle_hook(root, "PostToolUse", hook_payload(tool_name="wait_agent", tool_input={"targets": ["actual-id"]},
         tool_response={"status": {"actual-id": {"completed": None}}, "timed_out": False}))
     assert lifecycle_module.native_execution_closed(root) is (returned_id == "actual-id")
@@ -3081,18 +3099,18 @@ def test_conflicting_v1_spawn_ids_block_next_authorization_in_either_start_order
     returned_b = {**spawn, "tool_response": {"agent_id": "spawn-id-B", "nickname": None}}
 
     if start_order == "between_results":
-        assert handle_hook(root, "PostToolUse", returned_a) == ""
+        assert_post_tool_use(root, returned_a)
         assert handle_hook(root, "SubagentStart", start) == ""
-        assert handle_hook(root, "PostToolUse", returned_b) == ""
+        assert_post_tool_use(root, returned_b)
     else:
-        assert handle_hook(root, "PostToolUse", returned_a) == ""
-        assert handle_hook(root, "PostToolUse", returned_b) == ""
+        assert_post_tool_use(root, returned_a)
+        assert_post_tool_use(root, returned_b)
         assert handle_hook(root, "SubagentStart", start) == ""
 
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="wait_agent", tool_input={"targets": ["spawn-id-A"]},
         tool_response={"status": {"spawn-id-A": {"completed": None}}, "timed_out": False},
-    )) == ""
+    ))
     state = lifecycle(root)
     assert state.get("identity_collisions") or state["children"][-1].get("native_status_conflict") is True
     assert not lifecycle_module.native_execution_closed(root)
@@ -3110,17 +3128,17 @@ def test_v1_wait_failure_for_exact_pending_native_id_retires_without_recovery(tm
         "fork_context": False, "agent_type": "worker", "message": "explicit V1 handoff",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
+    assert_post_tool_use(root, {**spawn, "tool_response": {
         "agent_id": "pending-agent-id", "nickname": None,
-    }}) == ""
+    }})
     pending = lifecycle(root)["pending_authorized_spawn"]
     assert pending is not None
     handoff_id = pending["handoff_id"]
     assert pending["native_agent_id_hash"] == lifecycle_module._identity_hash("pending-agent-id")
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="wait_agent", tool_input={"targets": ["pending-agent-id"]},
         tool_response={"status": {"pending-agent-id": {"errored": "native start failed"}}, "timed_out": False},
-    )) == ""
+    ))
     child = lifecycle(root)["children"][-1]
     assert child["handoff_id"] == handoff_id
     assert child["native_terminal_status"] == "errored"
@@ -3139,15 +3157,15 @@ def test_v1_wait_nonterminal_or_unmatched_status_keeps_pending_spawn(tmp_path, s
         "fork_context": False, "agent_type": "worker", "message": "explicit V1 handoff",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
+    assert_post_tool_use(root, {**spawn, "tool_response": {
         "agent_id": "pending-agent-id", "nickname": None,
-    }}) == ""
+    }})
     pending = lifecycle(root)["pending_authorized_spawn"]
     target = "different-agent-id" if status == {"errored": "wrong target"} else "pending-agent-id"
-    assert handle_hook(root, "PostToolUse", hook_payload(
+    assert_post_tool_use(root, hook_payload(
         tool_name="wait_agent", tool_input={"targets": [target]},
         tool_response={"status": {target: status}, "timed_out": False},
-    )) == ""
+    ))
     assert lifecycle(root)["pending_authorized_spawn"] == pending
 
 
@@ -3158,12 +3176,12 @@ def test_v1_wait_wake_only_response_is_not_terminal_evidence(tmp_path):
         "fork_context": False, "agent_type": "worker", "message": "explicit V1 handoff",
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": {
+    assert_post_tool_use(root, {**spawn, "tool_response": {
         "agent_id": "pending-agent-id", "nickname": None,
-    }}) == ""
-    assert handle_hook(root, "PostToolUse", hook_payload(tool_name="wait_agent",
+    }})
+    assert_post_tool_use(root, hook_payload(tool_name="wait_agent",
         tool_input={"targets": ["pending-agent-id"]},
-        tool_response={"message": "Wait completed.", "timed_out": False})) == ""
+        tool_response={"message": "Wait completed.", "timed_out": False}))
     assert lifecycle(root)["pending_authorized_spawn"]["native_agent_id_hash"] == lifecycle_module._identity_hash("pending-agent-id")
 
 
@@ -3480,11 +3498,11 @@ def test_exact_native_completed_without_start_retires_unprivileged_spawn(tmp_pat
     })
     assert handle_hook(root, "PreToolUse", spawn) == ""
     response = {"agent_id": "old-id", "nickname": None} if protocol == "v1" else {"task_name": "/root/old"}
-    assert handle_hook(root, "PostToolUse", {**spawn, "tool_response": response}) == ""
+    assert_post_tool_use(root, {**spawn, "tool_response": response})
     if protocol == "v1":
-        assert handle_hook(root, "PostToolUse", hook_payload(tool_name="wait_agent",
+        assert_post_tool_use(root, hook_payload(tool_name="wait_agent",
             tool_input={"targets": ["old-id"]},
-            tool_response={"status": {"old-id": {"completed": None}}, "timed_out": False})) == ""
+            tool_response={"status": {"old-id": {"completed": None}}, "timed_out": False}))
     else:
         reconcile(root, "/root/old", {"completed": None})
     child = lifecycle(root)["children"][-1]

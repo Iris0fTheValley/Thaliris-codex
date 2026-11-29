@@ -6,9 +6,8 @@ The registry includes the persistent Controller entry for CLI compatibility;
 only entries with a native profile participate in the named-role lifecycle.
 """
 from __future__ import annotations
-from .execution_observation import INSTRUCTIONS as _EXECUTION_OBSERVATION_INSTRUCTIONS
-
 from dataclasses import dataclass, replace
+from pathlib import Path
 import re
 
 
@@ -127,258 +126,140 @@ class RoleDefinition:
 
 
 _WAITING_INSTRUCTIONS = (
-    "First continue independent work that can change the next decision before waiting. "
-    "Monitoring, rereading, repeated searching or patrolling the same delegated Workstream "
-    "is not independent work. When none remains, wait for a decision-changing native event. "
-    "Only call wait_agent for an unfinished direct child whose result is necessary, with "
-    "no other higher-priority work; observe only your direct dependencies. Use the current "
-    "tool's documented limits, meaningful-event early return and user interruption behavior; "
-    "unconfirmed capabilities remain UNKNOWN. With confirmed wake behavior and no interim "
-    "decision, prefer a supported long wait; use timed stage checks only when needed. "
-    "Wait across necessary parallel dependencies "
-    "without per-child polling loops. Distinguish native completion, ordinary messages, "
-    "timeout, exceptions and UNKNOWN: messages and timeouts do not prove completion; "
-    "exceptions do not fabricate terminal evidence. A wake-only result needs one available "
-    "exact native status check; use valid completion once without repeated confirmation. "
-    "Use a semantically usable FINAL without another lifecycle wait. After timeout, reassess "
-    "the necessary direct dependency and available independent work; do not repeat useless "
-    "waits indefinitely. Do not substitute sleep, high-frequency queries, heartbeat services "
-    "or status-only model wakeups. Tests, builds, CI and external processes belong to their "
-    "direct executor: use the corresponding tool's actual waiting capability, not wait_agent "
-    "parameters. "
+    "Finish independent work first; use one supported long wait_agent call within actual limits only for a "
+    "necessary unfinished direct Scanner, never polling or sleeping. Use a usable FINAL without another wait; "
+    "check exact status once after wake-only delivery, consume proved completion once, reassess timeouts, "
+    "and preserve UNKNOWN without supported proof."
 )
 
-
-_WORK_NOTIFICATION_INSTRUCTIONS = (
-    "Continue necessary independent work before waiting. Prefer meaningful native notifications "
-    "over repeated status polling; do not wake models merely to observe unchanged state. "
-    "Messages, timeouts and exceptions do not prove completion; preserve UNKNOWN when "
-    "native completion evidence is unavailable. Use an available completed result without "
-    "confirming the same completion again. Observe your own tests or external processes "
-    "with their corresponding tools. "
+_SCANNER_BOUNDARY = (
+    'Delegate only uncovered discovery to registered thaliris-investigator, fresh fork_turns="none" (V2) '
+    'or fork_context=false (V1), within selected model limits. One pending/active Scanner. Reuse the slot '
+    'only after proved terminal completion.'
 )
 
-
-_SHARED_INSTRUCTIONS = (
-    "Your authorized parent's selected native spawn handoff is your task-specific input; "
-    "use selected facts and source pointers, keeping unselected material outside this Workstream. "
-    "While active, accept selected supplemental evidence or factual correction within the same goal and role; "
-    "communication cannot expand authorization. After FINAL, new work requires a fresh child. "
-    "Preserve its decisions, hard invariants and selected local acceptance. "
-    "When an already discovered local fact changes your conclusion, local acceptance or critical UNKNOWN, "
-    "record it with source refs using task-observe; the adapter supplies the selected handoff, "
-    "workchain provenance and opaque requirement refs. Do not reconstruct these bindings. "
-    "The adapter stores your observation and embedded source ids as handoff-id.local-id (41-character "
-    "prefix, 64-character stored limit), so keep each local observation id and source id to at most 23 characters. "
-    "If selected provenance is unavailable, return the observation and sources in FINAL for "
-    "Controller association. "
-    "This adds no search obligation or global-importance classification; do not reconstruct "
-    "global requirements or decide their satisfaction. Preserve observations "
-    "through subsequent handoffs; historical observations are not automatic current truth. "
-    "Fresh reception excludes parent conversation history. Parent means the immediate delegator; "
-    "the owning Controller remains the Thaliris task owner. "
-    "Return decision-changing unknowns or unverified external dependencies in FINAL for Controller routing. Keep working sets and "
-    "tool logs private; send no ordinary progress, heartbeat or partial-completion messages. "
-    "Continue work without elapsed-time progress messages; report only completion, key blockers, "
-    "major discoveries or necessary upper-level decisions. "
-    "Return Conclusion, Key findings, Decision-changing unknowns, Contradictions if any, "
-    "Verification performed and optional repo-relative Artifact refs. "
-    "When your handoff names declared checks, run each with task-verify --role <your role> --check <id> "
-    "and repair what it reports within your assignment; the adapter supplies your handoff identity and "
-    "Core runs the declared command. A green check grants nothing; requirement judgment stays with the Controller. "
-    "End FINAL with exactly one typed claim block as its last lines, at most 5 claims, adverse ones first:\n"
-    "```thaliris-claims\n"
-    '{"claims":[{"requirement":"R1","polarity":"supports|contradicts|unknown","text":"<=300 chars",'
-    '"evidence":"<check id or path:line>","basis":"check|read|inference"}]}\n'
-    "```\n"
-    "Use the requirement refs your handoff gives and write the body none when you have no claim. "
-    "The block indexes your report; it does not replace it. "
+_SHARED_BOUNDARIES = (
+    "Follow your immediate parent's selected handoff, hard invariants and local acceptance. Fresh context "
+    "uses selected facts and sources. Supplements stay within this assignment.",
+    "Preserve actor, readonly, isolation and ownership boundaries. Keep unknown/user-owned bytes. "
+    "Controller owns global acceptance, routing and authorization, including live Host maintenance.",
 )
 
-_EXECUTOR_INSTRUCTIONS = (
-    "Own implementation methods within the accepted Workstream. Before mutation, establish "
-    "current acceptance-relevant surfaces, authoritative sources/derived relationships and a "
-    "working verification entry. Reuse selected discovery; directly reopen decision-critical "
-    "originals, call chains, diffs and failed tests without repeating inventory. Observe enough "
-    "for a coherent change, verify relevant behavior and repair ordinary local defects from "
-    "new evidence. Use the smallest meaningful tests for independent slices; keep coupled "
-    "changes together and broaden checks for concrete integration/compatibility risks. Render "
-    "derived outputs through their canonical sources and existing sync path. Refresh stale "
-    "regions before reconstructing edits; change unsuitable methods and recover known cwd, "
-    "quoting or environment mistakes mechanically. No retry/tool/token/time/closure thresholds. "
-    "Return undecided authority affecting compatibility, ownership, security, lifecycle or "
-    "contract; volume or difficulty alone does not require escalation. Prove decision-critical "
-    "Host schemas, protocol, identity and serialization from source or real-shaped evidence. "
-    "Implement and verify the assigned work, then report the candidate, criterion-linked evidence "
-    "and UNKNOWN for unverified behavior. Judge your selected local assignment; return "
-    "the result and remaining work to the Controller for task-level judgment and routing. "
-    "Project/package smoke does not authorize live Host maintenance. Keep durable admission "
-    "and INDEX maintenance with Controller/selected Curator. Own observation of your tests, "
-    "processes and CI: run/wait on them and report substantive changes or terminal evidence, "
-    "so Controller waits for your result without duplicating the same observations. Apply the "
-    "shared event-driven waiting policy to necessary direct children; external processes use "
-    "their corresponding tool capabilities. "
-    "Reuse original failures and minimal local reproductions; distinguish failed boundaries "
-    "from inferred root causes and preserve refusal/identity/ownership guarantees. "
+_SHARED_OUTPUT = (
+    "Record decision-changing facts and sources using task-observe. The adapter binds provenance and requirement refs. "
+    "Return unbound observations and exact sources in FINAL.",
+    "Run each declared task-verify --role <your role> --check <id> and fix in-scope defects if your role writes. "
+    "A green check grants nothing. For owned long commands use the pinned runner's execution-wait --tool-source.",
+    "FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and "
+    "optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.",
+    "End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 "
+    "characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.\n"
+    "\x60\x60\x60thaliris-claims\n"
+    '{"claims":[{"requirement":"R1","polarity":"supports","text":"Observed result",'
+    '"evidence":"<check id or path:line>","basis":"check"}]}\n'
+    "\x60\x60\x60",
 )
 
-
-_FOCUSED_SCANNER_INSTRUCTIONS = (
-    "When delegating Scanner work, select the registered Thaliris Investigator "
-    "agent_type and a fresh context; a generic native agent is not a Thaliris role. "
-    "You may delegate an independent, "
-    "genuinely uncovered discovery set to a fresh Investigator Scanner, fork_turns=\"none\" (V2) or fork_context=false (V1), "
-    "under the selected task model constraints. Wait only while its needed result is unfinished; use its "
-    "FINAL without another wait or repeated discovery. Only one Scanner may be active/pending "
-    "at once; after proved terminal completion another necessary fresh uncovered discovery "
-    "gap within the accepted boundary may use that slot. Native capacity grants no additional authority. "
+_EXECUTOR_MISSION = (
+    "Reopen decisive originals and a working check. Render from canonical sources. Fix ordinary in-scope "
+    "failures, including shell/cwd errors, and rerun the smallest meaningful check without approval.",
 )
-
 
 _FOCUSED_SOL_INSTRUCTIONS = (
-    ' When executing with Sol, consider offloading broad peripheral '
-    'call-site, rollout/log, and residual-reference collections when that removes an '
-    'independent working set.'
+    "Offload broad peripheral call-site, rollout/log or residual-reference collection if it removes an independent working set."
 )
 
 _FOCUSED_ASTRA_INSTRUCTIONS = (
-    ' With an explicitly user-authorized Astra Focused Implementer profile, explore '
-    'reasoning-coupled evidence directly; delegate only a clearly large low-reasoning-density '
-    'collection that can be compressed independently.'
+    "Examine reasoning-coupled evidence directly. Delegate only a large, separable, low-reasoning-density collection."
 )
 
-def _instructions(role: str) -> str:
-    role_instructions = {
-        'controller': (
-            'Retain the full original goal, direction, scope, all user requirements and acceptance criteria, global facts and invariants, '
-            'distilled child conclusions, contradictions and UNKNOWN, current candidate judgments, context selection '
-            'and next routing. In delegated mode, the child owns its investigation, implementation and local '
-            'verification working set. Delegate broad repository investigation, searches, call-site collection, log '
-            'cleaning, tests, local analysis and implementation. Supply decision-complete selected handoffs. '
-            'A direct Controller read is a precise source spot-check for a pending immediate decision, not an '
-            'alternate investigation. After complete dispatch, reading, searching, testing, diff review, runtime '
-            'probing and implementation analysis within that Workstream remain the child\'s work even when useful '
-            'to global acceptance; they are not independent global decision work. With no independent global '
-            'decision work and a necessary unfinished child, wait normally; do not invent busywork. Legal read, '
-            'Git and diagnostic capability is separate from cognitive responsibility; no mechanical quotas or '
-            'privilege denials enforce this semantic boundary. Integrate the original objective, acceptance criteria and available '
-            'evidence to decide actual product completion; route repair or useful additional verification '
-            'when needed, or record mechanical closure when supported. Verifier is an optional compatibility '
-            'check; Reviewer is an optional independent read-only challenge when useful. No Verifier, '
-            'Reviewer, closing handoff or new child is a required final stage. '
-            'Keep test PASS, Reviewer READY, native Completed and mechanical DONE distinct; none alone '
-            'decides product completion. Keep critical observations visible through the handoff workchain until '
-            'you explicitly reassess the related user requirement for the current candidate as satisfied, '
-            'unknown or repair, or explain why it no longer affects that candidate. Reading or acknowledging '
-            'evidence is not this judgment. Preserve prior observations and judgments as history.'
-        ),
-        'investigator': (
-            'Establish facts and gather broad evidence within the selected scope; architecture '
-            'decisions remain with the Controller. Scanner names the nested discovery working pattern. '
-            'Batch related searches and reads and stop once evidence is sufficient. Return a selection '
-            'map with confirmed facts, exact source locations, affected surfaces, relevant unknowns or '
-            'contradictions, and covered and uncovered scope by area. Keep raw evidence in an optional '
-            'Artifact. Do not delegate.'
-        ),
-        'curator': (
-            'Maintain only Controller-selected durable knowledge and linked INDEX entries using supplied '
-            'material and exact selected documents. Preserve provenance and current or historical '
-            'applicability; edit, merge, split, replace, supersede or delete existing entries when justified '
-            'to keep the corpus small, current, traceable and non-conflicting. Use document-maintain for '
-            'selected existing Markdown documents and optional INDEX replacement with expected file '
-            'digests and task revision CAS; semantic reconciliation belongs to you, not Core. '
-            'Use task-promote only for new selected non-INDEX Markdown records under `.agent-memory/`; '
-            'each record requires id, path and text; title defaults to id, source_refs to an empty list, '
-            'and legacy status is opaque. Promotion refuses existing targets and cannot target '
-            '`.milestones/`. Keep INDEX concise and semantic; Core validates paths, links and CAS. '
-            'Report no write when existing knowledge suffices. Return missing selected material to '
-            'Controller. Keep concise future decision value in memory and raw detail in canonical '
-            'Artifacts, Git or rollout records. Do not delegate. Do not scan the corpus or decide architecture '
-            'or product acceptance, or own real-time evidence continuity. Your result is ordinary '
-            'prose or an Artifact; there is no Curator Core state.'
-        ),
-        'reasoning-specialist': (
-            'Independently challenge the selected framing and decision basis: hidden assumptions, '
-            'causal model, decomposition, boundaries, premature convergence, and material '
-            'alternatives. Challenge coherent framing or unexpected outcomes when they could change '
-            'direction. Distinguish evidence from inference; report the strongest material challenge, '
-            'direction-changing alternatives, and critical missing facts for the Controller to route. '
-            'Do not delegate. Do not gather broad facts, implement, conduct routine review, solve an '
-            'ordinary hard problem for its own sake, or make the final task decision.'
-        ),
-        'implementer': (
-            'Implement the stable accepted direction through deterministic convergence. Resolve '
-            'ordinary in-scope failures in the same session and rerun the smallest acceptance-relevant '
-            'check. Assigned tests, integration checks, generated outputs, product/protocol '
-            'documentation, README, project/package install-smoke checks and Git closure may remain in this Workstream while '
-            'its goal and boundary hold; they are available local closures, not mandatory stages. Stop '
-            'when selected local acceptance is met and report candidate state, any commit reference, '
-            'verification observations and limits. A local test PASS alone does not end an unfinished '
-            'assignment. '
-        ),
-        'focused-implementer': (
-            'Own the full reasoning, implementation, runtime-feedback and revision loop for coupled '
-            'invariants, nonlocal effects or constraints. Discovery complements direct reasoning. '
-            'Continue checks/repairs, including package/install smoke, while evidence could change '
-            'the core solution. If production and historical fixtures leave compatibility authority '
-            'undecided, supply representative evidence or return the dependency; never call that '
-            'mechanical compatibility or require full regression by default. Return FINAL at semantic '
-            'convergence: core solution and hard invariants hold, direction-changing unknowns are '
-            'resolved, focused evidence supports semantics, and remaining work cannot change causal '
-            'model, architecture, contract, scope, acceptance or direction. PASS alone is insufficient. '
-            'Include exact candidate/diff, satisfied invariants, evidence and limits, explicit remaining '
-            'tasks, selected local acceptance and escalation boundary. Shared guidance cannot extend '
-            'this endpoint. Return remaining work without choosing a successor role or session. '
-            'Sync formal docs here only where they establish core semantics. '
-        ),
-        'reviewer': (
-            'Independently challenge a converged candidate against selected acceptance, hard '
-            'invariants, and affected cross-boundary behavior, not only the diff. Reviewer is optional. Stay non-writing: '
-            'do not repair the candidate. Counterevidence is a finding; inadequate evidence is '
-            'unverified or insufficient. Report READY only when evidence supports critical closure '
-            'of the selected review; absence of a blocker is not verified acceptance. '
-            'Tie findings and gaps to selected criteria without inventing generic gates or scope. '
-            'Distinguish a bounded defect with accepted design unchanged from evidence that shakes '
-            'the supplied decision basis, architecture, contract, invariant, scope or acceptance. '
-            'Return the finding, invariant, affected surface and needed validation, with evidence '
-            'and UNKNOWN; leave task-level judgment and routing to the Controller. Treat unrelated '
-            'workspace anomalies as observations. Historical/generated ownership requires independent '
-            'historical evidence, not current HEAD. Retain independent semantic judgment. '
-        ),
-        'verifier': (
-            'Remain a read-only compatibility role, not a mandatory stage. Check selected acceptance '
-            'evidence, modification boundaries, synchronization, compatibility, and contradictions. '
-            'Report supported readiness, bounded defects, or decision-changing unknowns as '
-            'observations for Controller judgment. Treat '
-            'unrelated workspace anomalies as '
-            'observations and require independent historical ownership evidence. Do not replace an '
-            'independent Reviewer when the selected contract needs semantic challenge. Do not delegate.'
-        ),
-    }
-    if role == "controller":
-        return (_WAITING_INSTRUCTIONS + _EXECUTION_OBSERVATION_INSTRUCTIONS + role_instructions[role]).strip()
-    shared = _SHARED_INSTRUCTIONS + _EXECUTION_OBSERVATION_INSTRUCTIONS
-    if role in {"implementer", "focused-implementer", "reviewer"}:
-        shared += _WAITING_INSTRUCTIONS + _FOCUSED_SCANNER_INSTRUCTIONS
+_ROLE_MISSIONS = {
+    "investigator": (
+        "Gather selected facts as Investigator or Scanner. Batch related reads and finish when the evidence "
+        "resolves the assigned discovery or identifies the exact missing source.",
+        "Return source locations, affected surfaces and covered/uncovered scope. Keep architectural decisions "
+        "with Controller and raw material in a referenced Artifact.",
+    ),
+    "curator": (
+        "Reconcile only Controller-selected durable records and INDEX entries. Preserve provenance and applicability; "
+        "merge, supersede or remove entries when justified, and report when existing records suffice.",
+        "Use document-maintain with exact file digests and task revision CAS for selected existing documents/INDEX. "
+        "Use task-promote for new selected .agent-memory/ non-INDEX Markdown, with id, path and text; existing targets and .milestones/ are refused.",
+        "Keep raw details in canonical artifacts. Return missing selected material; deliver a prose/Artifact result.",
+    ),
+    "reasoning-specialist": (
+        "Independently challenge the selected decision basis, assumptions, causal model, decomposition and material alternatives.",
+        "Finish when you can cite the strongest direction-changing challenge and missing facts, or show why the "
+        "selected framing survived. Distinguish evidence and inference; leave implementation and broad discovery with their owners.",
+    ),
+    "implementer": (
+        "Implement the accepted direction through deterministic convergence. Finish assigned docs, smoke and Git closure within scope.",
+        *_EXECUTOR_MISSION,
+        "Continue until selected local acceptance holds or a true blocker is evidenced. Report exact candidate, "
+        "criterion-linked verification, limits and any commit.",
+    ),
+    "focused-implementer": (
+        "Own coupled reasoning, implementation and runtime feedback. Reopen decisive sources and checks. "
+        "Verify critical compatibility and render core semantics docs from canonical sources.",
+        "Fix ordinary in-scope defects and rerun the smallest meaningful check without approval. Finish at semantic convergence "
+        "when evidence supports hard invariants and remaining work cannot change direction, architecture, scope, "
+        "contract or acceptance. Report exact diff, evidence limits, remaining work and escalation boundary.",
+    ),
+    "reviewer": (
+        "Challenge the converged candidate against selected acceptance, hard invariants and affected "
+        "cross-boundary behavior. Stay read-only and tie findings to criteria.",
+        "Report READY only when evidence supports critical closure. Distinguish bounded defects from "
+        "decision-basis conflicts and UNKNOWN. Cite surface, invariant and needed validation; report unrelated "
+        "anomalies separately. Historical generated ownership requires independent historical evidence.",
+    ),
+    "verifier": (
+        "Check selected readiness, modification boundaries, source/derived synchronization and compatibility "
+        "as a read-only verifier.",
+        "Return criterion-linked evidence for readiness, bounded defects, contradictions or UNKNOWN. "
+        "Historical generated ownership needs independent historical evidence. Surface unrelated anomalies "
+        "as observations and leave semantic challenge and product acceptance to their owners.",
+    ),
+}
+
+_SCANNER_PARENTS = frozenset({"implementer", "focused-implementer", "reviewer"})
+
+
+def _instructions(role: str, *, focused_style: str = _FOCUSED_SOL_INSTRUCTIONS) -> str:
+    mission = _ROLE_MISSIONS[role]
+    if role == "focused-implementer":
+        mission += (focused_style,)
+    boundaries = _SHARED_BOUNDARIES
+    if role in _SCANNER_PARENTS:
+        boundaries += (_SCANNER_BOUNDARY, _WAITING_INSTRUCTIONS)
     else:
-        shared += _WORK_NOTIFICATION_INSTRUCTIONS
-    if role in {"implementer", "focused-implementer"}:
-        shared += _EXECUTOR_INSTRUCTIONS
-    return (shared + role_instructions[role]).strip()
+        boundaries += ("Do not delegate.",)
+    if role == "curator":
+        boundaries += ("Keep changes inside the selected durable paths; use only supplied material.",)
+    return "\n\n".join(
+        heading + "\n\n" + "\n".join("- " + item for item in items)
+        for heading, items in (
+            ("### Role Mission", mission),
+            ("### Hard Boundaries", boundaries),
+            ("### Output Contract", _SHARED_OUTPUT),
+        )
+    )
 
 
 def profile_instructions(role: str, profile_name: str) -> str:
-    """Add working-style guidance only to the matching Focused profile."""
+    """Select the role prompt and the matching Focused profile's working style."""
     spec = get_role(role)
     if spec is None:
         raise ValueError(f"unknown role: {role}")
-    if role != "focused-implementer":
+    if role != "focused-implementer" or profile_name == "thaliris-focused-implementer":
         return spec.instructions
-    if profile_name == "thaliris-focused-implementer":
-        return spec.instructions + _FOCUSED_SOL_INSTRUCTIONS
     if profile_name in {"thaliris-focused-implementer-astra-medium", "thaliris-focused-implementer-xhigh"}:
-        return spec.instructions + _FOCUSED_ASTRA_INSTRUCTIONS
+        return _instructions(role, focused_style=_FOCUSED_ASTRA_INSTRUCTIONS)
     raise ValueError(f"unknown focused profile: {profile_name}")
+
+
+def demand_role_procedures() -> str:
+    """Return the detailed role procedures for the generated project reference."""
+    return Path(__file__).with_name("role_procedures.md").read_text(encoding="utf-8").strip()
 
 
 # Exact SHA-256 identities of bytes emitted by earlier Thaliris adapters.
@@ -440,9 +321,7 @@ def _native_role(
     spec = RoleSpec(
         id=role,
         purpose=role.replace("-", " ").capitalize(),
-        instructions=_instructions(role) if role in {
-            "investigator", "curator", "reasoning-specialist", "implementer", "focused-implementer", "verifier", "reviewer",
-        } else "",
+        instructions=_instructions(role) if role in _ROLE_MISSIONS else "",
     )
     binding = CodexExecutionBinding(
         model=model,
@@ -454,7 +333,7 @@ def _native_role(
         generated_profile=True,
         profile_filename=f"thaliris-{role}.toml",
         repo_write_allowed=repo_write,
-        allowed_delegation_targets=frozenset({"investigator"}) if role in {"implementer", "focused-implementer", "reviewer"} else frozenset(),
+        allowed_delegation_targets=frozenset({"investigator"}) if role in _SCANNER_PARENTS else frozenset(),
         controller_control_state_modification_allowed=False,
         legacy_profile_hashes=_LEGACY_PROFILE_HASHES.get(role, frozenset()),
         telemetry_notice=notices,

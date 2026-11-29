@@ -713,7 +713,7 @@ def test_explicit_non_git_project_bootstraps_without_git_init(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize("status", ["READY", "CURRENT_CONTINUATION", "MANUAL_ACTION_REQUIRED", "UNKNOWN", "INVALID_STATE"])
-def test_required_bootstrap_delivers_normal_guidance_without_extra_retrieval_or_authority(tmp_path, monkeypatch, status):
+def test_required_bootstrap_starts_guidance_delivery_without_granting_authority(tmp_path, monkeypatch, status):
     from thaliris_codex import host_transition
     monkeypatch.setattr(host_transition, "pending", lambda *_args: False)
     monkeypatch.setattr(lifecycle, "_controller_actor_assurance", lambda _payload: "UNKNOWN")
@@ -727,22 +727,22 @@ def test_required_bootstrap_delivers_normal_guidance_without_extra_retrieval_or_
     assert result["controller_actor_assurance"] == "UNKNOWN"
     assert result["managed_control_authority"] == "EXPLICIT_CONTROLLER_ASSERTION_REQUIRED"
     guidance = result["controller_guidance"]
-    # Sections may name the installed runner (routing does since O3); compare
-    # each against the exact runner the bootstrap delivery is rendered with.
-    runner = bootstrap._controller_guidance_runner()
-    for name in controller_instructions.RESIDENT_SECTIONS:
-        if name != "startup":
-            assert controller_instructions.render(runner, section=name).strip() in guidance
-    for detail in ("task-recover-authority", "offline_recovery.py", "--maintenance-contract"):
-        assert detail not in guidance
-    assert "--authority-contract" in guidance and "causal diagnosis" in guidance.lower()
+    assert result["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
+    assert result["controller_guidance_delivery_complete"] is False
+    assert result["controller_guidance_complete_acknowledgement"] is False
+    assert result["controller_guidance_offset"] == 0
+    assert result["controller_guidance_end_offset"] == len(guidance)
+    assert result["controller_guidance_next_offset"] == len(guidance)
+    assert result["controller_guidance_next_command"]
+    assert "INCOMPLETE" in result["controller_guidance_delivery_instructions"]
+    assert "<!-- THALIRIS CONTROLLER GUIDANCE END" not in guidance
     if status == "READY":
         assert result["status"] == "READY"
         assert result["managed_control_authority"] == "EXPLICIT_CONTROLLER_ASSERTION_REQUIRED"
     assert "--maintenance-contract" not in codex_adapter._global_agents_block().decode()
 
 
-def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_roots(tmp_path, monkeypatch):
+def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_roots(tmp_path, monkeypatch, capsys):
     from thaliris_codex import host_transition
 
     monkeypatch.setattr(host_transition, "pending", lambda *_args: False)
@@ -758,12 +758,22 @@ def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_ro
     )
 
     first = bootstrap.bootstrap(roots[0])
-    digest = first["controller_guidance_sha256"]
     body = first["controller_guidance"]
-    assert first["controller_guidance_delivery"] == "INCLUDED"
+    assert first["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
     assert body.startswith("<!-- THALIRIS CONTROLLER GUIDANCE BEGIN -->\n")
-    assert f"<!-- THALIRIS CONTROLLER GUIDANCE END sha256={digest} utf8_bytes=" in body
-    assert f"sha256={digest}" not in body.split("\n", 1)[0]
+    assert "<!-- THALIRIS CONTROLLER GUIDANCE END" not in body
+    assert first["controller_guidance_delivery_complete"] is False
+    assert first["controller_guidance_next_command"].endswith(
+        f"--expected-sha256 {first['controller_guidance_sha256']}"
+    )
+
+    # An explicit full recovery supplies the complete same-context copy whose
+    # exact digest may be carried to another workspace bootstrap.
+    assert cli.main(["controller-instructions", "--resident"]) == 0
+    complete = json.loads(capsys.readouterr().out)
+    assert f"sha256={complete['controller_guidance_sha256']}" in complete["content"]
+    digest = complete["controller_guidance_sha256"]
+    assert digest == first["controller_guidance_sha256"]
 
     second = bootstrap.bootstrap(roots[1], controller_guidance_sha256=digest)
     assert second["controller_guidance_delivery"] == "OMITTED_ACKNOWLEDGED"
@@ -772,9 +782,9 @@ def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_ro
     assert "controller_guidance" not in second
     assert calls == [(roots[0], None), (roots[1], None)]
 
-    # A fresh context supplies no prior digest and receives the full body again.
+    # A fresh context supplies no prior digest and receives the bounded first chunk again.
     fresh = bootstrap.bootstrap(roots[1])
-    assert fresh["controller_guidance_delivery"] == "INCLUDED"
+    assert fresh["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
     assert fresh["controller_guidance"] == body
 
     # A stale or malformed acknowledgement cannot suppress changed guidance.
@@ -785,21 +795,23 @@ def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_ro
         lambda runner: changed_resident(runner) + "\nChanged instructions.\n",
     )
     changed = bootstrap.bootstrap(roots[1], controller_guidance_sha256=digest)
-    assert changed["controller_guidance_delivery"] == "INCLUDED"
+    assert changed["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
     assert changed["controller_guidance_delivery_reason"] == "GUIDANCE_CHANGED"
     assert changed["controller_guidance_sha256"] != digest
     invalid = bootstrap.bootstrap(roots[1], controller_guidance_sha256="not-a-digest")
-    assert invalid["controller_guidance_delivery"] == "INCLUDED"
+    assert invalid["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
     assert invalid["controller_guidance_delivery_reason"] == "INVALID_DIGEST"
     assert invalid["controller_guidance"] == changed["controller_guidance"]
     assert calls == [(roots[0], None), (roots[1], None), (roots[1], None), (roots[1], None), (roots[1], None)]
 
 
-def test_bootstrap_acknowledgement_still_reads_current_workspace_state(tmp_path, monkeypatch):
+def test_bootstrap_acknowledgement_still_reads_current_workspace_state(tmp_path, monkeypatch, capsys):
     from thaliris_codex import host_transition
 
     monkeypatch.setattr(host_transition, "pending", lambda *_args: False)
     monkeypatch.setattr(lifecycle, "_controller_actor_assurance", lambda _payload: "UNKNOWN")
+    assert cli.main(["controller-instructions", "--resident"]) == 0
+    complete = json.loads(capsys.readouterr().out)
     states = iter(("READY", "INVALID_STATE"))
     calls = []
 
@@ -810,7 +822,8 @@ def test_bootstrap_acknowledgement_still_reads_current_workspace_state(tmp_path,
 
     monkeypatch.setattr(bootstrap, "_bootstrap", inspect_workspace)
     first = bootstrap.bootstrap(tmp_path)
-    second = bootstrap.bootstrap(tmp_path, controller_guidance_sha256=first["controller_guidance_sha256"])
+    second = bootstrap.bootstrap(tmp_path, controller_guidance_sha256=complete["controller_guidance_sha256"])
+    assert first["controller_guidance_sha256"] == complete["controller_guidance_sha256"]
     assert first["status"] == "READY"
     assert second["status"] == "INVALID_STATE"
     assert second["controller_guidance_delivery"] == "OMITTED_ACKNOWLEDGED"
@@ -858,7 +871,7 @@ def test_bootstrap_sha256_option_is_passed_through_cli(tmp_path, monkeypatch, ca
     ]) == 0
     result = json.loads(capsys.readouterr().out)
     assert seen == [(tmp_path.resolve(), None, digest)]
-    assert result["controller_guidance_delivery"] == "INCLUDED"
+    assert result["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
     assert result["status"] == "READY"
     assert list(result).index("status") < list(result).index("controller_guidance_delivery")
     assert list(result).index("controller_guidance_delivery") < list(result).index("controller_guidance")
@@ -888,10 +901,97 @@ def test_bootstrap_serialization_leaves_status_diagnostic_before_truncatable_gui
     truncated = response[:body_start + 120]
     assert response.index('"status":"INVALID_STATE"') < body_start
     assert response.index('"recovery":{"status":"INVALID_STATE"') < body_start
-    assert '"controller_guidance_delivery":"INCLUDED"' in diagnostic_prefix
+    assert '"controller_guidance_delivery":"INCLUDED_INCOMPLETE"' in diagnostic_prefix
     assert '"controller_guidance_sha256":"' in diagnostic_prefix
     assert '"controller_guidance":"' in truncated
     assert "THALIRIS CONTROLLER GUIDANCE END" not in truncated
+
+
+def test_bootstrap_bounded_default_survives_head_tail_truncation_case():
+    full = bootstrap.controller_guidance()
+    clipped = full[:4500] + full[-1200:]
+    assert "<!-- THALIRIS CONTROLLER GUIDANCE END sha256=" in clipped
+    assert clipped != full
+
+    fields = bootstrap.controller_guidance_fields()
+    assert fields["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
+    assert fields["controller_guidance_delivery_complete"] is False
+    assert fields["controller_guidance_complete_acknowledgement"] is False
+    assert "<!-- THALIRIS CONTROLLER GUIDANCE END" not in fields["controller_guidance"]
+    assert fields["controller_guidance_next_command"].endswith(
+        f"--expected-sha256 {fields['controller_guidance_sha256']}"
+    )
+    assert fields["controller_guidance_end_offset"] == len(fields["controller_guidance"])
+    assert fields["controller_guidance_next_offset"] == fields["controller_guidance_end_offset"]
+    ready = bootstrap.ordered_response({"ok": True, "status": "READY", **fields})
+    assert len(json.dumps(ready, ensure_ascii=False, separators=(",", ":")).encode()) <= 4500
+
+
+def test_bootstrap_cli_chunk_chain_roundtrips_exact_render(tmp_path, monkeypatch, capsys):
+    from thaliris_codex import host_transition
+
+    monkeypatch.setattr(host_transition, "pending", lambda *_args: False)
+    monkeypatch.setattr(lifecycle, "_controller_actor_assurance", lambda _payload: "UNKNOWN")
+    monkeypatch.setattr(
+        bootstrap, "_bootstrap",
+        lambda _root, _attestation: {"ok": True, "status": "READY", "init_invoked": False},
+    )
+
+    assert cli.main(["--root", str(tmp_path), "codex-bootstrap"]) == 0
+    output = capsys.readouterr().out
+    assert len(output.encode()) <= 4500
+    first = json.loads(output)
+    assert first["controller_guidance_delivery"] == "INCLUDED_INCOMPLETE"
+    assert first["controller_guidance_offset"] == 0
+    digest = first["controller_guidance_sha256"]
+    expected_body_bytes = first["controller_guidance_utf8_bytes"]
+    expected_delivery_sha = first["controller_guidance_delivery_sha256"]
+    expected_delivery_bytes = first["controller_guidance_delivery_utf8_bytes"]
+    expected_code_points = first["controller_guidance_delivery_code_points"]
+    chunks = [first["controller_guidance"]]
+    prior_end = len(chunks[0])
+    assert first["controller_guidance_end_offset"] == prior_end
+    command = first["controller_guidance_next_command"]
+    runner = bootstrap._controller_guidance_runner()
+    assert first["controller_guidance_next_offset"] == prior_end
+
+    while command is not None:
+        assert command == (
+            f"{runner} controller-instructions --resident --offset {prior_end} --expected-sha256 {digest}"
+        )
+        assert cli.main(command.removeprefix(f"{runner} ").split()) == 0
+        output = capsys.readouterr().out
+        assert len(output.encode()) <= 4500
+        row = json.loads(output)
+        assert row["offset"] == prior_end
+        assert row["controller_guidance_sha256"] == digest
+        assert row["controller_guidance_utf8_bytes"] == expected_body_bytes
+        assert row["delivery_sha256"] == expected_delivery_sha
+        assert row["delivery_utf8_bytes"] == expected_delivery_bytes
+        assert row["delivery_code_points"] == expected_code_points
+        assert row["complete_acknowledgement"] is False
+        assert row["end_offset"] - row["offset"] == len(row["content"])
+        chunks.append(row["content"])
+        prior_end = row["end_offset"]
+        command = row["next_command"]
+        assert row["next_offset"] == (None if command is None else prior_end)
+
+    rebuilt = "".join(chunks)
+    assert cli.main(["controller-instructions", "--resident"]) == 0
+    full = json.loads(capsys.readouterr().out)
+    assert rebuilt == full["content"] == controller_instructions.delivered_resident(runner)
+    assert hashlib.sha256(rebuilt.encode("utf-8")).hexdigest() == expected_delivery_sha
+    assert len(rebuilt.encode("utf-8")) == expected_delivery_bytes
+    assert len(rebuilt) == expected_code_points
+    begin = "<!-- THALIRIS CONTROLLER GUIDANCE BEGIN -->\n"
+    end = f"\n<!-- THALIRIS CONTROLLER GUIDANCE END sha256={digest} utf8_bytes={expected_body_bytes} -->\n"
+    assert rebuilt.startswith(begin) and rebuilt.endswith(end)
+    body = rebuilt.removeprefix(begin).removesuffix(end).encode()
+    assert hashlib.sha256(body).hexdigest() == digest
+    assert len(body) == expected_body_bytes
+    for name in controller_instructions.RESIDENT_SECTIONS:
+        if name != "startup":
+            assert controller_instructions.render(runner, section=name).strip() in rebuilt
 
 
 def test_cli_bootstrap_receipt_alias_is_passed_to_task_start(tmp_path: Path, monkeypatch, capsys):

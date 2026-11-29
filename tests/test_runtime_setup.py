@@ -18,7 +18,7 @@ from thaliris_codex import runtime_setup, runtime_identity, host_maintenance, ho
 def source_wheel(tmp_path, name, package, *, entry=False, legacy_cli=False, version=None):
     """Pack current test source as a disposable fixture, not a release artifact."""
     if version is None:
-        version = {"thaliris": "0.6.2", "thaliris_codex": "0.6.1"}.get(name, "0.6.1")
+        version = {"thaliris": "0.6.3", "thaliris_codex": "0.6.2"}.get(name, "0.6.2")
     path = tmp_path / f"{name}-{version}-py3-none-any.whl"
     info = f"{name}-{version}.dist-info"
     with zipfile.ZipFile(path, "w") as wheel:
@@ -296,10 +296,12 @@ def test_redirected_empty_cleanup_allows_same_path_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_identity, "console_smoke", lambda *_args: {"ok": True})
     monkeypatch.setattr(host_preflight, "verify_runtime", lambda *_args: None)
 
+    import importlib.util
+    expected_venv_calls = 1 + (importlib.util.find_spec("pip") is None)
     result = runtime_setup.create(target, core, adapter)
     assert result["ok"]
     assert target.is_dir()
-    assert calls == ["venv", "command", "command"]
+    assert calls == ["venv"] * expected_venv_calls + ["command", "command"]
 
 
 def test_redirected_destination_cleanup_preserves_nonempty_attempt_directory(tmp_path, monkeypatch):
@@ -530,9 +532,10 @@ def test_prior_owned_generation_without_location_or_probe_can_upgrade(tmp_path, 
     old_runtime = tmp_path / "prior-final-runtime"
     venv.EnvBuilder(with_pip=False, symlinks=False).create(old_runtime)
     old_python = old_runtime / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    subprocess.run([sys.executable, "-I", "-B", "-m", "pip", "--isolated", "--python", str(old_python),
-        "install", "--no-deps", "--no-compile", runtime_setup._source(core), runtime_setup._source(old_wheel)],
-        env=runtime_identity.child_environment(), check=True, capture_output=True)
+    with runtime_setup._installer_python() as installer:
+        subprocess.run([installer, "-I", "-B", "-m", "pip", "--isolated", "--python", str(old_python),
+            "install", "--no-deps", "--no-compile", runtime_setup._source(core), runtime_setup._source(old_wheel)],
+            env=runtime_identity.child_environment(), check=True, capture_output=True)
     old_exe = old_python.parent / ("thaliris.exe" if os.name == "nt" else "thaliris")
     assert subprocess.run([str(old_exe), "version"], env=runtime_identity.child_environment(),
                           capture_output=True).returncode == 0
@@ -610,17 +613,17 @@ def test_runtime_setup_rejects_unpinned_or_changed_artifacts_before_create(tmp_p
     assert not target.exists()
 
 
-@pytest.mark.parametrize("found", ["0.6.2", "0.6.9"])
+@pytest.mark.parametrize("found", ["0.6.3", "0.6.9"])
 def test_core_range_accepts_declared_versions(found):
-    runtime_setup.verify_core_version(found, ["thaliris>=0.6.2,<0.7"])
+    runtime_setup.verify_core_version(found, ["thaliris>=0.6.3,<0.7"])
     runtime_setup.verify_core_version(found)
 
 
-@pytest.mark.parametrize("found", ["0.6.1", "0.7.0"])
+@pytest.mark.parametrize("found", ["0.6.2", "0.7.0"])
 def test_core_range_refuses_outside_versions_with_exception(found):
     with pytest.raises(RuntimeError) as error:
-        runtime_setup.verify_core_version(found, ["thaliris>=0.6.2,<0.7"])
-    assert found in str(error.value) and ">=0.6.2,<0.7" in str(error.value)
+        runtime_setup.verify_core_version(found, ["thaliris>=0.6.3,<0.7"])
+    assert found in str(error.value) and ">=0.6.3,<0.7" in str(error.value)
 
 
 def test_core_range_comes_from_declared_dependency():
@@ -629,6 +632,6 @@ def test_core_range_comes_from_declared_dependency():
     with pytest.raises(RuntimeError):
         runtime_setup.verify_core_version("0.6.0", ["thaliris>=0.8.1,<0.9"])
     assert runtime_setup.core_version_range([]) == ((0, 6, 2), (0, 7))
-    runtime_setup.verify_core_version("0.6.2")
+    runtime_setup.verify_core_version("0.6.3")
     with pytest.raises(RuntimeError):
-        runtime_setup.verify_core_version("0.6.1")
+        runtime_setup.verify_core_version("0.6.2")

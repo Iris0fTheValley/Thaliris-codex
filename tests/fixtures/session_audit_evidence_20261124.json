@@ -1,0 +1,96 @@
+{
+  "provenance": {
+    "audit": "thaliris-session-audit-strict-20261124.json",
+    "mirror": "thaliris-session-audit-strict-20261124.csv",
+    "event_count": 2125,
+    "scope": "Unmodified operation substrings from the bounded audit command field. Historical executable, workspace and task arguments before the subcommand are omitted."
+  },
+  "cases": {
+    "omit-role-bare": {
+      "source": "sessions/2026/11/15/rollout-2026-11-15T06-34-37-01a1defc-e330-7502-9281-3a63fc2961ea.jsonl.zst",
+      "line": 136,
+      "code": "THALIRIS_EVIDENCE_PRODUCER_CONFLICT",
+      "command_excerpt": "task-observe",
+      "audit_command_capped": false,
+      "replay": "The historical command supplies no observation body. The replay uses a fixture-selected producer and adds a valid shorthand body; the Audit does not identify its role."
+    },
+    "omit-role-probe": {
+      "source": "sessions/2026/11/01/rollout-2026-11-01T05-20-06-01a1969f-a1a4-7d82-9ee2-937b69a4085e.jsonl.zst",
+      "line": 53,
+      "code": "THALIRIS_EVIDENCE_PRODUCER_CONFLICT",
+      "command_excerpt": "task-observe --tool-source",
+      "audit_command_capped": false,
+      "replay": "The historical command also has an unsupported --tool-source flag. Keep it invalid independently of whether a role is supplied."
+    },
+    "implementer-empty": {
+      "source": "sessions/2026/11/22/rollout-2026-11-22T06-30-17-01a20305-6e56-7f02-97f9-fce72ad24d2b.jsonl",
+      "line": 104,
+      "code": "CONTINUITY_INVALID",
+      "command_excerpt": "task-observe --role implementer --observation-json utf8-base64:e30= --task-id eabd8099-ae47-41ab-ae72-c24ad72c2b4d --handoff-id handoff-088fdf8f22bfd7dcdc94aae",
+      "audit_command_capped": true,
+      "replay": "e30= decodes to an empty JSON object. Replay uses a fixture handoff and task. The shorthand case supplies test evidence in place of the missing content and ids.",
+      "legacy_argv": [
+        "task-observe",
+        "--role",
+        "implementer",
+        "--observation-json",
+        "utf8-base64:e30="
+      ]
+    },
+    "focused-empty": {
+      "source": "sessions/2026/11/22/rollout-2026-11-22T17-24-36-01a2055c-79b7-7181-b0b5-c666b4486899.jsonl",
+      "line": 134,
+      "code": "CONTINUITY_INVALID",
+      "command_excerpt": "task-observe --role focused-implementer --task-id 019a2bf7-d764-4d9e-993d-395ecc5588ae --observation-json utf8-base64:e30= --handoff-id handoff",
+      "audit_command_capped": true,
+      "replay": "e30= decodes to an empty JSON object. Replay uses a fixture handoff and task. The shorthand case supplies test evidence in place of the missing content and ids.",
+      "legacy_argv": [
+        "task-observe",
+        "--role",
+        "focused-implementer",
+        "--observation-json",
+        "utf8-base64:e30="
+      ]
+    },
+    "dangling-source": {
+      "source": "sessions/2026/10/29/rollout-2026-10-29T01-47-33-01a18633-07c9-7010-8eda-8201a0de8fa3.jsonl.zst",
+      "line": 213,
+      "code": "CONTINUITY_REFERENCE_INVALID",
+      "command_excerpt": "task-observe --role implementer --observation-json utf8-base64:eyJpZCI6InByZWZp",
+      "audit_command_capped": true,
+      "replay": "The error exposes the original local id and three unresolved refs. Reconstruct only these known fields plus a test finding. The short transport instead gives one explicit test path.",
+      "legacy_argv": [
+        "task-observe",
+        "--role",
+        "implementer"
+      ],
+      "reconstructed_body": {
+        "id": "prefix-support",
+        "text": "Synthetic finding for the historical missing source-ref shape.",
+        "source_refs": [
+          "handoff-spec",
+          "builder-code",
+          "packet-tests"
+        ]
+      }
+    },
+    "controller-append-race": {
+      "source": "sessions/2026/11/10/rollout-2026-11-10T23-38-46-01a1c8e6-8ba6-7851-ada9-a615876d3e1b_01a1c8e6-b9c9-7c62-aeff-11b36275b9a1.jsonl",
+      "line": 38390,
+      "code": "TASK_REVISION_CONFLICT",
+      "command_excerpt": "task-observe --role controller --observation-json utf8-base64:eyJpZCI6Ik9fQ0FOT044X1ZGWDE5Ml9V",
+      "audit_command_capped": true,
+      "replay": "The bounded delta mentions a child observation but does not prove the intervening write. Replay constructs a provable child-only interval and a self-contained Controller append from the stale relative revision.",
+      "revision_gap": 1
+    },
+    "dispatch-append-race": {
+      "source": "sessions/2026/11/10/rollout-2026-11-10T23-38-46-01a1c8e6-8ba6-7851-ada9-a615876d3e1b_01a1c8e6-b9c9-7c62-aeff-11b36275b9a1.jsonl",
+      "line": 38536,
+      "code": "TASK_REVISION_CONFLICT",
+      "command_excerpt": "task-evidence-register --role controller --base-revision 368 --json utf8-base64:eyJuZXh0X2Rpc3",
+      "audit_command_capped": true,
+      "replay": "Only the beginning of the dispatch JSON is visible. Replay uses a selection-only fixture payload and constructs a proved child-only interval.",
+      "revision_gap": 1
+    }
+  }
+}

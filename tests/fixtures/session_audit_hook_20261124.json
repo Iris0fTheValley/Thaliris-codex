@@ -1,0 +1,83 @@
+{
+  "audit": "thaliris-session-audit-strict-20261124.json / .csv",
+  "samples": [
+    {
+      "id": "video_execution_wait",
+      "code": "THALIRIS_REPOSITORY_ASSOCIATION_UNKNOWN",
+      "source": "sessions\\2026\\11\\24\\rollout-2026-11-24T00-09-01-01a20bf5-15de-7a33-940b-e560119dc000.jsonl",
+      "line": 304,
+      "command": "& 'C:\\Users\\12298\\.codex\\thaliris-run.cmd' --root 'F:\\AI video' execution-wait --tool-source"
+    },
+    {
+      "id": "reviewer_search",
+      "code": "THALIRIS_READONLY_ACTOR",
+      "source": "sessions\\2026\\11\\21\\rollout-2026-11-21T18-36-48-01a20078-37ba-73b0-a93f-b735545414e5.jsonl",
+      "line": 36,
+      "call_line": 34,
+      "agent_type": "thaliris-reviewer",
+      "audit_excerpt": "rg -n \"writeFile|mkdir|screenshot|readFile|process|createServer\" reports/program-native-origin-coordination-next-v1/verify.mjs reports/program-data-read-path-indexing-next-v1/verify.mjs; Get-Content reports/program-native-origin-coordination-next-v1/extension/*data*; rg -n \"pagehide|pageshow|reset\" reports/program-native-origin-coordination-next-v1/candidate",
+      "command": "rg -n \"writeFile|mkdir|screenshot|readFile|process|createServer\" reports/program-native-origin-coordination-next-v1/verify.mjs reports/program-data-read-path-indexing-next-v1/verify.mjs; Get-Content reports/program-native-origin-coordination-next-v1/extension/*data*; rg -n \"pagehide|pageshow|reset\" reports/program-native-origin-coordination-next-v1/candidate/programming -g index.html"
+    },
+    {
+      "id": "verifier_search",
+      "code": "THALIRIS_READONLY_ACTOR",
+      "source": "sessions\\2026\\11\\17\\rollout-2026-11-17T10-26-01-01a1ea1d-760e-7e23-96bf-7a84673bca1c.jsonl",
+      "line": 65,
+      "call_line": 63,
+      "agent_type": "thaliris-verifier",
+      "audit_excerpt": "rg -n \"write_text|write_bytes|open\\(|mkdir|unlink|rmtree|replace\\(|save\\(|def main|if __name__|def profile_document|def prepare|def validate_source|q27_partial|Q27_PROCESS_RAM_BUDGET|q27_cpu_estimate|strict_resource_gate|SetProcessWorkingSetSize|ws_cap_bytes|def generation|def readiness_only_once|def one_shot|def token\" reports/crepe_report_stability_v1/runt",
+      "command": "rg -n \"write_text|write_bytes|open\\(|mkdir|unlink|rmtree|replace\\(|save\\(|def main|if __name__|def profile_document|def prepare|def validate_source|q27_partial|Q27_PROCESS_RAM_BUDGET|q27_cpu_estimate|strict_resource_gate|SetProcessWorkingSetSize|ws_cap_bytes|def generation|def readiness_only_once|def one_shot|def token\" reports/crepe_report_stability_v1/runtime_preparation_v3/caller.py reports/crepe_report_stability_v1/runtime_preparation_v2/caller.py reports/crepe_report_stability_v1/runtime_preparation_v3/resources_v3.py"
+    },
+    {
+      "id": "temp_export",
+      "code": "THALIRIS_CONTROL_STATE_DIRECT_WRITE",
+      "source": "sessions\\2026\\11\\23\\rollout-2026-11-23T14-56-27-01a209fb-30ea-7003-939c-2dfe08433886.jsonl",
+      "line": 912,
+      "call_line": 910,
+      "audit_excerpt": "$wishState=& 'C:\\Users\\12298\\.codex\\thaliris-run.cmd' --root 'I:\\AI PROJECT\\thaliris-observatory' --task-id '4bcbdcf6-2e3a-4b84-8667-574230fb5aca' task-show | ConvertFrom-Json; $wishState.state.verification_results | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 'C:\\Users\\12298\\AppData\\Local\\Temp\\wish-session-final-check-receipts.json'; $wishState.st",
+      "command": "$wishState=& 'C:\\Users\\12298\\.codex\\thaliris-run.cmd' --root 'I:\\AI PROJECT\\thaliris-observatory' --task-id '4bcbdcf6-2e3a-4b84-8667-574230fb5aca' task-show | ConvertFrom-Json; $wishState.state.verification_results | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 'C:\\Users\\12298\\AppData\\Local\\Temp\\wish-session-final-check-receipts.json'; $wishState.state.evidence_continuity.observations | Select-Object id,text | ConvertTo-Json -Depth 4; $wishState.task_surface_delta.paths; $wishState.state.verification_results | Select-Object id,outcome,exit_code,tree_identity,files_changed_during_run,tree_changed_during_run"
+    },
+    {
+      "id": "parent_message",
+      "code": "THALIRIS_ROLE_SESSION_DELEGATION",
+      "source": "sessions\\2026\\11\\22\\rollout-2026-11-22T02-52-01-01a2023d-9b3a-7da1-8aee-9a58f1c3d458.jsonl",
+      "line": 46,
+      "call_line": 39,
+      "agent_type": "thaliris-implementer",
+      "tool_name": "collaborationsend_message",
+      "tool_input": {
+        "target": "/root"
+      },
+      "message_body_omitted": true
+    },
+    {
+      "id": "unbound_reservation",
+      "code": "THALIRIS_UNBOUND_DISPATCH_PENDING",
+      "source": "sessions\\2026\\11\\20\\rollout-2026-11-20T22-10-58-01a1c8e6-8ba6-7851-ada9-a615876d3e1b_01a1fc15-ef91-7091-b976-6c8385fedac6.jsonl",
+      "line": 31750,
+      "operation": "spawn_agent",
+      "malformed_call_line": 31742,
+      "native_rejection_line": 31744,
+      "call_line": 31748,
+      "tool_name": "collaborationspawn_agent",
+      "tool_input": {
+        "task_name": "sol62_publish_east_asian_spatial_examples_1035",
+        "agent_type": "thaliris-focused-implementer",
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "high",
+        "fork_turns": "none"
+      },
+      "malformed_argument": {"none": ""},
+      "message_body_omitted": true,
+      "exact_historical_reservation_and_terminal_correlation": "UNKNOWN"
+    },
+    {
+      "id": "evidence_dispatch_pending",
+      "code": "EVIDENCE_DISPATCH_PENDING",
+      "source": "sessions\\2026\\11\\20\\rollout-2026-11-20T22-10-58-01a1c8e6-8ba6-7851-ada9-a615876d3e1b_01a1fc15-ef91-7091-b976-6c8385fedac6.jsonl",
+      "line": 31770,
+      "operation": "task-evidence-register",
+      "exact_historical_reservation_and_terminal_correlation": "UNKNOWN"
+    }
+  ]
+}

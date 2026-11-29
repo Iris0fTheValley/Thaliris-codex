@@ -15,11 +15,22 @@ FIXTURES = Path(__file__).parent / "fixtures/all-layer-wait-predecessor"
 
 
 def test_controller_uses_the_canonical_parent_wait_policy_once():
-    text = controller_instructions.render(section="completion")
-    assert text.count(controller_instructions._WAITING_INSTRUCTIONS.strip()) == 1
-    assert roles._WAITING_INSTRUCTIONS.strip() not in text
-    assert "child notifications" in text
-    assert "@WAITING_INSTRUCTIONS@" not in controller_instructions.resident("runner")
+    resident = controller_instructions.resident("runner")
+    detail = controller_instructions.render(section="completion")
+    assert 50 <= len(controller_instructions._WAITING_INSTRUCTIONS.split()) <= 60
+    assert 50 <= len(roles._WAITING_INSTRUCTIONS.split()) <= 60
+    assert controller_instructions._WAITING_INSTRUCTIONS.count(".") == 5
+    assert "never poll or sleep" in controller_instructions._WAITING_INSTRUCTIONS
+    assert "execution-wait --tool-source" in controller_instructions._WAITING_INSTRUCTIONS
+    assert "owned long shell commands" in controller_instructions._WAITING_INSTRUCTIONS
+    assert roles._WAITING_INSTRUCTIONS.count(".") == 2
+    assert "wait_agent" in roles._WAITING_INSTRUCTIONS
+    assert "necessary unfinished direct Scanner" in roles._WAITING_INSTRUCTIONS
+    assert "preserve UNKNOWN" in roles._WAITING_INSTRUCTIONS
+    assert resident.count(controller_instructions._WAITING_INSTRUCTIONS) == 1
+    assert roles._WAITING_INSTRUCTIONS not in resident
+    assert "child notifications" in detail and "child notifications" not in resident
+    assert "@WAITING_INSTRUCTIONS@" not in resident
 
 
 @pytest.mark.parametrize("fixture_name,hash_registry", [

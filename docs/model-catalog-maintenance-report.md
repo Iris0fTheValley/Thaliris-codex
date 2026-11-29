@@ -14,8 +14,9 @@ Ordinary installation and update reuse an already owned catalog when its exact
 configuration fragment and catalog bytes still match the receipt, the selected
 source matches, and its complete `reuse_contract` matches the current executable
 SHA-256, CLI version, transformation implementation and required roster contract.
-The transformation digest includes the exact target, known adjacent lines and
-transformation function; the roster digest includes both matched and known-absent
+The transformation digest covers the blocking line and its neighbors, the
+commentary heading and paragraphs, and the code that locates and removes
+instruction spans. The roster digest includes both matched and known-absent
 model sets for the selected source. New receipts persist these identities.
 Legacy receipts remain readable, but missing or unknown reuse schemas, unavailable
 transformation source, uncertain executable identity and changed contracts require
@@ -97,13 +98,29 @@ loading or current online availability.
 
 ## Accepted content change
 
-For each model, the managed change is narrowly limited to deleting this exact line from `model_messages.instructions_template`:
+The exporter checks both `model_messages.instructions_template` and
+`base_instructions`. The latter can supply instructions when the optional
+template is absent. It removes this complete line and its own line ending:
 
 ```text
 - Avoid performing blocking sleep or wait calls longer than 60 seconds, as they may prevent you from communicating with the user for their duration.
 ```
 
-No replacement suggestion is inserted. Every other instruction, metadata field, model entry and capability is preserved. Compatibility is source-content and model-roster specific: the exact sentence must appear as one complete line in its observed neighboring context for present known models. An absent, moved, rewritten, split/partial, embedded or repeated sentence is incompatible; a model known to omit the sentence that now contains it is also incompatible. Missing known models are accepted when the remaining catalog satisfies the transformation contract. Newly available models are accepted only with one exact full-line target. Incompatible cases return a compatibility status without planning new catalog bytes; the enclosing install returns `ok: false` and leaves the prior catalog, config, receipt and Host generation intact.
+Under the exact `## Intermediate commentary` heading, the adapter recognizes
+three complete official paragraphs. In the older paragraph it deletes the
+comma and the clause imposing a 60-second commentary deadline, preserving
+the original period. In the two GPT-6.2 paragraphs it deletes only
+` (generally 60 seconds by default)`. Both retain the permission to wait as
+long as required. The bundled version also retains its sentence about pausing
+updates while nothing has changed. Quoted text, custom paragraphs, the
+`request_user_input_async` clarification example and numeric timeouts keep
+their original bytes, including JSON escapes and line endings.
+
+The source-specific roster still checks the legacy line's identity, cardinality
+and location for known models. Repeated exact commentary paragraphs are
+ambiguous. An incompatible input returns a preservation status before a Host
+transition. A receipt from the previous, template-only transformation requires
+a fresh export on the next authorized maintenance operation.
 
 ## Local source observation
 

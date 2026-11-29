@@ -206,6 +206,7 @@ def test_inline_json_is_accepted_for_controller_writes_and_requires_exactly_one_
     code, broken = _run(root, task_id, capsys, "task-update", "--role", "controller",
                         "--base-revision", str(_revision(root)), "--json", "{nope")
     assert code == 2 and broken["code"] == "INPUT_JSON_INVALID"
+    assert broken["recovery"] == "write one UTF-8 JSON object to a file and retry one standalone runner invocation with --input FILE"
 
 
 @pytest.mark.parametrize("shell", ["powershell", "bash"])
@@ -232,6 +233,28 @@ def test_controller_hook_transports_inline_json_literal_as_data(two_children, ca
     assert json.loads(capsys.readouterr().out)["appended"] == ["J1"]
     stored = core.task_get(root, "J1")["object"]
     assert stored["reasoning"] == body["judgments"][0]["reasoning"]
+
+
+def test_fulfillment_inline_json_uses_the_bound_powershell_transport(evidence_task, capsys):
+    root, task_id = evidence_task
+    body = {"request_id": "guide", "case_id": "heading", "label": "Owner's apply_patch note > still data",
+            "criteria_version": "1", "status": "open", "asset_sha": None,
+            "receipt_refs": [], "reopen_reason": None}
+    literal = "'" + json.dumps(body, separators=(",", ":")).replace("'", "''") + "'"
+    command = f"thaliris --root '{root}' task-fulfillment --json {literal}"
+    payload = _event(tool_name="Bash", tool_input={"command": command, "shell": "powershell"})
+    response = lifecycle.handle_hook(root, "PreToolUse", payload)
+    updated = json.loads(response)["hookSpecificOutput"]["updatedInput"]["command"]
+    assert "utf8-base64:" in updated and "apply_patch" not in updated
+    args = [token.strip("\"'") for token in shlex.split(updated, posix=False)]
+    assert args[args.index("--task-id") + 1] == task_id
+    assert args[args.index("--controller-session-id-hash") + 1] == lifecycle._identity_hash(payload["session_id"])
+    assert cli.main(args[1:]) == 0
+    assert json.loads(capsys.readouterr().out)["entry"]["label"] == body["label"]
+    foreign = {**payload, "session_id": "unassociated"}
+    denied = json.loads(lifecycle.handle_hook(root, "PreToolUse", foreign))["hookSpecificOutput"]
+    assert denied["permissionDecision"] == "deny"
+    assert "updatedInput" not in denied
 
 
 def test_transport_option_is_bound_to_its_operation():

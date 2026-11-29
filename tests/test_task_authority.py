@@ -37,6 +37,18 @@ def payload(root, command, session="first", **actor):
             "tool_input": {"command": command}, **actor}
 
 
+def assert_post_tool_context(root, body):
+    output = lifecycle.handle_hook(root, "PostToolUse", body)
+    if not output:
+        return
+    specific = json.loads(output)["hookSpecificOutput"]
+    assert specific["hookEventName"] == "PostToolUse"
+    context = specific["additionalContext"]
+    assert context.startswith("Evidence Continuity at task revision ")
+    packet = json.loads(context.rpartition("\n")[2])
+    assert type(packet.get("task_revision")) is int
+
+
 def _model_selection(role):
     model, effort = roles.ROLE_MODEL_ROUTING_DEFAULTS[role]
     return {"model": model, "reasoning_effort": effort}
@@ -331,7 +343,7 @@ def test_controller_direct_auxiliary_close_requires_native_completed_independent
     observed = {**identity, "tool_name": "list_agents", "tool_response": {
         "agents": [{"agent_name": "reviewer-id", "agent_status": {"completed": "review result"}}],
     }}
-    assert lifecycle.handle_hook(workspace, "PostToolUse", observed) == ""
+    assert_post_tool_context(workspace, observed)
     assert core.task_show(workspace)["state"]["status"] == "ACTIVE"
     assert codex_adapter.task_close(workspace, 1)["ok"]
 
@@ -656,7 +668,7 @@ def test_native_ordinary_completion_shapes_do_not_release_managed_reservation(wo
         assert "THALIRIS_WAIT_DEPENDENCY_UNKNOWN" in decision and "wait target is not an exact direct dependency" in decision
     else:
         assert decision == ""
-    assert lifecycle.handle_hook(workspace, "PostToolUse", {**call, "tool_response": response}) == ""
+    assert_post_tool_context(workspace, {**call, "tool_response": response})
     assert path.read_bytes() == before
     assert lifecycle._load_lifecycle(path, started["task_id"])["pending_authorized_spawn"] is not None
 
@@ -784,8 +796,8 @@ def test_interleaved_spawn_callback_cannot_upgrade_foreign_native_identity(works
     original_map = map_path.read_bytes()
     path_a = lifecycle._lifecycle_path(workspace, first["task_id"])
     original_a = path_a.read_bytes()
-    assert lifecycle.handle_hook(workspace, "PostToolUse", {**call_b,
-        "tool_response": {"agent_id": "native-X", "nickname": None}}) == ""
+    assert_post_tool_context(workspace, {**call_b,
+        "tool_response": {"agent_id": "native-X", "nickname": None}})
     after_b = json.loads(path_b.read_bytes())
     assert after_b["pending_authorized_spawn"] == pending_b
     assert not any(child["managed"] for child in after_b["children"])

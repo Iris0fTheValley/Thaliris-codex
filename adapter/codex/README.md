@@ -670,9 +670,12 @@ The `native_model_catalog` receipt binds the managed path, prior-absence state, 
 managed fragment, catalog hash and source evidence. Catalog receipts use an explicit
 v2 capability marker; the current reader accepts valid legacy v1 receipts and an
 authorized install/upgrade migrates them, while an older reader rejects v2 instead of
-ignoring the managed field. Management removes only the exact full-line sentence in its
-source-specific model context. Missing, moved, rewritten, split/partial, embedded or
-repeated targets fail compatibility and preserve the prior catalog. A source refresh
+ignoring the managed field. The cleaner removes the blocking-wait line in its
+source-specific context and only the time limit in the three observed official
+commentary paragraphs. It handles both the template and base instruction fields and
+preserves adjacent text, including the clarification example. Missing, moved,
+rewritten, split/partial, embedded or repeated legacy targets fail compatibility
+and preserve the prior catalog. A source refresh
 that produces identical output writes no catalog, configuration or receipt bytes.
 Online/source failures preserve the existing generation before transition writes; a
 user-owned catalog may be preserved while other authorized Host work proceeds, with

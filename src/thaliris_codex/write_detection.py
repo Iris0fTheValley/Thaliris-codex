@@ -21,6 +21,8 @@ from collections.abc import Sequence
 
 _MAX_DEPTH = 4
 _SEPARATORS = frozenset("\r\n;|&(){}")
+_POWERSHELL_SMART_QUOTES = str.maketrans(dict.fromkeys("\u2018\u2019\u201a\u201b", "'")
+                                        | dict.fromkeys('\u201c\u201d\u201e', '"'))
 
 _WRITE_COMMANDS = frozenset({
     "rm", "rmdir", "mv", "cp", "ln", "touch", "tee", "mkdir", "md", "del", "erase", "rd", "ren", "move", "copy",
@@ -44,6 +46,7 @@ _PACKAGE_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv"
 _PACKAGE_WRITES = frozenset({"install", "add", "remove", "ci", "sync", "uninstall", "i", "update", "upgrade"})
 
 _GIT_VALUE_OPTIONS = frozenset({"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"})
+_GIT_READS = frozenset({"status", "diff", "log", "show", "grep"})
 _GIT_WRITES = frozenset({
     "add", "restore", "clean", "rm", "mv", "merge", "rebase", "cherry-pick", "revert", "am", "pull", "switch",
     "apply", "commit", "reset", "checkout",
@@ -57,6 +60,26 @@ _GIT_BRANCH_LIST_FLAGS = ("-l", "--list", "-a", "--all", "-r", "--remotes", "-v"
 _GIT_TAG_WRITE_FLAGS = ("-d", "--delete", "-a", "-s", "-u", "-f", "--force", "-m", "-F", "-e")
 _GIT_TAG_LIST_FLAGS = ("-l", "--list", "-n", "--contains", "--no-contains", "--points-at", "--merged",
                        "--no-merged", "--verify", "-v", "--format", "--sort", "--column", "-i", "--ignore-case")
+
+# Options whose next argv word is a value must consume it even when that word
+# is ``--``. Ripgrep parses these before the standalone option terminator, so
+# treating the first ``--`` as unconditional can miss a later --pre/--hostname-bin.
+_RG_VALUE_OPTIONS = frozenset({
+    "-e", "--regexp", "-f", "--file", "-E", "--encoding", "-m", "--max-count",
+    "-j", "--threads", "-g", "--glob", "--iglob", "--ignore-file", "-t", "--type",
+    "-T", "--type-not", "--type-add", "--type-clear", "-A", "--after-context",
+    "-B", "--before-context", "-C", "--context", "--context-separator",
+    "--dfa-size-limit", "--regex-size-limit", "-d", "--max-depth", "--maxdepth",
+    "--max-filesize", "--pre-glob", "--color", "--colors", "--engine", "--hyperlink-format",
+    "--field-context-separator", "--field-match-separator",
+    "-M", "--max-columns", "--path-separator", "-r", "--replace", "--sort", "--sortr",
+    "--generate", "--pre", "--hostname-bin",
+})
+_RG_PROCESS_OPTIONS = frozenset({"--pre", "--hostname-bin", "--search-zip"})
+_RG_SHORT_SWITCHES = ".0abchilnopqsuvwxFHILNPSUV"
+_RG_LONG_SWITCHES = frozenset({
+    "--fixed-strings", "--hidden", "--ignore-case", "--line-number", "--no-config", "--no-ignore",
+})
 
 _SED_IN_PLACE = re.compile(r"-[nEsrzu]*i\S*|--in-place(?:=.*)?")
 _PERL_IN_PLACE = re.compile(r"-[pnlaw0-9]*i\S*")
@@ -173,6 +196,8 @@ def _git_writes(args: list[str]) -> bool:
     if index >= len(args):
         return False
     sub, rest = args[index].lower(), args[index + 1:]
+    if sub in _GIT_READS:
+        return read_command_may_write("git", args) is True
     if sub in _GIT_WRITES:
         return True
     if sub == "stash":
@@ -190,6 +215,67 @@ def _git_writes(args: list[str]) -> bool:
     return False
 
 
+def read_command_may_write(command: str, args: list[str]) -> bool | None:
+    """Classify known readers and their explicit process/output options."""
+    name = _name(command)
+    if name in {"rg", "ripgrep"}:
+        index = 0
+        while index < len(args):
+            argument = args[index]
+            if argument == "--":
+                return False
+            option, equals, _ = argument.partition("=")
+            if option in _RG_PROCESS_OPTIONS:
+                return True
+            takes_next = option in _RG_VALUE_OPTIONS and not equals
+            unknown = option.startswith("--") and not equals and option not in _RG_VALUE_OPTIONS | _RG_LONG_SWITCHES
+            if argument.startswith("-") and not argument.startswith("--") and len(argument) > 1:
+                # Short switches may share a token. The first value-taking
+                # option consumes the rest of it or the next argv word.
+                remaining = argument[1:].lstrip(_RG_SHORT_SWITCHES)
+                if remaining.startswith("z"):
+                    return True
+                takes_next = len(remaining) == 1 and "-" + remaining in _RG_VALUE_OPTIONS
+                unknown = bool(remaining) and "-" + remaining[0] not in _RG_VALUE_OPTIONS
+            if unknown and args[index + 1:index + 2] == ["--"]:
+                # Either the next word terminates flags or it is a value.
+                # Keep scanning under the interpretation that could execute.
+                takes_next = True
+            index += 2 if takes_next else 1
+        return False
+    if name in {"grep", "egrep", "fgrep"}:
+        return False
+    if name != "git":
+        return None
+    index = 0
+    configured = False
+    while index < len(args) and args[index].startswith("-"):
+        option, equals, _ = args[index].partition("=")
+        configured |= option in {"-c", "--config-env"} or option.startswith("-c") and not option.startswith("--")
+        index += 2 if not equals and option in _GIT_VALUE_OPTIONS else 1
+    if index >= len(args) or args[index] not in _GIT_READS:
+        return None
+    subcommand = args[index]
+    command_args = args[index + 1:]
+    options = []
+    option_index = 0
+    while option_index < len(command_args):
+        argument = command_args[option_index]
+        if argument == "--":
+            break
+        option, equals, _ = argument.partition("=")
+        if (subcommand == "grep" and not equals
+                and option in {"-e", "--regexp", "-f", "--file"}):
+            # These grep options consume the next argv word even when its
+            # contents are `--`; only a later, unconsumed `--` ends options.
+            option_index += 2
+            continue
+        options.append(argument)
+        option_index += 1
+    return configured or any(arg.partition("=")[0] in {"--output", "--ext-diff", "--textconv", "--open-files-in-pager"}
+                             or subcommand == "grep" and arg.startswith("-O") for arg in options)
+
+
 def _package_writes(name: str, args: list[str]) -> bool:
     positional = _positionals(args)
     if name == "yarn" and not positional:
@@ -198,20 +284,24 @@ def _package_writes(name: str, args: list[str]) -> bool:
 
 
 def _segment_writes(tokens: list[tuple[str, bool]], text: str, depth: int, *, argv: bool = False) -> bool:
-    for value, quoted in tokens[:1] if argv else tokens:
-        if not quoted and value.strip("{}();").lower() in _POWERSHELL_WRITE_CMDLETS:
-            return True
     tokens = _skip_prefixes(tokens)
     if not tokens:
         return False
     head, args = _name(tokens[0][0].lstrip("$!@")), [value for value, _ in tokens[1:]]
+    known_read = read_command_may_write(head, args)
+    if known_read is not None:
+        return known_read
+    for value, quoted in tokens[:1] if argv else tokens:
+        if not quoted and value.strip("{}();").lower() in _POWERSHELL_WRITE_CMDLETS:
+            return True
     if head in _WRITE_COMMANDS or head in _POWERSHELL_WRITE_CMDLETS:
         return True
     if head in _SHELLS:
         lowered = [arg.lower() for arg in args]
         for position, arg in enumerate(lowered):
             if arg in _SHELL_SCRIPT_FLAGS:
-                return depth < _MAX_DEPTH and _text_writes(" ".join(args[position + 1:]), depth + 1)
+                return depth < _MAX_DEPTH and _text_writes(" ".join(args[position + 1:]), depth + 1,
+                                                           powershell=head in {"pwsh", "powershell"})
         return False
     if head == "git":
         return _git_writes(args)
@@ -254,16 +344,20 @@ def _segment_writes(tokens: list[tuple[str, bool]], text: str, depth: int, *, ar
     return False
 
 
-def _text_writes(text: str, depth: int = 0) -> bool:
+def _text_writes(text: str, depth: int = 0, *, powershell: bool = False) -> bool:
     if _DOTNET_WRITE.search(text):
         return True
+    if powershell:
+        # The lexer is deny-only. PowerShell accepts these as the same quote
+        # family as ASCII, including mismatched ASCII/smart delimiters.
+        text = text.translate(_POWERSHELL_SMART_QUOTES)
     return any(_segment_writes(segment, text, depth) for segment in _segments(text))
 
 
-def broad_write(command: str | Sequence[str]) -> bool:
+def broad_write(command: str | Sequence[str], *, powershell: bool = False) -> bool:
     """True when the shell command (string or argv list) obviously writes."""
     if isinstance(command, str):
-        return _text_writes(command)
+        return _text_writes(command, powershell=powershell)
     argv = [str(item) for item in command]
     if not argv:
         return False

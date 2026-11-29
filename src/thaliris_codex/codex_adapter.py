@@ -9,6 +9,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -690,6 +691,68 @@ for _profile_set in _VERIFICATION_FIRST_PREDECESSOR_PROFILE_HASHES.values():
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({'384d0c4e1eea4c5a5e271e4e6b478960510a3ad7d982d92fba426295ad715cad'})
 
 
+# Exact generator bytes from 3f76c204037eb799321a3b6c6a33e959d0f6709b.
+# The prior role source and renderer are independently exercised in test_prompt_contract.py.
+_PROMPT_SLIMMING_PREDECESSOR_PROFILE_HASHES = {
+    "default": {
+        "thaliris-investigator.toml": "de49618cfb91170a646cc8a7446b19d95331086f1a1dceb1fb31f50bd4a9451f",
+        "thaliris-curator.toml": "7f6edc39fb9f522112f3d91c077e2f5425af2f5b6ba38a66d72ae6f05ad84c34",
+        "thaliris-reasoning-specialist.toml": "bef9f6b889c47363c125f37d371e1a93c789c2d63e578c82304015072152b9d2",
+        "thaliris-implementer.toml": "6f481cef24b6efee807fb93c77435b1613fd13f0035fed80e21e1b1ac895c2f9",
+        "thaliris-focused-implementer.toml": "3131c1305f30a041f07166a326a0f6bf6d55e238c77ab82f8c62f858c7391bbb",
+        "thaliris-verifier.toml": "4039f289f231c997015d006feec311c01228d904488676becc5884a32b55e9f3",
+        "thaliris-reviewer.toml": "79bc19674ab110f90f34639fc2276f41c94148890a2891fa21ae4ccd3dfaadc0",
+        "thaliris-reasoning-specialist-astra-medium.toml": "f5c42c2ead036cb8c3dd57c4d542de733af5b2fe4202a7e5a5e63fd69c75cc06",
+        "thaliris-reasoning-specialist-xhigh.toml": "71d4986e853dc17104c60c1633a4ab1c15a7b1922dd628d7734a0de8ba69b62b",
+        "thaliris-focused-implementer-astra-medium.toml": "b2ad64aefd203da632f0e65d4f0a7d744659c8f63fbe00ce14f3887a899c80e0",
+        "thaliris-focused-implementer-xhigh.toml": "057a4dd3076e74ed36662da44b06a2349aa308830feadee424360288ee2d5d1d",
+    },
+    "luna-only": {
+        "thaliris-investigator.toml": "7ed42dab860a916f660f4541f7679196ca4f489a33244808167e7adbeeff8c7d",
+        "thaliris-curator.toml": "f721c6c0ab28f79f805e9407f42f6780a2953350bef9e238e2ed922e0e1079f3",
+        "thaliris-reasoning-specialist.toml": "1c157a631a36d13dada5d7c88007cf7817542b8e803d4081863ee9207b4fe10e",
+        "thaliris-implementer.toml": "04363791449773cc6eeaa2991b2fd9c6c117448c5df84f36e73487c5caab07d2",
+        "thaliris-focused-implementer.toml": "715c42565002ab217d0edbf1de055763927b5f12da4cf4206dff29bd09d1c7d1",
+        "thaliris-verifier.toml": "0430a3c9e0cf9b70329c064ca8c585f52e457df647b59a24e795336a61aea551",
+        "thaliris-reviewer.toml": "8175c750fe721141c26bff53fbbe10700d458817d13ebf0d8967c903392d5de8",
+        "thaliris-reasoning-specialist-astra-medium.toml": "f5c42c2ead036cb8c3dd57c4d542de733af5b2fe4202a7e5a5e63fd69c75cc06",
+        "thaliris-reasoning-specialist-xhigh.toml": "71d4986e853dc17104c60c1633a4ab1c15a7b1922dd628d7734a0de8ba69b62b",
+        "thaliris-focused-implementer-astra-medium.toml": "b2ad64aefd203da632f0e65d4f0a7d744659c8f63fbe00ce14f3887a899c80e0",
+        "thaliris-focused-implementer-xhigh.toml": "057a4dd3076e74ed36662da44b06a2349aa308830feadee424360288ee2d5d1d",
+    },
+}
+for _profile_set in _PROMPT_SLIMMING_PREDECESSOR_PROFILE_HASHES.values():
+    for _profile_name, _profile_hash in _profile_set.items():
+        _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] = (
+            _KNOWN_GENERATED_AGENT_PROFILE_HASHES.get(_profile_name, frozenset()) | frozenset({_profile_hash})
+        )
+_KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"4cc40f67f0e8a56fd68967262d94e8e71ad33d7f81647e1347b3efa39b615705"})
+
+
+def _toml_multiline_basic_string(value: str) -> str:
+    """Serialize an exact, readable TOML multiline basic string."""
+    escaped: list[str] = []
+    for index, char in enumerate(value):
+        if char == "\\":
+            escaped.append("\\\\")
+        elif char == '"':
+            escaped.append('\\"')
+        elif char == "\n":
+            # TOML trims a newline adjacent to a multiline delimiter. Escape
+            # edge newlines so decoding preserves them exactly.
+            escaped.append("\\n" if index in {0, len(value) - 1} else "\n")
+        elif char == "\r":
+            escaped.append("\\r")
+        elif char == "\t":
+            escaped.append("\\t")
+        elif ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F:
+            codepoint = ord(char)
+            escaped.append(f"\\u{codepoint:04X}" if codepoint <= 0xFFFF else f"\\U{codepoint:08X}")
+        else:
+            escaped.append(char)
+    return '"""' + "".join(escaped) + '"""'
+
+
 def _agent_profile(name: str, role: str, model: str | None, effort: str | None) -> bytes:
     # JSON string escaping is compatible with TOML basic strings; native
     # isolation instructions contain quotes that must not terminate the value.
@@ -703,7 +766,7 @@ def _agent_profile(name: str, role: str, model: str | None, effort: str | None) 
         f'description = "Thaliris {role} execution role"\n'
         + (f'model = "{model}"\n' if model is not None else "")
         + (f'model_reasoning_effort = "{effort}"\n' if effort is not None else "")
-        + f'developer_instructions = {json.dumps(instructions, ensure_ascii=False)}\n'
+        + "developer_instructions = " + _toml_multiline_basic_string(instructions) + "\n"
     ).encode("utf-8")
 
 
@@ -1349,6 +1412,10 @@ does not prove that a running Host loaded these profiles. Host-specific routing,
 version observations and compatibility details live in the Codex protocol reference.
 
 {role_sections}
+
+## Detailed role procedures
+
+{roles.demand_role_procedures()}
 """
 
 
@@ -1811,17 +1878,21 @@ changed disk files do not prove native activation. Preserve unknown user-owned b
 For substantive file-changing project work, including README-only changes,
 configuration changes and new project creation, unless the human opts out, the
 owning Controller initiates the normal Thaliris bootstrap once by running
-`{route} --root <repo> codex-bootstrap` directly. Its normal response delivers
-resident Controller guidance for admission, routing, handoffs, waiting, endpoints,
-acceptance and causal diagnosis without another procedure get. Its complete END marker
-contains an exact digest; a same-context bootstrap for another workspace can pass that
-digest as `--controller-guidance-sha256 <digest>` to suppress duplicate text. The fact
-that the CLI wrote stdout is not delivery evidence; require the complete returned tool
-result and END marker. Bootstrap places compact status diagnostics before the guidance
-body so truncation leaves the state readable; a missing END marker still forbids
-acknowledgement. Omit the digest in a new session, a fresh child or after truncation. Use
-`controller-instructions --resident` to restore a complete truncated response. Follow that guidance
-and the project entry. Use `{route} --root <repo> controller-instructions`
+`{route} --root <repo> codex-bootstrap` directly. It places status
+diagnostics before resident Controller guidance. When guidance is
+`INCLUDED_INCOMPLETE`, read the full first chunk and follow
+`controller_guidance_next_command`, then each `next_command` in order to
+the last chunk. Read every complete returned chunk and verify contiguous offsets,
+matching digests and lengths, and the exact reassembled BEGIN/END frame before
+reusing the digest. Clipping or filtering invalidates receipt even if END remains.
+Restart bounded recovery with `{route} controller-instructions --resident --offset 0`
+if the response was clipped or a render changed. Explicit full recovery is
+`{route} controller-instructions --resident`.
+Only a complete copy in the same active context allows
+`--controller-guidance-sha256 <digest>` on another workspace bootstrap to suppress
+duplicate text. Omit the digest in a new session, a fresh child or after truncation.
+Follow the complete guidance and the project entry.
+Use `{route} --root <repo> controller-instructions`
 only for a missing-context index or exceptional recovery/Host maintenance;
 `controller-instructions --section <name>` retrieves the exact procedure.
 Chatting and read-only work need no project bootstrap.
@@ -2493,6 +2564,28 @@ def require_controller_owner(root: Path, task_id: str, controller_session_id_has
     return owner
 
 
+def _child_observation_interval(root: Path, task: dict, ledger: dict) -> int:
+    """Earliest base proven to differ only by consecutive child observation commits."""
+    current = task["revision"]
+    proof = ledger.get("child_observation_interval")
+    if (isinstance(proof, dict) and type(proof.get("base_revision")) is int and type(proof.get("through_revision")) is int
+            and 0 <= proof["base_revision"] < current == proof.get("through_revision")
+            and proof.get("state_sha256") == task_authority.digest(core._state_path(root))):
+        return proof["base_revision"]
+    return current
+
+
+def _check_independent_append_revision(root: Path, task: dict, ledger: dict, base_revision: int,
+                                       *, independent: bool) -> None:
+    # A revision hint cannot prove an intervening write was evidence-only. A
+    # checked, transactionally sealed interval can. Never replace the caller's
+    # revision with the latest value when that proof is missing.
+    if (independent and type(base_revision) is int and base_revision < task["revision"]
+            and _child_observation_interval(root, task, ledger) <= base_revision):
+        return
+    core.check_revision(task, base_revision)
+
+
 def task_evidence_register(root: Path, role: str, base_revision: int, input_file: str,
                            controller_session_id_hash: str | None = None) -> dict:
     """Extend ordinary registration with one Controller-selected next dispatch."""
@@ -2508,21 +2601,26 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
     payload = {key: value for key, value in payload.items() if key != "cancel_next_dispatch"}
     selection = payload.get("next_dispatch")
     if "next_dispatch" in payload and (not isinstance(selection, dict)
-            or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths"}
+            or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "fulfillment"}
             or not {"role", "expected_agent_type", "candidate", "requirement_refs"} <= set(selection)
             or not isinstance(selection["expected_agent_type"], str)
             or not isinstance(selection["role"], str)
             or lifecycle._native_agent_roles().get(selection["expected_agent_type"]) != selection["role"]
             or not roles.delegation_allowed("controller", selection["role"])):
         raise ValueError("invalid next dispatch evidence selection")
+    if selection is not None and "fulfillment" in selection:
+        from . import recovery_context
+        recovery_context.request_ref(selection["fulfillment"])
     with task_authority._lock(root):
-        if task_authority.check(root) is None and selection is not None:
+        anchor = task_authority.check(root)
+        if anchor is None and selection is not None:
             raise ValueError("dispatch selection requires current task authority")
         state = core._load_state(root, active=True)
-        core.check_revision(state, base_revision)
         task_id = state["task_id"]
         path = lifecycle._lifecycle_path(root, task_id)
         ledger = lifecycle._load_lifecycle(path, task_id)
+        _check_independent_append_revision(root, state, ledger, base_revision,
+            independent=anchor is not None and set(payload) == {"next_dispatch"} and cancel is None)
         cancelled = None
         if cancel is not None:
             # Only the exact owning Controller withdraws its own selection.
@@ -2551,6 +2649,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
                 response["cancelled_next_dispatch"] = {key: cancelled[key] for key in ("role", "expected_agent_type", "candidate", "requirement_refs")}
             return response
         owner = require_controller_owner(root, task_id, controller_session_id_hash, "dispatch selection")
+        lifecycle._reconcile_consumed_reservations(ledger)
         reservations = lifecycle._pending_reservations(ledger)
         if ledger.get("next_evidence_dispatch") is not None or reservations:
             reserved = bool(reservations)
@@ -2620,7 +2719,8 @@ def namespaced_observation(handoff_id: str, payload: dict) -> dict:
     """
     prefix = handoff_id + "."
     sources = payload.get("sources")
-    local_sources = {source.get("id") for source in sources if isinstance(source, dict)} if isinstance(sources, list) else set()
+    local_sources = ({source["id"] for source in sources if isinstance(source, dict) and isinstance(source.get("id"), str)}
+                     if isinstance(sources, list) else set())
 
     def rename(value):
         return prefix + value if isinstance(value, str) and value and not value.startswith(prefix) else value
@@ -2632,7 +2732,7 @@ def namespaced_observation(handoff_id: str, payload: dict) -> dict:
         result["sources"] = [{**source, "id": rename(source.get("id"))} if isinstance(source, dict) and "id" in source else source
                              for source in sources]
     if isinstance(payload.get("source_refs"), list):
-        result["source_refs"] = [rename(ref) if ref in local_sources else ref for ref in payload["source_refs"]]
+        result["source_refs"] = [rename(ref) if isinstance(ref, str) and ref in local_sources else ref for ref in payload["source_refs"]]
     return result
 
 
@@ -2653,80 +2753,183 @@ def _check_namespaced_ids(handoff_id: str, body: dict) -> None:
                          "got_length": len(value) - len(handoff_id) - 1})
 
 
-def task_observe(root: Path, role: str, handoff_id: str | None, agent_id_hash: str | None,
+def _evidence_actor(root: Path, task: dict, ledger: dict, role: str | None, handoff_id: str | None,
+                    agent_id_hash: str | None, controller_session_id_hash: str | None,
+                    purpose: str) -> tuple[str, dict | None]:
+    actor = semantic_role(role) if role is not None else None
+    if controller_session_id_hash is not None:
+        if (actor not in (None, "controller") or agent_id_hash is not None
+                or (actor is None and handoff_id is not None)):
+            raise core.ThalirisError("THALIRIS_EVIDENCE_PRODUCER_CONFLICT", f"{purpose}: conflicting Controller and child identity")
+        require_controller_owner(root, task["task_id"], controller_session_id_hash, purpose)
+        return "controller", None
+    if actor == "controller":
+        # The caller checks ownership for local Controller evidence. Keep
+        # the historical handoff import interface and refuse mixed identities.
+        if agent_id_hash is not None:
+            raise core.ThalirisError("THALIRIS_EVIDENCE_PRODUCER_CONFLICT", f"{purpose}: child identity cannot be used as Controller")
+        return actor, None
+    if isinstance(handoff_id, str) and isinstance(agent_id_hash, str) and re.fullmatch(r"[0-9a-f]{64}", agent_id_hash):
+        native_roles = lifecycle._native_agent_roles()
+        matches = [child for child in ledger["children"] if isinstance(child, dict)
+                   and child.get("handoff_id") == handoff_id and child.get("agent_id_hash") == agent_id_hash
+                   and child.get("role") in roles.role_choices() and child.get("role") != "controller"
+                   and native_roles.get(child.get("agent_type")) == child.get("role")
+                   and child.get("managed") is True and child.get("handoff_bound") is True
+                   and child.get("management_disposition") != "ABANDONED_DEPENDENCY"
+                   and not child.get("native_status_conflict") and not lifecycle._native_execution_terminal(child)
+                   and lifecycle._parent_binding_matches(ledger, child, require_live=False)]
+        if (len(matches) == 1 and not lifecycle._session_fenced(root, matches[0].get("session_id_hash"))
+                and agent_id_hash not in lifecycle._read_abandoned_agent_hashes(root)):
+            child = matches[0]
+            if actor is not None and actor != child["role"]:
+                raise core.ThalirisError("THALIRIS_EVIDENCE_PRODUCER_CONFLICT",
+                                        f"{purpose} requires exact live native handoff producer. The supplied role differs from the bound role.",
+                                        details={"supplied_role": actor, "bound_role": child["role"]})
+            return child["role"], child
+    raise core.ThalirisError("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN", f"{purpose} requires exact live native handoff producer",
+                            recovery="run the standalone command in the bound native handoff or owning Controller session",
+                            details={"identity": "UNKNOWN"})
+
+
+def _shorthand_observation(root: Path, task: dict, handoff_id: str, text: str,
+                           source_path: str | None, source_command: str | None, uncertainty: str | None) -> dict:
+    if not text.strip() or (source_path is None) == (source_command is None):
+        raise ValueError("--text requires a nonempty finding and exactly one of --source-path or --source-command")
+    kind, locator = ("local", source_path) if source_path is not None else ("command", source_command)
+    if not locator.strip() or len(locator) > 4096:
+        raise ValueError("the evidence source locator must contain 1-4096 characters")
+    if uncertainty is not None:
+        if not uncertainty.strip():
+            raise ValueError("--uncertainty must contain text when supplied")
+        text += "\n\nUncertainty: " + uncertainty
+
+    source_id = "S" + hashlib.sha256(f"{kind}\0{locator}".encode("utf-8")).hexdigest()[:20]
+    qualified_source = f"{handoff_id}.{source_id}"
+    known = core._task_object_ids(task)
+    identifier = "O" + secrets.token_hex(10)
+    while f"{handoff_id}.{identifier}" in known:
+        identifier = "O" + secrets.token_hex(10)
+    if qualified_source in known:
+        existing = core.task_get(root, qualified_source)
+        if (existing["object_type"] != "source" or existing["object"].get("kind") != kind
+                or existing["object"].get("locator") != locator):
+            raise core.ThalirisError("CONTINUITY_ID_COLLISION", "the generated evidence source ID is already bound to another object",
+                                    details={"id": qualified_source})
+        return {"id": identifier, "text": text, "source_refs": [qualified_source]}
+    return {"id": identifier, "text": text, "source_refs": [source_id],
+            "sources": [{"id": source_id, "kind": kind, "locator": locator,
+                         "summary": "Selected evidence file" if kind == "local" else "Selected evidence command"}]}
+
+
+def _self_contained_sources(body: dict) -> bool:
+    refs, sources = body.get("source_refs"), body.get("sources")
+    if not isinstance(refs, list) or not refs or not isinstance(sources, list):
+        return False
+    if any(not isinstance(source, dict) or not isinstance(source.get("id"), str) for source in sources):
+        return False
+    embedded = {source["id"] for source in sources}
+    references = [refs, *(source.get("source_refs", []) for source in sources)]
+    return all(isinstance(group, list) and all(isinstance(ref, str) and ref in embedded for ref in group)
+               for group in references)
+
+
+def task_observe(root: Path, role: str | None, handoff_id: str | None, agent_id_hash: str | None,
                  input_file: str | None = None, observation_json: str | None = None,
-                 *, controller_session_id_hash: str | None = None) -> dict:
+                 *, controller_session_id_hash: str | None = None, observation_text: str | None = None,
+                 source_path: str | None = None, source_command: str | None = None, uncertainty: str | None = None,
+                 base_dir: str | None = None) -> dict:
     """Persist one selected observation without rewriting caller-owned input."""
-    from . import task_authority
+    from thaliris import recovery
+    if sum(value is not None for value in (input_file, observation_json, observation_text)) != 1:
+        raise ValueError("task-observe requires exactly one of --input, --observation-json or --text")
+    if observation_text is None and any(value is not None for value in (source_path, source_command, uncertainty)):
+        raise ValueError("--source-path, --source-command and --uncertainty require --text")
     with task_authority._lock(root):
-        task_authority.check(root)
-        return _task_observe_locked(root, role, handoff_id, agent_id_hash, input_file, observation_json,
-                                    controller_session_id_hash=controller_session_id_hash)
-
-
-def _task_observe_locked(root: Path, role: str, handoff_id: str | None, agent_id_hash: str | None,
-                          input_file: str | None, observation_json: str | None,
-                          *, controller_session_id_hash: str | None = None) -> dict:
-    actor = semantic_role(role)
-    if (input_file is None) == (observation_json is None):
-        raise ValueError("task-observe requires exactly one of --input or --observation-json")
-    if observation_json is not None:
-        from . import observation_transport
-        body = observation_transport.decode(observation_json)
+        anchor = task_authority.check(root)
+        task = core._load_state(root, active=True)
+        path = lifecycle._lifecycle_path(root, task["task_id"])
+        ledger = lifecycle._load_lifecycle(path, task["task_id"])
+        actor, child = _evidence_actor(root, task, ledger, role, handoff_id, agent_id_hash,
+                                       controller_session_id_hash, "observation")
+        if observation_text is not None:
+            if child is None:
+                raise ValueError("--text requires a bound native handoff; Controller observations use JSON")
+            body = _shorthand_observation(root, task, child["handoff_id"], observation_text, source_path, source_command, uncertainty)
+        elif observation_json is not None:
+            from . import observation_transport
+            body = observation_transport.decode(observation_json)
+            if not isinstance(body, dict):
+                raise ValueError("observation JSON must be an object")
+        else:
+            body = core._read_input(input_file)
         if not isinstance(body, dict):
-            raise ValueError("observation JSON must be an object")
-    else:
-        body = core._read_input(input_file)
+            raise ValueError("observation must be an object")
+        raw_body = dict(body)
+        if base_dir is not None and "base_dir" not in raw_body:
+            raw_body["base_dir"] = base_dir
+        if actor == "controller" and handoff_id is None and controller_session_id_hash is None:
+            require_controller_owner(root, task["task_id"], None, "Controller local observation")
+        body = recovery.normalize_observation(root, body, base_dir)
+        return _append_bound_observation(root, task, path, ledger, anchor, actor, child, handoff_id, body, raw_body)
+
+
+def _append_bound_observation(root: Path, task: dict, path: Path, ledger: dict, anchor: dict | None, actor: str,
+                              child: dict | None, handoff_id: str | None, body: dict, raw_body: dict) -> dict:
+    from thaliris import recovery
+
     if not isinstance(body, dict):
         raise ValueError("observation must be an object")
     body = dict(body)
+    if not isinstance(raw_body, dict):
+        raise ValueError("raw observation must be an object")
+    raw_body = dict(raw_body)
     if {"native_status", "native_status_conflict"} & set(body):
         raise ValueError("observation native execution status is assigned by the adapter")
-    task = core._load_state(root, active=True)
     if actor == "controller" and handoff_id is None:
-        anchor = task_authority.check(root)
-        if anchor is None or anchor["task_id"] != task["task_id"] or agent_id_hash is not None:
+        if anchor is None or anchor["task_id"] != task["task_id"]:
             raise ValueError("Controller local observation requires the unfenced owning Controller and current task authority")
-        require_controller_owner(root, task["task_id"], controller_session_id_hash, "Controller local observation")
         if {"provenance", "handoff_id", "native_actor", "submitted_by", "producer", "task_id"} & body.keys():
             raise ValueError("Controller local observation provenance is assigned by the adapter; omit handoff and native identity fields")
         revision = body.pop("base_revision", None)
         if type(revision) is not int:
             raise core.ThalirisError("CONTROLLER_OBSERVATION_REVISION_REQUIRED", "Controller local observation requires base_revision",
                                     recovery="read task-status, then include its current revision as base_revision in the local fact payload")
-        core.check_revision(task, revision)
+        _check_independent_append_revision(root, task, ledger, revision, independent=_self_contained_sources(body))
         body.update(provenance="controller-local", handoff_id=None)
-        appended = core._append_continuity_state(task, "controller", body, "observations")
-        lifecycle._write_evidence_reservation(root, task,
-            lifecycle._lifecycle_path(root, task["task_id"]), None)
+        trial = copy.deepcopy(task)
+        core._append_continuity_state(trial, "controller", copy.deepcopy(body), "observations")
+        inbox_ref = recovery.inbox_append(root, task["task_id"], "observation", None,
+                                          {"body": raw_body, "projection": body})
+        try:
+            appended = core._append_continuity_state(task, "controller", body, "observations")
+            lifecycle._write_evidence_reservation(root, task, path, None)
+        except core.ThalirisError as exc:
+            if exc.details is None:
+                exc.details = {}
+            exc.details["inbox_ref"] = inbox_ref
+            raise
+        lifecycle._best_effort_record(recovery.inbox_projected, root, task["task_id"], inbox_ref)
         return core.task_write_response(task, ["evidence_continuity"], appended=appended)
     if "provenance" in body:
         raise ValueError("native handoff observations cannot claim Controller local provenance")
-    ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task["task_id"]), task["task_id"])
-    matches = [child for child in ledger["children"] if isinstance(child, dict)
-               and child.get("handoff_id") == handoff_id and child.get("managed") is True
-               and child.get("handoff_bound") is True]
     if actor == "controller":
-        if agent_id_hash is not None or handoff_id is None or len(matches) != 1:
+        matches = [child for child in ledger["children"] if isinstance(child, dict)
+                   and child.get("handoff_id") == handoff_id and child.get("managed") is True
+                   and child.get("handoff_bound") is True]
+        if handoff_id is None or len(matches) != 1:
             raise ValueError("Controller import requires one exact historical native handoff")
         child = matches[0]
         if (not isinstance(child.get("agent_id_hash"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", child["agent_id_hash"])):
             raise ValueError("Controller import requires the exact native handoff identity")
-        agent_id_hash = child["agent_id_hash"]
         submitted_by = "controller"
         native_status = child.get("native_terminal_status")
         body["native_status"] = native_status if isinstance(native_status, str) and native_status else "UNKNOWN"
         body["native_status_conflict"] = child.get("native_status_conflict") is True
     else:
-        matches = [child for child in matches if child.get("agent_id_hash") == agent_id_hash and child.get("role") == actor
-                   and child.get("management_disposition") != "ABANDONED_DEPENDENCY"
-                   and not child.get("native_status_conflict")
-                   and not lifecycle._native_execution_terminal(child)]
-        if len(matches) != 1 or not isinstance(agent_id_hash, str):
-            raise ValueError("observation requires exact live native handoff producer")
-        child = matches[0]
         submitted_by = None
+    agent_id_hash = child["agent_id_hash"]
     handoff = _selected_handoff(root, handoff_id)
     if handoff.get("producer") != "handoff:" + handoff_id:
         raise ValueError("registered handoff producer must preserve the exact native handoff")
@@ -2746,12 +2949,67 @@ def _task_observe_locked(root: Path, role: str, handoff_id: str | None, agent_id
         # "O1"); the handoff id makes each one task-unique.
         body = namespaced_observation(handoff_id, body)
         _check_namespaced_ids(handoff_id, body)
-    appended = core._append_continuity_state(task, handoff["producer"], body, "observations")
-    lifecycle._write_evidence_reservation(root, task,
-        lifecycle._lifecycle_path(root, task["task_id"]), None)
+    seal_child_append = submitted_by is None and anchor is not None
+    base = _child_observation_interval(root, task, ledger) if seal_child_append else task["revision"]
+    trial = copy.deepcopy(task)
+    core._append_continuity_state(trial, handoff["producer"], copy.deepcopy(body), "observations")
+    inbox_ref = recovery.inbox_append(root, task["task_id"], "observation", handoff_id,
+                                     {"body": raw_body, "projection": body})
+
+    def seal_interval() -> None:
+        ledger["child_observation_interval"] = {"base_revision": base, "through_revision": task["revision"],
+                                                "state_sha256": task_authority.digest(core._state_path(root))}
+
+    try:
+        appended = core._append_continuity_state(task, handoff["producer"], body, "observations")
+        lifecycle._write_evidence_reservation(root, task, path, ledger if seal_child_append else None,
+                                              after_state_write=seal_interval if seal_child_append else None)
+    except core.ThalirisError as exc:
+        if exc.details is not None:
+            exc.details["inbox_ref"] = inbox_ref
+        raise
+    lifecycle._best_effort_record(recovery.inbox_projected, root, task["task_id"], inbox_ref)
     if submitted_by is not None:
         return core.task_write_response(task, ["evidence_continuity"], appended=appended)
     return {**core._task_ack(task, ["evidence_continuity"]), "appended": appended}
+
+
+def task_fulfillment(root: Path, entry: dict, expected_sha256: str | None, controller_session_id_hash: str | None) -> dict:
+    from thaliris import fulfillment
+
+    with task_authority._lock(root):
+        anchor = task_authority.check(root)
+        state = core._load_state(root, active=True)
+        require_controller_owner(root, state["task_id"], controller_session_id_hash, "fulfillment disposition")
+        if anchor is None or anchor["task_id"] != state["task_id"]:
+            raise ValueError("fulfillment disposition requires active Controller-asserted human authority")
+        return {"ok": True, "entry": fulfillment.record(root, entry, expected_sha256)}
+
+
+def task_recovery(root: Path, controller_session_id_hash: str | None, *, inbox_ref: str | None = None,
+                  predecessor: bool = False) -> dict:
+    """Retrieve exact recovery material for the owning Controller on demand."""
+    from thaliris import recovery
+
+    with task_authority._lock(root):
+        task_authority.check(root, enforce_execution_constraint=False)
+        state = core._load_state(root, active=True)
+        task_id = state["task_id"]
+        require_controller_owner(root, task_id, controller_session_id_hash, "recovery evidence")
+        continuation = recovery.continuation_link(root, state)
+        if predecessor:
+            if continuation is None:
+                raise ValueError("the current task has no capacity continuation")
+            task_id = continuation["predecessor"]["task_id"]
+            if inbox_ref is not None and inbox_ref not in continuation["unresolved"]["inbox_refs"]:
+                raise ValueError("the selected predecessor Inbox receipt is outside the continuation")
+        if inbox_ref is not None:
+            return {"ok": True, "receipt": recovery.inbox_get(root, task_id, inbox_ref)}
+        if predecessor:
+            return {"ok": True, "continuation": continuation}
+        return {"ok": True, "task_id": task_id, "revision": state["revision"],
+                "state_sha256": task_authority.digest(core._state_path(root)), "inbox_refs": recovery.inbox_pending(root, task_id),
+                "has_predecessor": continuation is not None}
 
 
 def document_maintain(root: Path, role: str, base_revision: int, input_file: str, handoff_id: str | None = None) -> dict:
@@ -2784,28 +3042,8 @@ def document_maintain(root: Path, role: str, base_revision: int, input_file: str
         return core.document_maintain(root, actor, base_revision, str(snapshot))
 
 
-def _verification_actor(root: Path, state: dict, role: str, handoff_id: str | None, agent_id_hash: str | None) -> str:
-    """Label one admitted verification actor: the Controller, or an exact live handoff producer."""
-    actor = semantic_role(role)
-    if actor == "controller":
-        if handoff_id is not None or agent_id_hash is not None:
-            raise ValueError("Controller verification takes no handoff or native actor")
-        return actor
-    ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, state["task_id"]), state["task_id"])
-    matches = [child for child in ledger["children"] if isinstance(child, dict)
-               and child.get("handoff_id") == handoff_id and child.get("managed") is True
-               and child.get("handoff_bound") is True
-               and child.get("agent_id_hash") == agent_id_hash and child.get("role") == actor
-               and child.get("management_disposition") != "ABANDONED_DEPENDENCY"
-               and not child.get("native_status_conflict")
-               and not lifecycle._native_execution_terminal(child)]
-    if len(matches) != 1 or not isinstance(agent_id_hash, str) or not isinstance(handoff_id, str):
-        raise ValueError("verification requires the Controller or an exact live native handoff producer")
-    return "handoff:" + handoff_id
-
-
-def task_verify(root: Path, role: str, check_id: str, handoff_id: str | None = None, agent_id_hash: str | None = None,
-                *, base_revision: int | None = None) -> dict[str, object]:
+def task_verify(root: Path, role: str | None, check_id: str, handoff_id: str | None = None, agent_id_hash: str | None = None,
+                *, base_revision: int | None = None, controller_session_id_hash: str | None = None) -> dict[str, object]:
     """Run one declared check as the Controller or as an exact live handoff producer.
 
     Core runs the Controller-declared argv outside the task lock. Because that
@@ -2821,16 +3059,28 @@ def task_verify(root: Path, role: str, check_id: str, handoff_id: str | None = N
     def admitted() -> tuple[dict, str]:
         task_authority.check(root)
         state = core._load_state(root, active=True)
+        ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, state["task_id"]), state["task_id"])
+        actor, child = _evidence_actor(root, state, ledger, role, handoff_id, agent_id_hash,
+                                       controller_session_id_hash, "verification")
+        if actor == "controller":
+            if handoff_id is not None:
+                raise ValueError("Controller verification takes no handoff or native actor")
+            if controller_session_id_hash is None:
+                require_controller_owner(root, state["task_id"], None, "verification")
         if base_revision is not None:
             core.check_revision(state, base_revision)
-        return state, _verification_actor(root, state, role, handoff_id, agent_id_hash)
+        return state, "handoff:" + child["handoff_id"] if child is not None else actor
 
     with task_authority._lock(root):
         state, actor = admitted()
         declaration = copy.deepcopy(core._declared_check(state, check_id))
     run = core._run_declared_check(root, declaration)
     with task_authority._lock(root):
-        state, actor = admitted()
+        current, current_actor = admitted()
+        if (current["task_id"] != state["task_id"] or current_actor != actor
+                or core._declared_check(current, check_id) != declaration):
+            raise core.ThalirisError("THALIRIS_CHECK_ADMISSION_CHANGED", "verification task, producer or check declaration changed during execution")
+        state = current
         result, mechanical = core.record_check_run(root, state, actor, run)
         lifecycle._write_evidence_reservation(root, state, lifecycle._lifecycle_path(root, state["task_id"]), None)
         standing = next(entry for entry in core.verification_view(root, state, tree=str(run["tree_identity"]))["checks"]

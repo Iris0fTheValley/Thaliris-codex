@@ -136,6 +136,7 @@ def test_foreign_session_cannot_run_authority_commands_at_the_hook(tmp_path: Pat
     monkeypatch.setenv(name, value)
     for command in (
         "thaliris task-start goal", "thaliris task-associate --session-id x", "thaliris task-recover-authority",
+        "thaliris task-fulfillment", "thaliris task-recovery",
         "thaliris task-mode --mode single-agent", "thaliris task-evidence-register", "thaliris task-judge",
         "thaliris task-observe --role implementer", "thaliris task-verify --check c1", "thaliris task-close",
         "thaliris task-dispose-dependency", "thaliris task-abandon", "thaliris codex-install",
@@ -221,7 +222,8 @@ def test_marker_only_lowers_authority(monkeypatch) -> None:
 
 
 def test_runner_command_set_covers_every_child_denied_control_operation() -> None:
-    assert lifecycle_module._CHILD_CONTEXT_MUTATIONS <= foreign_session.DENIED_COMMANDS
+    assert lifecycle_module._CHILD_CONTEXT_MUTATIONS - lifecycle_module.RECOVERY_CONTROLLER_OPERATIONS <= foreign_session.DENIED_COMMANDS
+    assert lifecycle_module.RECOVERY_CONTROLLER_OPERATIONS <= lifecycle_module._CHILD_CONTEXT_MUTATIONS
     assert {"task-start", "task-associate", "task-recover-authority", "task-mode", "task-evidence-register", "task-judge",
             "task-observe", "task-close", "task-dispose-dependency", "task-abandon", "codex-install",
             "codex-maintenance-plan", "codex-model-catalog-refresh"} <= foreign_session.DENIED_COMMANDS

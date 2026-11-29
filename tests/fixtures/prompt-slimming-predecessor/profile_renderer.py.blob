@@ -1,0 +1,47 @@
+def _agent_profile(name: str, role: str, model: str | None, effort: str | None) -> bytes:
+    # JSON string escaping is compatible with TOML basic strings; native
+    # isolation instructions contain quotes that must not terminate the value.
+    spec = roles.get_role(role)
+    binding = roles.get_codex_binding(role)
+    if spec is None or binding is None or not binding.generated_profile:
+        raise ValueError(f"unknown generated role: {role}")
+    instructions = roles.profile_instructions(role, name)
+    return (
+        f'name = "{name}"\n'
+        f'description = "Thaliris {role} execution role"\n'
+        + (f'model = "{model}"\n' if model is not None else "")
+        + (f'model_reasoning_effort = "{effort}"\n' if effort is not None else "")
+        + f'developer_instructions = {json.dumps(instructions, ensure_ascii=False)}\n'
+    ).encode("utf-8")
+
+def _native_role_labels() -> list[str]:
+    """Return display labels from the canonical role query boundary."""
+    labels: list[str] = []
+    for role in roles.role_choices():
+        spec = roles.get_role(role)
+        binding = roles.get_codex_binding(role)
+        if spec is not None and binding is not None and binding.native_profile is not None:
+            labels.append(spec.id.replace("-", " ").title())
+    return labels
+
+def _render_role_packs() -> str:
+    role_sections = "\n\n".join(f"## {label}\n\n{roles.get_role(role).instructions}" for role, label in zip((r for r in roles.role_choices() if r != "controller"), _native_role_labels()))
+    return f"""<!-- thaliris-role-packs:v5 -->
+# Thaliris Role Profiles
+
+Generated from `thaliris_codex.roles`; edit canonical role instructions and render
+this document and native TOMLs through the adapter. These prompts supply role-owned
+responsibility, working style, delegation, endpoint and output. Project routing
+selects roles; resident Controller instructions own normal orchestration, with exceptional
+recovery/Host maintenance retrieved on demand. Full mechanical
+design belongs to [Codex protocol](../adapter/codex/README.md), not repeated prompts.
+
+Role meaning is separate from model/profile bindings. The Controller selects the
+role, model and context under the task's authorization; model defaults and routing
+belong to its [resident guidance](thaliris-controller.md). The adapter applies
+mechanical bindings and preserves readonly and task constraints. Source rendering
+does not prove that a running Host loaded these profiles. Host-specific routing,
+version observations and compatibility details live in the Codex protocol reference.
+
+{role_sections}
+"""

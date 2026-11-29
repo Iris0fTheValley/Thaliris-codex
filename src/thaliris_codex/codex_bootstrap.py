@@ -26,6 +26,16 @@ _GUIDANCE_OUTPUT_FIELDS = (
     "controller_guidance_delivery_reason",
     "controller_guidance_sha256",
     "controller_guidance_utf8_bytes",
+    "controller_guidance_delivery_complete",
+    "controller_guidance_complete_acknowledgement",
+    "controller_guidance_delivery_instructions",
+    "controller_guidance_offset",
+    "controller_guidance_end_offset",
+    "controller_guidance_next_offset",
+    "controller_guidance_delivery_sha256",
+    "controller_guidance_delivery_utf8_bytes",
+    "controller_guidance_delivery_code_points",
+    "controller_guidance_next_command",
     "controller_guidance",
 )
 
@@ -417,7 +427,7 @@ def _controller_guidance_runner() -> str:
 
 
 def controller_guidance_fields(acknowledged_sha256: str | None = None) -> dict[str, object]:
-    """Return complete guidance or an explicit exact-digest deduplication result."""
+    """Return the bounded first guidance chunk or exact-digest deduplication metadata."""
     from . import controller_instructions
     return controller_instructions.guidance_delivery_fields(
         _controller_guidance_runner(), acknowledged_sha256
@@ -464,6 +474,7 @@ def bootstrap(
         identity_summary = None
     if identity_summary is not None:
         result[project_identity.SUMMARY_FIELD] = identity_summary
+        result["project_identity_procedure"] = f"{_controller_guidance_runner()} controller-instructions --section identity"
     assurance = lifecycle._controller_actor_assurance({})
     result.update(controller_actor_assurance=assurance, ordinary_workspace_work_allowed=True)
     if assurance != "CONTROLLER":

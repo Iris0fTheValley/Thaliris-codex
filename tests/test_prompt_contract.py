@@ -47,12 +47,23 @@ def prompt(role):
 
 
 def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_points():
-    # Structural distribution: the routing, handoff and durable sections are
-    # delivered by the resident guidance; the Controller role itself carries no
-    # second instruction copy.
     resident = codex_bootstrap.controller_guidance()
-    for name in ("routing", "handoff", "durable"):
-        assert controller_instructions.render(codex_bootstrap._controller_guidance_runner(), section=name).strip() in resident
+    runner = codex_bootstrap._controller_guidance_runner()
+    assert re.findall(r"^## (.+)$", resident, flags=re.MULTILINE) == [
+        "Thaliris owning Controller",
+        *(controller_instructions.SECTIONS[name] for name in controller_instructions.RESIDENT_SECTIONS),
+    ]
+    assert len(controller_instructions.RESIDENT_SECTIONS) == 4
+    assert round(len(controller_instructions.resident(runner).encode()) * 0.18) <= 3500
+    for name in ("routing", "handoff", "durable", "identity", "diagnosis", "task-recovery"):
+        assert controller_instructions.render(runner, section=name).strip() not in resident
+    concepts(
+        resident,
+        ("selected child", "local investigation", "implementation", "verification", "precise spot-checks"),
+        ("selected decisions", "exact source pointers", "unselected working set", "fresh context", "global acceptance"),
+        ("ordinary local diagnosis", "reversible repair", "smallest meaningful check", "continue authorized repair"),
+        ("falsifiable claim", "current candidate", "every requested deliverable", "exact rule or error"),
+    )
     assert prompt("controller") == ""
 
 
@@ -66,8 +77,8 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
     for obsolete_admission_detail in ("task_start_receipt", "--bootstrap-receipt"):
         assert obsolete_admission_detail not in normalized(controller)
     for name in controller_instructions.RESIDENT_SECTIONS:
-        # Necessary normal bootstrap returns the canonical guidance; no extra get
-        # or full Controller injection into each fresh native child is required.
+        # The normal bootstrap delivery covers every resident section without
+        # injecting full Controller context into each fresh native child.
         if name != "startup":
             section = controller_instructions.render(codex_bootstrap._controller_guidance_runner(), section=name)
             assert section.strip() in resident
@@ -93,12 +104,25 @@ def test_discovery_challenge_knowledge_and_delegation_capabilities():
 
 @pytest.mark.parametrize("execution_constraint", [None, "luna-only"])
 def test_profile_delegation_text_matches_role_capability(execution_constraint):
+    from thaliris import core
+    from thaliris_codex import execution_observation
+
     for name, (model, effort, role) in roles.agent_profiles(execution_constraint).items():
         value = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())["developer_instructions"]
+        assert re.findall(r"^### (.+)$", value, flags=re.MULTILINE) == [
+            "Role Mission", "Hard Boundaries", "Output Contract",
+        ]
+        assert 320 <= round(len(value.encode()) * 0.18) <= 500
+        assert execution_observation.INSTRUCTIONS.strip() not in value
+        assert "Default native model/effort" not in value
+        assert core.parse_claim_block(value)["status"] == "present"
         if roles.get_codex_binding(role).allowed_delegation_targets:
             assert 'fork_turns="none"' in value and "fork_context=false" in value
+            assert value.count("wait_agent") == 1
+            assert "One pending/active Scanner" in value
         else:
             assert "fork_turns" not in value and "fork_context" not in value
+            assert "wait_agent" not in value
 
 
 def test_controller_selects_roles_and_accounts_for_goals():
@@ -145,7 +169,7 @@ def test_controller_workflows_reuse_evidence_and_reconcile_only_decision_changes
     controller_policy = controller_instructions.render()
     concepts(
         controller_policy,
-        ("full resident guidance", "opt-in chunked retrieval", "contiguous slices", "exact END marker", "one slice alone is not proof"),
+        ("bounded first guidance slice", "INCLUDED_INCOMPLETE", "contiguous offsets", "exact END marker", "keyword filtering", "byte completeness", "semantic reading"),
         ("Controller-local observations", "imported child history", "independent review", "execution mode", "permissions"),
         ("exact Controller-local fact surface", "do not infer its flags or payload", "historical child-import flow"),
         ("only the selected ledger", "schema 7 to 8", "normal CAS/checkpoint", "New Core reads both", "STATE_SCHEMA_INCOMPATIBLE", "one-way compatibility", "not live-task migration or Host installation"),
@@ -276,7 +300,70 @@ def test_role_model_predecessor_is_independent_and_filename_bound():
 
 
 def test_resident_sections_exclude_recovery_and_host_maintenance():
-    assert set(controller_instructions.RESIDENT_SECTIONS).isdisjoint({"task-recovery", "host-maintenance"})
+    resident = controller_instructions.resident("runner")
+    for name, text in (
+        ("task-recovery", "task-recover-authority"),
+        ("host-maintenance", "--maintenance-contract"),
+        ("handoff", "xhost-reserve"),
+        ("routing", "0.162.0-alpha.17.2"),
+        ("routing", "schema 7 to 8"),
+        ("routing", "UTF-8/base64"),
+        ("diagnosis", "THALIRIS_UNSUPPORTED_SHELL_QUOTE"),
+        ("diagnosis", "TASK_REVISION_CONFLICT"),
+        ("identity", ".project-identity"),
+        ("durable", "document-maintain"),
+    ):
+        assert text in controller_instructions.render(section=name)
+        assert text not in resident
+    recovery = controller_instructions.render(section="task-recovery")
+    for text in ("task-fulfillment", "entry_sha256", "--inbox-ref", "--predecessor", "Compaction retains"):
+        assert text in recovery
+
+
+def test_prompt_slimming_recognizes_exact_independently_rendered_predecessor_bytes():
+    base = Path(__file__).parent / "fixtures/prompt-slimming-predecessor"
+    proof = json.loads((base / "provenance.json").read_text(encoding="utf-8"))
+    assert proof["revision"] == "3f76c204037eb799321a3b6c6a33e959d0f6709b"
+    assert proof["profiles"] == adapter._PROMPT_SLIMMING_PREDECESSOR_PROFILE_HASHES
+
+    def git_blob(raw):
+        return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+
+    package = types.ModuleType("prompt_slimming_predecessor")
+    package.__path__ = []
+    observation = types.ModuleType(package.__name__ + ".execution_observation")
+    old_roles = types.ModuleType(package.__name__ + ".roles")
+    registered = {module.__name__: module for module in (package, observation, old_roles)}
+    sys.modules.update(registered)
+    try:
+        for module, blob_name in ((observation, "execution_observation"), (old_roles, "roles")):
+            raw = (base / f"{blob_name}.py.blob").read_bytes()
+            assert git_blob(raw) == proof[blob_name + "_git_blob"]
+            exec(compile(raw, str(base / f"{blob_name}.py.blob"), "exec"), module.__dict__)
+        renderer = (base / "profile_renderer.py.blob").read_bytes()
+        assert hashlib.sha256(renderer).hexdigest() == proof["renderer_sha256"]
+        output = {"roles": old_roles, "json": json}
+        exec(compile(renderer, "prior_profile_renderer.py", "exec"), output)
+
+        for constraint in (None, "luna-only"):
+            previous = old_roles.agent_profiles(constraint)
+            for name, (model, effort, role) in previous.items():
+                raw = output["_agent_profile"](name[:-5], role, model, effort)
+                assert hashlib.sha256(raw).hexdigest() == proof["profiles"][constraint or "default"][name]
+                assert adapter._agent_profile_state(raw, name, constraint) == "legacy"
+                assert adapter._agent_profile_state(raw + b"\n# user edit", name, constraint) == "user"
+                other = next(item for item in previous if item != name)
+                assert adapter._agent_profile_state(raw, other, constraint) == "user"
+        packs = output["_render_role_packs"]().encode()
+        assert git_blob(packs) == proof["role_packs_git_blob"]
+        assert hashlib.sha256(packs).hexdigest() == proof["role_packs_sha256"]
+        assert adapter._role_pack_state(packs) == "legacy"
+        assert adapter._role_pack_state(packs + b"\nuser edit") == "user"
+        previous_details = packs.decode().split("\n## Investigator\n", 1)[1]
+        assert ("### Investigator\n" + previous_details.replace("\n## ", "\n### ")).strip() in roles.demand_role_procedures()
+    finally:
+        for name in registered:
+            sys.modules.pop(name, None)
 
 
 def test_selected_runner_quote_preserves_platform_shell_identity():

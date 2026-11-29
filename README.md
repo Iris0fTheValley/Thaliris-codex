@@ -210,7 +210,7 @@ thaliris-core --root . --task-id "$TASK_ID" task-status
 
 ## Codex 原生集成
 
-Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks 与 session lifecycle。包依赖为 `thaliris>=0.6.2,<0.7`，而发行和 CI 使用 `release/core.lock.json` 选定的 Core 提交。Core 提供任务记录、证据、跨 Host 子代理和任务授权（authority）API。Codex adapter 负责原生准入、路由、身份关联和生命周期观察。详见[集成协议](adapter/codex/README.md)。
+Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks 与 session lifecycle。包依赖为 `thaliris>=0.6.3,<0.7`，而发行和 CI 使用 `release/core.lock.json` 选定的 Core 提交。Core 提供任务记录、证据、跨 Host 子代理和任务授权（authority）API。Codex adapter 负责原生准入、路由、身份关联和生命周期观察。详见[集成协议](adapter/codex/README.md)。
 
 普通角色的模型/effort 默认路由如下；Controller 会在受管派发检查后为精确注册的 Thaliris 角色补齐省略的选择字段，显式选择保留：
 

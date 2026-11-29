@@ -99,7 +99,9 @@ def test_absent_identity_leaves_every_delivery_output_unchanged(workspace, capsy
     code, packet_out = run(capsys, workspace, "--task-id", task_id, "task-status")
     assert code == 0 and "Project Identity" not in packet_out
     monkeypatch.setattr(codex_bootstrap, "_trusted_executable", lambda: ["thaliris"])
-    assert project_identity.SUMMARY_FIELD not in codex_bootstrap.bootstrap(workspace)
+    bootstrapped = codex_bootstrap.bootstrap(workspace)
+    assert project_identity.SUMMARY_FIELD not in bootstrapped
+    assert "project_identity_procedure" not in bootstrapped
     assert not (workspace / ".project-identity").exists()
     code, refused = run(capsys, workspace, "identity-get")
     assert code == 2 and not refused["ok"]
@@ -124,7 +126,11 @@ def test_controller_establishes_reads_challenges_relates_and_amends(workspace, c
     # The summary reaches the Controller at admission/continuation and in task-status.
     code, routed = run(capsys, workspace, "--task-id", task_id, "task-status")
     assert code == 0 and routed["Project Identity"] == summary
-    assert codex_bootstrap.bootstrap(workspace)[project_identity.SUMMARY_FIELD] == summary
+    bootstrapped = codex_bootstrap.bootstrap(workspace)
+    assert bootstrapped[project_identity.SUMMARY_FIELD] == summary
+    runner = codex_bootstrap._controller_guidance_runner()
+    assert bootstrapped["project_identity_procedure"] == f"{runner} controller-instructions --section identity"
+    assert bootstrapped["controller_guidance_sha256"] == controller_instructions.resident_digest(runner)[0]
 
     code, current = run(capsys, workspace, "identity-get")
     assert code == 0 and current["text"] == TEXT_V1
@@ -230,12 +236,12 @@ def test_children_receive_no_identity_text(workspace, capsys):
     assert identity.identity_summary(workspace) is not None
 
 
-def test_identity_guidance_is_resident_and_expresses_the_layered_procedure():
+def test_identity_guidance_is_on_demand_and_expresses_the_layered_procedure():
     from tests.test_prompt_contract import concepts
     assert "identity" in controller_instructions.SECTIONS
-    assert "identity" in controller_instructions.RESIDENT_SECTIONS
+    assert "identity" not in controller_instructions.RESIDENT_SECTIONS
     section = controller_instructions.render(codex_bootstrap._controller_guidance_runner(), section="identity")
-    assert section.strip() in codex_bootstrap.controller_guidance()
+    assert section.strip() not in codex_bootstrap.controller_guidance()
     concepts(section,
              ("task authority", "memory", "milestones", "evidence"),
              ("legacy", "agent-memory", "labels", "confer", "no identity authority"),

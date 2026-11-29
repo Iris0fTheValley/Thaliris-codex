@@ -1,6 +1,7 @@
 """Codex hook adapter for mechanical lifecycle, delivery, and telemetry."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import base64
 import json
@@ -16,9 +17,10 @@ import time
 import uuid
 from typing import Any
 
-from thaliris import core
+from thaliris import core, fulfillment, recovery
 
 from . import roles, runtime_identity, host_preflight, task_authority, diagnostics, write_detection, foreign_session
+from . import recovery_context
 
 HOOK_COMMAND_PREFIX = "thaliris audit-hook"
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop")
@@ -123,7 +125,10 @@ _OBVIOUS_WRITE = re.compile(
     r"(?i)(?:apply_patch|git\s+(?:apply|commit|reset|checkout|restore|rebase)|(?:set|add|clear|out|remove|move|copy|rename|new)-content|(?:set|add|remove|move|copy|rename|new)-item|\b(?:ni|mkdir)\b|(?<![<>])>{1,2}(?![&]))"
 )
 _COMMAND_SEPARATOR = re.compile(r"(?:\r?\n|&&|\|\||\||&|;)")
+_STREAM_REDIRECT = re.compile(r">&(?:[0-9]+|-)(?=$|[\s;|&])")
+RECOVERY_CONTROLLER_OPERATIONS = frozenset({"task-fulfillment", "task-recovery"})
 _CONTEXT_OPERATIONS = frozenset({
+    *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
     "controller-instructions", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
     "init", "codex-bootstrap", "codex-install", "codex-uninstall", "codex-maintenance-plan", "codex-model-catalog-refresh", "doctor", "stale", "milestone-check", "memory-status", "uninstall",
@@ -131,11 +136,13 @@ _CONTEXT_OPERATIONS = frozenset({
     "task-status", "task-get", "artifact-get", "catalog", "document-get",
     "task-artifact", "task-close", "task-promote", "rollback", "version",
     "task-evidence-register", "task-observe", "task-judge", "task-check", "task-verify", "document-maintain",
+    "execution-wait",
     "identity-status", "identity-get", "identity-trace",
     "identity-amend", "identity-challenge", "identity-relate",
     "identity-note", "identity-suggest",
 })
 _ACTIVE_ROOT_CONTEXT_OPERATIONS = frozenset({
+    *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
     "controller-instructions", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
     "codex-bootstrap", "codex-maintenance-plan", "doctor", "milestone-check", "memory-status", "task-update", "task-status", "task-get", "artifact-get",
@@ -152,9 +159,11 @@ _CHILD_CONTEXT_READS = frozenset({
     "memory-status", "milestone-check", "task-get", "artifact-get", "catalog",
     "document-get", "identity-status", "identity-get", "identity-trace",
 })
+_MANAGED_TASK_READS = frozenset({"task-show", "task-status", "task-get", "artifact-get"})
 # Controller-only refresh of the receipt-owned model catalog (catalog_refresh).
 _CATALOG_REFRESH_OPERATION = "codex-model-catalog-refresh"
 _CHILD_CONTEXT_MUTATIONS = frozenset({
+    *RECOVERY_CONTROLLER_OPERATIONS,
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency", "xhost-reserve", "xhost-run", "xhost-result",
     "task-start", "task-abandon", "task-recover-state", "task-update", "task-artifact", "task-close", "task-promote", "codex-install",
     "rollback", "init", "uninstall", "codex-uninstall", "codex-model-catalog-refresh",
@@ -169,6 +178,7 @@ _CHILD_LEDGER_APPENDS = frozenset({"task-observe", "task-verify"})
 # Close-out and read operations that stay available when a frozen execution
 # constraint is unsatisfied or unknown: none dispatches native work under it.
 _CONSTRAINT_EXEMPT_OPERATIONS = frozenset({
+    "task-recovery", "task-fulfillment-list",
     "task-abandon", "task-close", "task-dispose-dependency", "task-status", "task-show", "task-get", "artifact-get",
     "controller-instructions", "version", "doctor", "catalog", "document-get",
 })
@@ -1559,7 +1569,7 @@ def handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str |
     try:
         normalized = _inline_observation_transport(payload) if event == "PreToolUse" else None
     except observation_transport.UnsupportedShellQuote:
-        return _permission_deny("THALIRIS_UNSUPPORTED_SHELL_QUOTE: use JSON Unicode escapes for PowerShell smart quotes")
+        return _permission_deny("THALIRIS_UNSUPPORTED_SHELL_QUOTE: use --input FILE or JSON Unicode escapes in inline JSON")
     if normalized is None:
         return _handle_hook_routed(root, event, payload, managed_hook_abi)
     routed = normalized
@@ -1591,12 +1601,16 @@ def _inline_observation_transport(payload: object) -> dict[str, Any] | None:
     if direct.startswith("& "):
         prefix += "& "
         direct = direct[2:]
+    powershell = _maintenance_shell_dialect(payload) == "powershell"
+    if powershell:
+        observation_transport.reject_unsafe_powershell_quotes(direct)
     operation = _context_call(payload)[0]
     option = observation_transport.INLINE_OPTIONS.get(operation)
     if option is None:
         return None
-    normalized = observation_transport.literal_object_argument(
-        direct, powershell=_maintenance_shell_dialect(payload) == "powershell", option=option)
+    normalized = observation_transport.literal_object_argument(direct, powershell=powershell, option=option)
+    if normalized is None and operation == "task-observe":
+        normalized = observation_transport.literal_text_arguments(direct, powershell=powershell)
     if normalized is None:
         return None
     original = payload.get("tool_input")
@@ -1641,9 +1655,13 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
     except (OSError, ValueError, TypeError, KeyError):
         diagnostic = "THALIRIS_REPOSITORY_ASSOCIATION_UNKNOWN: exact actor navigation is ambiguous, stale or unavailable; no repository was selected"
         if event == "PreToolUse":
-            if (_managed_spawn_requested(payload) or _managed_control_dependency(payload, root)
-                    or payload.get("agent_id") is not None or payload.get("agent_type") is not None
-                    or normalized in set(_COLLABORATION_TOOL_NAMES) - set(_DELEGATION_TOOL_NAMES)):
+            if (_context_operation(payload) in _MANAGED_TASK_READS | {"task-start"}
+                    or _managed_control_dependency(payload, root)
+                    or mutating and (_managed_spawn_requested({"tool_input": payload})
+                                     or _session_associated_managed_actor(root, payload))
+                    or normalized in _COLLABORATION_TOOL_NAMES
+                    and (_managed_spawn_requested({"tool_input": payload})
+                         or normalized == "wait_agent" and _managed_wait_dependency(root, payload))):
                 return _permission_deny(diagnostic)
             return ""
         return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": diagnostic}}) if event == "PostToolUse" else ""
@@ -1656,7 +1674,8 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
             selected = prior
         # An exact CLI selector is intentional navigation, not automatic
         # workspace adoption, and does not override a known child association.
-        requested = _direct_context_option(payload, {"--task-id"}, digest_only=False)
+        requested = (None if event == "PreToolUse" and _execution_wait_retrieval(payload)
+                     else _direct_context_option(payload, {"--task-id"}, digest_only=False))
         if requested is not None:
             if payload.get("agent_id") is not None and selected != requested:
                 return _permission_deny("THALIRIS_CHILD_TASK_ASSOCIATION_CONFLICT") if event == "PreToolUse" else ""
@@ -1722,7 +1741,9 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
                 _best_effort_record(_record_native_status_call, root, payload, normalized)
         return output
     except (OSError, ValueError, TypeError, KeyError):
-        if event == "PreToolUse" and (_managed_control_dependency(payload, root) or _controller_actor_assurance(payload) == "CHILD" and _obvious_write_attempt(payload)):
+        if event == "PreToolUse" and (_managed_control_dependency(payload, root)
+                or normalized == "wait_agent" and _managed_wait_dependency(root, payload)
+                or _controller_actor_assurance(payload) == "CHILD" and _obvious_write_attempt(payload)):
             return _permission_deny("THALIRIS_TASK_ASSOCIATION_UNKNOWN: managed control requires an explicit intact task association")
         return ""
     finally:
@@ -1750,6 +1771,48 @@ def _managed_collaboration_target(root: Path, payload: dict[str, Any]) -> bool:
     pending = _pending_reservations(state)
     return (_child_for_native_name(state["children"], target) is not None
         or any(_identity_hash(target) in {item.get("task_name_hash"), item.get("native_agent_id_hash")} for item in pending))
+
+
+def _managed_wait_dependency(root: Path, payload: dict[str, Any]) -> bool:
+    """Deny-only caller or target evidence when repository or task navigation fails."""
+    from . import repository_association
+    actor = _identity_hash(payload.get("agent_id"))
+    nested = any(payload.get(key) is not None for key in ("agent_id", "agent_type", "agentType"))
+    if nested:
+        if _managed_spawn_requested({"tool_input": payload}):
+            return True
+        kind, caller = "agent", actor
+    else:
+        kind, caller = "session", _session_id_hash(payload)
+    if caller is not None and repository_association.has_actor_record(kind, caller):
+        return True
+    targets = _delegation_input(payload).get("targets")
+    target_hashes = ({_identity_hash(target) for target in targets if isinstance(target, str) and target}
+                     if isinstance(targets, list) else set())
+    if any(repository_association.has_actor_record("agent", target) for target in target_hashes):
+        return True
+    try:
+        task_id = _associated_task(root, payload)
+    except (OSError, ValueError, TypeError, KeyError):
+        task_id = None
+    task_id = task_id or _active_task_id(root)
+    if task_id is None:
+        return False
+    try:
+        state = _load_lifecycle(_lifecycle_path(root, task_id), task_id, verify_authority=False)
+    except (OSError, ValueError, TypeError, KeyError):
+        return _session_associated_managed_actor(root, payload)
+    if not nested:
+        owner = state.get("owner_session_id_hash") or _pending_controller_owner(state)
+        if owner is not None and owner == caller:
+            return True
+    for row in state["children"]:
+        if isinstance(row, dict) and row.get("managed") is True:
+            if (actor is not None and row.get("agent_id_hash") == actor
+                    or target_hashes.intersection({row.get("agent_id_hash"), row.get("task_name_hash")})):
+                return True
+    return any(target_hashes.intersection({row.get("native_agent_id_hash"), row.get("task_name_hash")})
+               for row in _pending_reservations(state))
 
 
 def _session_associated_managed_actor(root: Path, payload: dict[str, Any]) -> bool:
@@ -1790,12 +1853,14 @@ def _managed_control_dependency(payload: dict[str, Any], root: Path) -> bool:
     normalized = _tool_basename(tool) if isinstance(tool, str) else ""
     operation = _context_operation(payload)
     return (operation in _CHILD_CONTEXT_MUTATIONS and operation != "task-start"
+        or operation in IDENTITY_INJECTED_OPERATIONS
+        or _compound_identity_operation(payload) is not None
         or _compound_invalid_state_mutation(payload)
         or normalized == "Agent"
         or normalized in _FRESH_CHILD_REUSE_TOOL_NAMES | {"interrupt_agent", "close_agent"}
         and (_managed_spawn_requested({"tool_input": payload}) or _managed_collaboration_target(root, payload))
         or normalized == "spawn_agent" and _managed_spawn_requested(payload)
-        or _control_state_target(payload, root) is not None and (_obvious_write_attempt(payload) or _obvious_mutation_tool(normalized)))
+        or _control_state_write_target(payload, root) is not None)
 
 
 def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_abi: str | None = None) -> str:
@@ -1818,7 +1883,8 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
             ) and (
                 _obvious_write_attempt(payload, broad=True) or _obvious_mutation_tool(normalized)
                 or _context_operation(payload) in _CHILD_CONTEXT_MUTATIONS
-                or normalized in _DELEGATION_TOOL_NAMES
+                or normalized in _DELEGATION_TOOL_NAMES and not (
+                    normalized == "send_message" and _bound_child_parent_message(root, payload))
             ):
                 return _permission_deny("THALIRIS_READONLY_ACTOR")
         try:
@@ -1873,6 +1939,13 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
         if event == "SubagentStop":
             _best_effort_record(_record_subagent_stop, root, payload)
             return ""
+        if event == "PreToolUse" and normalized in _FRESH_CHILD_REUSE_TOOL_NAMES:
+            target = _managed_handoff_target(root, payload)
+            if target is not None and target.get("stop_observed") is not None:
+                return _permission_deny(
+                    "THALIRIS_CHILD_STOP_OBSERVED: SubagentStop observed for this child. "
+                    "send_message cannot wake an idle V2 child. Use list_agents once to check native status, "
+                    "then close_agent if idle or completed, or spawn a fresh named-role child with fork_turns=\"none\" and a new handoff.")
         if payload.get("agent_id") is not None or payload.get("agent_type") is not None:
             if event == "PreToolUse":
                 return _child_pre_tool_output(root, payload)
@@ -1934,15 +2007,16 @@ def _best_effort_record(function: Any, *args: Any, **kwargs: Any) -> None:
         pass
 
 
-def _controller_evidence_context(root: Path, payload: dict[str, Any]) -> str:
-    """Reenter evidence on ordinary result delivery, before the next decision.
+def _controller_evidence_context(root: Path, payload: dict[str, Any], *, compact: bool = False) -> str:
+    """Deliver changed evidence before the next Controller decision."""
+    with task_authority._lock(root):
+        return _controller_evidence_delta(root, payload, compact=compact)
 
-    This observes no product semantics and schedules no extra event or stage.
-    Child results, test PASS and Reviewer READY cannot hide the packet merely
-    because they did not invoke a task-state mutation.
-    """
+
+def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: bool) -> str:
     task_id = core.selected_task(root)
-    if task_id is None or active_controller_owner(root, task_id) != _session_id_hash(payload):
+    session_hash = _session_id_hash(payload)
+    if session_hash is None or task_id is None or active_controller_owner(root, task_id) != session_hash:
         return ""
     anchor = task_authority.check(root)
     state = core._load_state(root)
@@ -1952,11 +2026,7 @@ def _controller_evidence_context(root: Path, payload: dict[str, Any]) -> str:
         # An unreadable standing is surfaced, never treated as green.
         lines = {"Verification": {"status": "UNKNOWN"}} if state.get("checks") else {}
     continuity = state.get("evidence_continuity") or {}
-    # A withheld check, an unreadable claim block or an advisory is shown even
-    # when the task has no continuity records or no open observation.
-    if not continuity and not _lines_actionable(lines):
-        return ""
-    packet = {"task_revision": state["revision"], **core.evidence_summary(state)}
+    packet = {"task_revision": state["revision"]}
     # Some Native Hosts supply an opaque spawn message to Hooks. A bound
     # lifecycle handoff then exists without a readable selected marker. Expose
     # that mechanical gap to the Controller; never decrypt, guess relevance or
@@ -1986,35 +2056,29 @@ def _controller_evidence_context(root: Path, payload: dict[str, Any]) -> str:
     packet["unassociated_handoffs"] = unassociated[:8]
     packet["unassociated_handoffs_total"] = (
         None if packet.get("unassociated_handoffs_status") == "UNKNOWN" else len(unassociated))
-    if (
-        not unassociated
-        and packet.get("unassociated_handoffs_status") != "UNKNOWN"
-        and packet.get("unincorporated_total") == 0
-        and packet.get("unresolved_judgments_total") == 0
-        and packet.get("latest_judgments_total") == 0
-        and not _lines_actionable(lines)
-    ):
+    try:
+        pending = recovery.inbox_pending(root, task_id)
+        if pending:
+            packet["inbox_pending"] = {"refs": pending[:_PACKET_LIST_MAX], "total": len(pending)}
+    except (OSError, ValueError):
+        packet["inbox_pending"] = {"status": "UNKNOWN"}
+    first_screen = recovery_context.recovery_first_screen(root, state) if compact else ""
+    changed = recovery_context.delivery_delta(root, state, session_hash, packet, lines, reset=compact)
+    actionable = (unassociated or packet.get("unassociated_handoffs_status") == "UNKNOWN" or packet.get("inbox_pending")
+                  or packet["unincorporated_total"] or packet["unresolved_judgments_total"]
+                  or packet["latest_judgments_total"] or _lines_actionable(lines))
+    if not first_screen and (not changed or not actionable):
         return ""
-    selected = {item["observation_id"] for item in packet["unincorporated"]}
-    selected.update(item["id"] for item in packet["unresolved_judgments"])
-    excerpts = []
-    for kind, field in (("observations", "text"), ("judgments", "reasoning")):
-        for item in continuity.get(kind, []):
-            if item["id"] not in selected:
-                continue
-            excerpt = {"id": item["id"], "excerpt": item[field][:384]}
-            if len(json.dumps(excerpts + [excerpt], ensure_ascii=False).encode("utf-8")) <= 4096:
-                excerpts.append(excerpt)
-    packet["decision_context_excerpts"] = excerpts
     packet.update(lines)
-    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
+        (first_screen + "\n\n" if first_screen else "") +
         f"Evidence Continuity at task revision {state['revision']} (the next write's --base-revision) before your next requirement/completion judgment. Models decide applicability; "
-        "PASS, READY and Completed do not dispose evidence. Use task-get for exact records and "
-        "task-status --evidence-offset for remaining pages; no polling or closing stage is required.\n" +
+        "PASS, READY and Completed do not dispose evidence. Use task-get for exact records, "
+        "task-status --view full --evidence-offset for older evidence, and task-recovery for Inbox and continuation links.\n" +
         ("Selected observations for unassociated handoffs are not durably linked. If selected for this task, "
          "use Controller task-evidence-register with the exact handoff identity, candidate and requirement refs. "
          "An opaque or unmarked Host message supplies no association; do not infer it from role or lineage.\n"
-         if unassociated else "") +
+         if packet.get("unassociated_handoffs") else "") +
         _verification_line_text(lines) +
         json.dumps(packet, ensure_ascii=False)}}, ensure_ascii=False)
 
@@ -2209,7 +2273,16 @@ def _associated_repository_root(root: Path, payload: dict[str, Any]) -> Path:
             shell_workdir = Path(workdir)
             base = shell_workdir if shell_workdir.is_absolute() else base / shell_workdir
         requested = base / requested
-    return repository_association.resolve(payload, cwd_root, requested_root=requested) or cwd_root
+    try:
+        return repository_association.resolve(payload, cwd_root, requested_root=requested) or cwd_root
+    except ValueError as exc:
+        # A first explicit admission into an otherwise unassociated project
+        # is valid, including a project without Git metadata. Existing exact
+        # actor navigation (including conflicts or stale records) is handled
+        # by the same resolver as every other operation.
+        if requested is not None and str(exc) == "REPOSITORY_ASSOCIATION_UNKNOWN" and _context_operation(payload) == "task-start":
+            return requested.resolve()
+        raise
 
 
 def _state_path(root: Path, payload: dict[str, Any], partition: str) -> Path:
@@ -2314,6 +2387,10 @@ def _session_start_output(root: Path, payload: dict[str, Any]) -> str:
     """Point the Controller at durable navigation without injecting its contents."""
     if payload.get("source") not in {"startup", "resume", "clear", "compact"}:
         return ""
+    if payload["source"] == "compact" and payload.get("readonly") is not True and payload.get("fenced") is not True:
+        recovered = _controller_evidence_context(root, payload, compact=True)
+        if recovered:
+            return recovered
     context = (
         "Durable navigation is available at:\n"
         ".agent-memory/INDEX.md\n"
@@ -2780,13 +2857,15 @@ def _load_lifecycle(path: Path, task_id: str, *, verify_authority: bool = True) 
     selection = value.get("next_evidence_dispatch")
     if selection is not None and (
             not isinstance(selection, dict)
-            or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "owner_session_id_hash", "role_resolution"}
+            or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment"}
             or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
             or (_native_agent_roles().get(selection.get("expected_agent_type")) != selection.get("role")
                 if selection.get("role_resolution") != _ROLE_UNRESOLVED
                 else not (_bounded_name(selection.get("role")) and _bounded_name(selection.get("expected_agent_type"))))
             or selection.get("owner_session_id_hash") != owner):
         raise ValueError("invalid lifecycle evidence selection")
+    if selection is not None and "fulfillment" in selection:
+        recovery_context.request_ref(selection["fulfillment"])
     pending = value.get("pending_authorized_spawn")
     if pending is not None and not _valid_pending_reservation(pending):
         raise ValueError("invalid lifecycle authorized spawns")
@@ -3240,7 +3319,8 @@ def _register_spawn_evidence(task_state: dict[str, Any], handoff_id: str, role: 
 
 
 def _write_evidence_reservation(root: Path, task_state: dict[str, Any],
-                                path: Path, ledger: dict[str, Any] | None) -> None:
+                                path: Path, ledger: dict[str, Any] | None, *,
+                                after_state_write: Callable[[], None] | None = None) -> None:
     """Commit under the task lock; restore exact protected bytes on write failure.
 
     No Native dispatch is released until both existing stores are written. A
@@ -3250,6 +3330,8 @@ def _write_evidence_reservation(root: Path, task_state: dict[str, Any],
     previous = {target: target.read_bytes() if target.exists() else None for target in paths}
     try:
         core._write_state(root, task_state)
+        if after_state_write is not None:
+            after_state_write()
         task_authority.checkpoint(root)
         if ledger is not None:
             _write_capture(path, ledger)
@@ -3339,6 +3421,46 @@ def _remove_pending_reservation(state: dict[str, Any], handoff_id: str) -> dict[
     found = next((item for item in items if item.get("handoff_id") == handoff_id), None)
     _set_pending_reservations(state, [item for item in items if item is not found])
     return found
+
+
+def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
+    """Drop stale reservation copies only when the ledger has the exact consumer."""
+    pending = _pending_reservations(state)
+    remaining = []
+    metadata = ("role", "session_id_hash", "task_revision", "producer", "payload_hash",
+                "depth", "root_handoff_id", "parent_agent_id_hash", "parent_role",
+                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash")
+    for reservation in pending:
+        matches = [child for child in state["children"] if isinstance(child, dict)
+                   and child.get("handoff_id") == reservation["handoff_id"]]
+        if len(matches) == 1:
+            child = matches[0]
+            same_dispatch = (all(child.get(key) == reservation.get(key) for key in metadata)
+                and child.get("agent_type") == reservation["expected_agent_type"]
+                and not child.get("native_status_conflict"))
+            bound = (child.get("managed") is True and child.get("handoff_bound") is True
+                and child.get("handoff_created_at_ns") == reservation["created_at_ns"]
+                and isinstance(reservation.get("native_agent_id_hash"), str)
+                and child.get("agent_id_hash") == reservation["native_agent_id_hash"]
+                and child.get("native_identity_source") == reservation.get("native_identity_source")
+                and child.get("native_identity_source") in {"legacy_spawn_response", "app_server_subagent_activity"})
+            terminal = (child.get("managed") is False and child.get("handoff_bound") is False
+                and child.get("authorized_sequence") == reservation["authorized_sequence"]
+                and child.get("created_at_ns") == reservation["created_at_ns"]
+                and _native_execution_terminal(child)
+                and ((child.get("native_terminal_source") in {"list_agents", "interrupt_agent"}
+                      and isinstance(reservation.get("task_name_hash"), str)
+                      and child.get("task_name_hash") == reservation["task_name_hash"])
+                     or (child.get("native_terminal_source") in {"wait_agent", "close_agent"}
+                         and isinstance(reservation.get("native_agent_id_hash"), str)
+                         and child.get("agent_id_hash") == reservation["native_agent_id_hash"])))
+            if same_dispatch and (bound or terminal):
+                continue
+        remaining.append(reservation)
+    if len(remaining) == len(pending):
+        return False
+    _set_pending_reservations(state, remaining)
+    return True
 
 
 # Under a parallel policy write classification follows the handoff, not the
@@ -3452,6 +3574,12 @@ def _reserve_managed_spawn(
     tool_input = _delegation_input(payload)
     if not _explicit_fresh_spawn(tool_input):
         return _permission_deny('THALIRIS_ISOLATION_REQUIRED: use fork_turns="none" (V2) or fork_context=false (V1).')
+    if (payload.get("tool_name", payload.get("tool")) in {"collaborationspawn_agent", "collaboration.spawn_agent"}
+            and "none" in tool_input):
+        # The observed V2 wire expects a fork_turns value, never a 'none'
+        # field. Reject before touching the reservation. Do not infer a
+        # terminal callback from a Host argument-error string.
+        return _permission_deny('THALIRIS_INVALID_SPAWN_INPUT: use fork_turns="none" without a separate none field.')
     nested = payload.get("agent_id") is not None or payload.get("agent_type") is not None
     overrides = {key: tool_input[key] for key in ("model", "reasoning_effort", "thinking", "model_reasoning_effort") if tool_input.get(key) is not None}
     if nested and roles.is_astra_model(tool_input.get("model")):
@@ -3510,6 +3638,7 @@ def _reserve_managed_spawn(
             blocking = _undisposed_identity_conflicts(state)
             if blocking:
                 return _permission_deny(_identity_conflict_denial(root, task_id, path, blocking))
+            _reconcile_consumed_reservations(state)
             # Ordinary tasks retain one Scanner slot per exact parent.  A
             # Controller-selected parallel contract permits distinct
             # workstreams while keeping the parent/identity checks intact.
@@ -3585,9 +3714,25 @@ def _reserve_managed_spawn(
             handoff_text = _delegation_text(_delegation_input(payload))
             if not isinstance(handoff_text, str) or not handoff_text.strip():
                 return _permission_deny("THALIRIS_HANDOFF_REQUIRED: managed spawn requires an explicit Controller handoff message.")
+            named = recovery_context.named_request(handoff_text)
+            if selection is not None and "fulfillment" in selection:
+                selected_name = recovery_context.request_ref(selection["fulfillment"])
+                if named is not None and named != selected_name:
+                    return _permission_deny("THALIRIS_FULFILLMENT_CONFLICT: the readable request differs from the selected request and case.")
+                named = selected_name
+            if named is not None and roles.repo_write_allowed(role) and not parallel_readonly:
+                entry = fulfillment.get(root, *named)
+                if entry is None:
+                    return _permission_deny("THALIRIS_FULFILLMENT_UNKNOWN: register the exact named request and case before dispatch.")
+                if entry["status"] == "satisfied":
+                    return _permission_deny(f"THALIRIS_FULFILLMENT_SATISFIED: {named[0]}/{named[1]} is fulfilled for criteria "
+                                            f"{entry['criteria_version']}. Read its receipt with task-fulfillment-list.")
             payload_hash = hashlib.sha256(handoff_text.encode("utf-8")).hexdigest()
             handoff_material = f"{task_id}\0{task_state['revision']}\0{session_id_hash}\0{state['sequence']}\0{payload_hash}"
             handoff_id = f"handoff-{hashlib.sha256(handoff_material.encode('utf-8')).hexdigest()[:32]}"
+            inbox_ref = recovery.inbox_append(root, task_id, "handoff", handoff_id,
+                {"message": handoff_text, "role": role, "selected_evidence": selection,
+                 "parent_handoff_id": parent["handoff_id"] if parent else None})
             evidence_registered = _register_spawn_evidence(task_state, handoff_id, role, handoff_text, parent,
                 {key: selection[key] for key in ("candidate", "requirement_refs", "durable_paths") if key in selection}
                 if selection is not None else None)
@@ -3635,6 +3780,7 @@ def _reserve_managed_spawn(
             _runtime_metadata(state, payload)
             if evidence_registered:
                 _write_evidence_reservation(root, task_state, path, state)
+                _best_effort_record(recovery.inbox_projected, root, task_id, inbox_ref)
             else:
                 _write_capture(path, state)
             if updated_input is not None and routed_input is not None:
@@ -3642,6 +3788,11 @@ def _reserve_managed_spawn(
                     updated_input.append(routed_input)
                 elif isinstance(payload.get("input"), dict):
                     updated_input.append(routed_input)
+    except core.ThalirisError as exc:
+        if exc.code == "TASK_STATE_CAPACITY_EXCEEDED":
+            return _permission_deny("THALIRIS_MANAGED_SPAWN_UNAVAILABLE: TASK_STATE_CAPACITY_EXCEEDED. "
+                                    "The raw handoff remains in the Inbox. Read task-recovery before retrying.")
+        return _permission_deny("THALIRIS_MANAGED_SPAWN_UNAVAILABLE: managed authorization could not be reserved.")
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return _permission_deny("THALIRIS_MANAGED_SPAWN_UNAVAILABLE: managed authorization could not be reserved.")
     return ""
@@ -4115,9 +4266,9 @@ def _record_subagent_stop(root: Path, payload: dict[str, Any]) -> bool:
                 _runtime_metadata(state, payload)
                 # The final message of this exact handoff: Core ingests its typed claims; a
                 # message without a block leaves Core's marker. The stop is recorded either way.
-                task_state = _record_child_results(root, task_id, state, [
+                task_state, projected = _record_child_results(root, task_id, state, [
                     (child, payload.get("last_assistant_message"), True, payload.get("model"))], "SubagentStop")
-                _write_child_result(root, task_state, path, state, child)
+                _write_child_result(root, task_state, path, state, child, projected=projected)
                 return True
     return False
 
@@ -4132,13 +4283,15 @@ def _usage_outcome(child: dict[str, Any]) -> str:
 
 
 def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
-                          entries: list[tuple[dict[str, Any], object, bool, object]], source: str) -> dict[str, Any] | None:
+                          entries: list[tuple[dict[str, Any], object, bool, object]], source: str
+                          ) -> tuple[dict[str, Any] | None, list[str]]:
     """Record exact handoffs' typed claims and adapter-observable usage in one loaded task state.
 
     ``entries`` are ``(child, final message or None, record a missing block, observed model)``
     of one hook observation. The caller holds the task lock and writes the
     returned state together with the lifecycle ledger (``_write_child_result``);
-    ``None`` means the task ledger is unchanged. Mechanism only records here.
+    ``None`` means the task ledger is unchanged. An Inbox projection receipt
+    may be written only after the task ledger commits. Mechanism only records here.
     Core parses the claim block: adverse claims become ordinary open
     observations, a missing or malformed block leaves Core's marker, and
     nothing is judged, dismissed or closed. No hook payload carries tokens,
@@ -4150,6 +4303,7 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
     task_state: dict[str, Any] | None = None
     unavailable = False
     revision = 0
+    projected = []
     for child, message, record_missing, model in entries:
         earlier = child.get("claim_ingest") if isinstance(child.get("claim_ingest"), dict) else {}
         diagnostic: dict[str, Any] = {"source": source, "claims": "skipped", "usage": "skipped"}
@@ -4169,6 +4323,14 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
         if task_state is None:
             diagnostic.update(claims="error:TASK_UNAVAILABLE", usage="error:TASK_UNAVAILABLE")
             continue
+        exact = child.get("management_disposition") != _DISPOSED and not child.get("native_status_conflict")
+        inbox_ref = None
+        if exact and isinstance(message, str):
+            try:
+                inbox_ref = recovery.inbox_append(root, task_id, "claims", handoff_id,
+                                                   {"message": message, "agent_id_hash": child["agent_id_hash"]})
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                diagnostic["claims"] = "error:INBOX_" + type(exc).__name__
         handoff = next((item for item in task_state.get("evidence_continuity", {}).get("handoffs", [])
                         if item["id"] == handoff_id), None)
         if handoff is None:
@@ -4177,13 +4339,16 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
             child.pop("claim_ingest", None)
             continue
         prior = dict(handoff.get("usage") or {})
-        if child.get("management_disposition") == _DISPOSED or child.get("native_status_conflict"):
+        if not exact:
             diagnostic["claims"] = "skipped:not-exact"
         elif isinstance(message, str) or record_missing:
             diagnostic["message"] = "PRESENT" if isinstance(message, str) else "ABSENT"
             try:
-                ingested = core.ingest_claims(task_state, handoff_id, message)
-                diagnostic["claims"] = "already_ingested" if ingested["already_ingested"] else str(ingested["status"])
+                if not isinstance(message, str) or inbox_ref is not None:
+                    ingested = core.ingest_claims(task_state, handoff_id, message)
+                    diagnostic["claims"] = "already_ingested" if ingested["already_ingested"] else str(ingested["status"])
+                    if inbox_ref is not None and ingested["changed"]:
+                        projected.append(inbox_ref)
             except core.ThalirisError as exc:
                 diagnostic["claims"] = "error:" + str(exc.code)[:64]
             except (ValueError, TypeError, KeyError, RecursionError) as exc:
@@ -4214,13 +4379,13 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
         except (ValueError, TypeError, KeyError) as exc:
             diagnostic["usage"] = "error:" + type(exc).__name__
     if task_state is None or task_state["revision"] == revision:
-        return None
+        return None, []
     task_state["revision"] = revision + 1  # one hook observation, one revision
-    return task_state
+    return task_state, projected
 
 
 def _write_child_result(root: Path, task_state: dict[str, Any] | None, path: Path, state: dict[str, Any],
-                        *children: dict[str, Any]) -> None:
+                        *children: dict[str, Any], projected: list[str]) -> None:
     """Write the lifecycle ledger, with the task ledger and its anchor checkpoint when it changed.
 
     A task-ledger write failure restores the previous bytes and still records
@@ -4229,6 +4394,8 @@ def _write_child_result(root: Path, task_state: dict[str, Any] | None, path: Pat
     if task_state is not None:
         try:
             _write_evidence_reservation(root, task_state, path, state)
+            for receipt in projected:
+                _best_effort_record(recovery.inbox_projected, root, task_state["task_id"], receipt)
             return
         except Exception as exc:  # noqa: BLE001 - degrade to a diagnostic; the observation is kept below
             code = str(exc.code)[:64] if isinstance(exc, core.ThalirisError) else type(exc).__name__
@@ -4629,8 +4796,8 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
         if changed or observed:
             _runtime_metadata(state, payload)
             entries = _terminal_result_entries(results)
-            task_state = _record_child_results(root, task_id, state, entries, tool) if entries else None
-            _write_child_result(root, task_state, path, state, *(entry[0] for entry in entries))
+            task_state, projected = _record_child_results(root, task_id, state, entries, tool) if entries else (None, [])
+            _write_child_result(root, task_state, path, state, *(entry[0] for entry in entries), projected=projected)
 
 
 def _terminal_result_entries(results: list[tuple[dict[str, Any], object, bool]]) -> list[tuple[dict[str, Any], object, bool, object]]:
@@ -5042,10 +5209,14 @@ def _managed_wait_guard(root: Path, payload: dict[str, Any]) -> str:
         _wait_identity_conflicts(state, records, scoped + [(row, "direct-dependency") for row in rows],
                                  named_dependencies=targets is None)
         waitable = False
+        stopped = False
         for row in rows:
             if _native_execution_terminal(row):
                 if row.get("native_terminal_source") not in {"list_agents", "wait_agent", "interrupt_agent", "close_agent"}:
                     raise _ManagedWaitUnknown("direct-dependency", "terminal source is unavailable")
+                continue
+            if row.get("stop_observed") is not None:
+                stopped = True
                 continue
             reserved = any(row is item for item in pending)
             if reserved and not (row.get("task_name_hash") or row.get("native_agent_id_hash")):
@@ -5056,6 +5227,10 @@ def _managed_wait_guard(root: Path, payload: dict[str, Any]) -> str:
                 raise _ManagedWaitUnknown("direct-dependency", "native dependency liveness is unknown")
         if waitable:
             return ""
+        if stopped:
+            return _permission_deny(
+                "THALIRIS_WAIT_CHILD_STOP_OBSERVED: SubagentStop observed for a direct dependency without native terminal evidence. "
+                "Use list_agents once to check native status, then close_agent if idle or completed.")
         return _permission_deny(
             "THALIRIS_WAIT_NO_UNFINISHED_DEPENDENCY: no unfinished direct managed agent dependency remains. "
             "Use available results or route the interrupted work; do not wait again on ended agents. "
@@ -5239,7 +5414,7 @@ def _direct_context_root(payload: dict[str, Any]) -> Path | None:
     check = command.lstrip()
     if check.startswith("&") and check[1:2].isspace():
         check = check[1:].lstrip()
-    segments = _split_command_separators(check.rstrip())
+    segments = _split_command_separators(check.rstrip(), shell_dialect=_maintenance_shell_dialect(payload))
     if segments is None or len(segments) != 1:
         return None
     tokens = _context_cli_tokens(arguments)
@@ -5287,8 +5462,10 @@ def _direct_context_root(payload: dict[str, Any]) -> Path | None:
 _STDIN_LITERAL = re.compile(r"""(?is)(?:(echo|write-output|printf)\s+)?('(?:[^']|'')*'|"[^"$`]*")""")
 # Operations whose identity the Hook injects; a compound form that hides one
 # is refused by name instead of reaching the CLI without the identity.
-IDENTITY_INJECTED_OPERATIONS = frozenset({"task-evidence-register", "task-observe"})
-_HIDDEN_IDENTITY_OPERATION = re.compile(r"(?i)thaliris[\w.-]*['\"]?\s+(?:[^|;&\r\n]*?\s)?(task-evidence-register|task-observe)(?![\w-])")
+IDENTITY_INJECTED_OPERATIONS = frozenset({"task-evidence-register", "task-observe", "task-verify", *RECOVERY_CONTROLLER_OPERATIONS})
+_HIDDEN_IDENTITY_OPERATION = re.compile(
+    r"(?i)(?<![\w.-])thaliris[\w.-]*['\"\u2018-\u201f]*[ \t]+(?:[^|;&\r\n]*?[ \t])?"
+    r"['\"\u2018-\u201f]*(" + "|".join(sorted(IDENTITY_INJECTED_OPERATIONS)) + r")(?![\w-])")
 STANDALONE_RUNNER_FORM = ("one standalone runner command, optionally fed by a single literal on stdin: "
                           "'<json>' | & '<thaliris-run.cmd>' <operation> ... --input -")
 
@@ -5313,7 +5490,7 @@ def _piped_runner_command(payload: dict[str, Any], command: str) -> str | None:
     """
     dialect = _maintenance_shell_dialect(payload)
     separators: list[str] = []
-    segments = _split_command_separators(command.strip(), separators)
+    segments = _split_command_separators(command.strip(), separators, shell_dialect=dialect)
     if segments is None:
         return None
     if separators == ["|"] and len(segments) == 2:
@@ -5341,16 +5518,26 @@ def _effective_runner_command(payload: dict[str, Any], command: str) -> str:
 
 def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
     """Name an identity-injected operation hidden in an unsupported compound command."""
-    command = _bash_command(payload)
-    if command is None or _context_operation(payload) is not None:
+    material = _command_material(payload)
+    if material is None or _context_operation(payload) is not None:
         return None
-    segments = _split_command_separators(command)
-    if segments is not None and len(segments) <= 1:
-        return None
+    command = material if isinstance(material, str) else " ".join(material)
+    dialect = _maintenance_shell_dialect(payload)
+    segments = _split_command_separators(command, shell_dialect=dialect) if isinstance(material, str) else None
     for segment in segments or _COMMAND_SEPARATOR.split(command):
-        operation, _ = _context_call({"tool_input": {"command": segment}}, _piped=False)
+        operation, _ = _context_call({"tool_input": {"command": segment, "shell": dialect}}, _piped=False)
         if operation in IDENTITY_INJECTED_OPERATIONS:
             return operation
+        if segments is not None:
+            words = _write_scan_words(segment)
+            if words and write_detection.read_command_may_write(
+                    _unquoted_cli_value(words[0]), list(map(_unquoted_cli_value, words[1:]))) is False:
+                continue
+        match = _HIDDEN_IDENTITY_OPERATION.search(segment)
+        if match:
+            return match.group(1).lower()
+    if segments is not None:
+        return None
     # Redirection or expansion makes segments unparseable: a deny-only scan
     # still names a visible runner call so it is refused, never injected.
     match = _HIDDEN_IDENTITY_OPERATION.search(command)
@@ -5371,11 +5558,12 @@ def _context_call(payload: dict[str, Any], *, validate_selected_maintenance: boo
     separator_check = command.lstrip()
     if separator_check.startswith("&") and len(separator_check) > 1 and separator_check[1].isspace():
         separator_check = separator_check[1:].lstrip()
-    segments = _split_command_separators(separator_check)
+    dialect = _maintenance_shell_dialect(payload)
+    segments = _split_command_separators(separator_check, shell_dialect=dialect)
     if segments is not None and len(segments) > 1:
         # Validate the original first: trimming an escaped newline could
         # conceal unsupported syntax. Only empty terminal lines may vanish.
-        segments = _split_command_separators(separator_check.rstrip())
+        segments = _split_command_separators(separator_check.rstrip(), shell_dialect=dialect)
     if segments is None or len(segments) != 1:
         return None, []
     arguments = _context_arguments(command, validate_selected_maintenance=validate_selected_maintenance)
@@ -5429,7 +5617,7 @@ def _context_help_status(payload: dict[str, Any]) -> tuple[bool, bool]:
     separator_check = command.lstrip()
     if separator_check.startswith("&") and len(separator_check) > 1 and separator_check[1].isspace():
         separator_check = separator_check[1:].lstrip()
-    segments = _split_command_separators(separator_check)
+    segments = _split_command_separators(separator_check, shell_dialect=_maintenance_shell_dialect(payload))
     return True, segments is None or len(segments) != 1
 
 
@@ -5439,7 +5627,8 @@ def _context_help_requested(payload: dict[str, Any]) -> bool:
     return requested and not unsafe
 
 
-def _split_command_separators(command: str, separators: list[str] | None = None) -> list[str] | None:
+def _split_command_separators(command: str, separators: list[str] | None = None, *,
+                              shell_dialect: str, write_scan: bool = False) -> list[str] | None:
     """Split shell separators outside simple quotes; reject ambiguous syntax.
 
     ``separators``, when supplied, receives each matched separator in order.
@@ -5450,6 +5639,10 @@ def _split_command_separators(command: str, separators: list[str] | None = None)
     forms that differ across Bash and PowerShell are rejected so they cannot
     hide shell side effects.
     """
+    # PowerShell treats both ASCII and smart quotes as delimiters. Its
+    # strict path refuses smart quotes. Bash keeps the same bytes as data.
+    if shell_dialect == "powershell" and any("\u2018" <= char <= "\u201f" for char in command):
+        return None
     segments: list[str] = []
     quote: str | None = None
     start = 0
@@ -5464,12 +5657,15 @@ def _split_command_separators(command: str, separators: list[str] | None = None)
                 continue
             if char == "`" or (char == "$" and next_char == "("):
                 return None
-            if char in {"<", ">"}:
+            if write_scan and char == ">" and (stream := _STREAM_REDIRECT.match(command, index)):
+                index = stream.end()
+                continue
+            if char == "<" or char == ">" and not write_scan:
                 # Redirection runs before argparse, so even a help request
                 # must not bypass managed-state admission when it contains
                 # an unquoted shell redirection operator.
                 return None
-            if char in {"(", ")"} or (char == "@" and next_char in {"(", "{"}):
+            if char in {"(", ")"} or (char == "@" and next_char in {"(", "{"}) or write_scan and char in "{}":
                 # PowerShell can evaluate @(...)/@{...}, and parenthesized
                 # expressions can execute before native argument dispatch.
                 return None
@@ -5508,6 +5704,26 @@ def _context_operation(payload: dict[str, Any]) -> str | None:
     return _context_call(payload)[0]
 
 
+def _execution_wait_retrieval(payload: dict[str, Any]) -> bool:
+    """The packaged waiting guide reads no task and launches no execution."""
+    if _context_call(payload, _piped=False)[0] != "execution-wait":
+        return False
+    arguments = _context_arguments(_bash_command(payload) or "")
+    tokens = _context_cli_tokens(arguments or "")
+    # A selector value may contain the operation's name. The actual operation
+    # is at the end only for guide retrieval, optionally with --tool-source.
+    index = 0
+    while index < len(tokens):
+        option, equals, _ = tokens[index].partition("=")
+        if option == "--pretty":
+            index += 1
+        elif option in {"--root", "--task-id", "--session-id"}:
+            index += 1 if equals else 2
+        else:
+            break
+    return tokens[index:] in (["execution-wait"], ["execution-wait", "--tool-source"])
+
+
 def _compound_host_maintenance_attempt(payload: dict[str, Any], *, shell_dialect: str | None = None) -> bool:
     """Identify a direct Host maintenance command embedded in shell syntax.
 
@@ -5521,13 +5737,13 @@ def _compound_host_maintenance_attempt(payload: dict[str, Any], *, shell_dialect
     separator_check = command.lstrip()
     if separator_check.startswith("&") and len(separator_check) > 1 and separator_check[1].isspace():
         separator_check = separator_check[1:].lstrip()
-    segments = _split_command_separators(separator_check)
+    if shell_dialect is None:
+        shell_dialect = _maintenance_shell_dialect(payload)
+    segments = _split_command_separators(separator_check, shell_dialect=shell_dialect)
     if segments is not None and len(segments) < 2:
         return False
     # The strict parser establishes standalone eligibility. All other syntax
     # takes one deny-only lexical path, including comments between separators.
-    if shell_dialect is None:
-        shell_dialect = _maintenance_shell_dialect(payload)
     segments = _unsupported_shell_command_prefixes(separator_check, shell_dialect=shell_dialect)
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
@@ -5604,14 +5820,15 @@ def _release_maintenance_output(root: Path, payload: dict[str, Any], hook_abi: s
         capability.restrictions(payload)
         command = _bash_command(payload)
         parsed_command = command.strip() if command is not None else None
-        if parsed_command and parsed_command.startswith("& ") and _maintenance_shell_dialect(payload) == "powershell":
+        dialect = _maintenance_shell_dialect(payload)
+        if parsed_command and parsed_command.startswith("& ") and dialect == "powershell":
             parsed_command = parsed_command[2:].lstrip()
-        segments = _split_command_separators(parsed_command) if parsed_command is not None else None
+        segments = _split_command_separators(parsed_command, shell_dialect=dialect) if parsed_command is not None else None
         if segments is None or len(segments) != 1 or any(c in command for c in ("$", "`", "#", "\n", "\r")):
             raise ValueError("maintenance requires one exact standalone invocation")
         tokens = [part[1:-1] if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'" else part
                   for part in shlex.split(command, posix=False)]
-        if tokens[:1] == ["&"] and _maintenance_shell_dialect(payload) == "powershell":
+        if tokens[:1] == ["&"] and dialect == "powershell":
             tokens = tokens[1:]
         if not tokens or not Path(tokens[0]).is_absolute():
             raise ValueError("select the absolute verified updater executable")
@@ -5930,11 +6147,12 @@ def _exact_standalone_controller_instructions_request(payload: dict[str, Any]) -
                     return False
                 pairs = dict(zip(options[::2], options[1::2]))
                 return (len(pairs) * 2 == len(options)
-                        and {"--offset", "--limit"} <= pairs.keys()
+                        and "--offset" in pairs
                         and pairs.keys() <= {"--offset", "--limit", "--expected-sha256"}
                         and re.fullmatch(r"[0-9]+", pairs["--offset"]) is not None
-                        and re.fullmatch(r"[0-9]+", pairs["--limit"]) is not None
-                        and 1 <= int(pairs["--limit"]) <= 16384
+                        and ("--limit" not in pairs
+                             or (re.fullmatch(r"[0-9]+", pairs["--limit"]) is not None
+                                 and 1 <= int(pairs["--limit"]) <= 16384))
                         and ("--expected-sha256" not in pairs or re.fullmatch(r"[0-9a-f]{64}", pairs["--expected-sha256"]) is not None))
             return (not tail
                     or tail == ["--resident"]
@@ -5948,17 +6166,23 @@ def _exact_standalone_controller_instructions_request(payload: dict[str, Any]) -
 def _direct_context_option(payload: dict[str, Any], names: set[str], *, digest_only: bool = True,
                             validate_selected_maintenance: bool = True) -> str | None:
     """Read a scalar option from the already recognized direct CLI invocation."""
+    values = _direct_context_option_values(payload, names, validate_selected_maintenance=validate_selected_maintenance)
+    return values[0] if len(values) == 1 and values[0] and (not digest_only or re.fullmatch(r"[0-9a-f]{64}", values[0])) else None
+
+
+def _direct_context_option_values(payload: dict[str, Any], names: set[str], *,
+                                  validate_selected_maintenance: bool = True) -> list[str]:
     command = _bash_command(payload)
     if command is None or _context_call(payload, validate_selected_maintenance=validate_selected_maintenance)[0] is None:
-        return None
+        return []
     command = _effective_runner_command(payload, command)
     arguments = _context_arguments(command, validate_selected_maintenance=validate_selected_maintenance)
     if arguments is None:
-        return None
+        return []
     try:
         tokens = _context_cli_tokens(arguments)
     except ValueError:
-        return None
+        return []
     values: list[str] = []
     for index, token in enumerate(tokens):
         # Dequote before splitting: `--name="a b"` carries the value's own
@@ -5969,11 +6193,9 @@ def _direct_context_option(payload: dict[str, Any], names: set[str], *, digest_o
             continue
         if equals:
             values.append(_unquoted_cli_value(raw))
-        elif index + 1 >= len(tokens):
-            return None
         else:
-            values.append(_unquoted_cli_value(tokens[index + 1]))
-    return values[0] if len(values) == 1 and values[0] and (not digest_only or re.fullmatch(r"[0-9a-f]{64}", values[0])) else None
+            values.append(_unquoted_cli_value(tokens[index + 1]) if index + 1 < len(tokens) else "")
+    return values
 
 
 def _compound_invalid_state_mutation(payload: dict[str, Any]) -> bool:
@@ -5985,7 +6207,8 @@ def _compound_invalid_state_mutation(payload: dict[str, Any]) -> bool:
     command = _bash_command(payload)
     if command is None:
         return False
-    segments = _split_command_separators(command)
+    dialect = _maintenance_shell_dialect(payload)
+    segments = _split_command_separators(command, shell_dialect=dialect)
     if segments is None:
         # If the shell syntax is ambiguous, keep the former raw scan as a
         # conservative deny-only fallback. It never authorizes a command.
@@ -5995,7 +6218,7 @@ def _compound_invalid_state_mutation(payload: dict[str, Any]) -> bool:
     if len(segments) <= 1:
         return False
     for segment in segments:
-        operation, _ = _context_call({"tool_input": {"command": segment}})
+        operation, _ = _context_call({"tool_input": {"command": segment, "shell": dialect}})
         if operation in _CHILD_CONTEXT_MUTATIONS:
             return True
     return False
@@ -6087,7 +6310,10 @@ def _control_state_target(payload: dict[str, Any], root: Path | None = None) -> 
     targets = _native_patch_targets(payload, patch_root)
     if targets is not None and "unsafe native patch target" in targets:
         return "unsafe native patch target"
-    material = json.dumps(targets if targets is not None else tool_input, ensure_ascii=False, sort_keys=True)
+    return _protected_path_in(json.dumps(targets if targets is not None else tool_input, ensure_ascii=False, sort_keys=True))
+
+
+def _protected_path_in(material: str) -> str | None:
     match = _CONTROL_STATE_TARGET.search(material.replace("\\\\", "/"))
     if match is not None:
         return match.group(0).replace("\\", "/")
@@ -6095,6 +6321,15 @@ def _control_state_target(payload: dict[str, Any], root: Path | None = None) -> 
     # guard on a shared OS, not a sandbox or proof of unknown actor identity.
     from . import host_maintenance
     normalized = material.replace("\\\\", "/").replace("\\", "/").casefold()
+    recovery_root = f"{core._CONTEXT_DIR}/{recovery.DIRECTORY}"
+    protected_recovery_paths = (
+        recovery_root,
+        f"{recovery_root}/{fulfillment.DIRECTORY}",
+        f"{recovery_root}/{recovery.TASK_EVIDENCE_DIRECTORY}",
+    )
+    for protected in protected_recovery_paths:
+        if re.search(re.escape(protected) + r"(?=[/\s\"'|;&<>]|$)", normalized):
+            return protected
     from . import maintenance_capability
     capability_directory = maintenance_capability.directory().as_posix().casefold()
     if capability_directory in normalized or ".thaliris/host-maintenance" in normalized:
@@ -6117,6 +6352,129 @@ def _control_state_target(payload: dict[str, Any], root: Path | None = None) -> 
     if generations in normalized:
         return generations
     return agents if agents in normalized else None
+
+
+_WRITE_SCAN_WORD = re.compile(r"""(?:[^\s'"<>]+|'(?:[^']|'')*'|"[^"]*")+|""" + _STREAM_REDIRECT.pattern + r"|>>?")
+_CONTENT_DESTINATION_COMMANDS = frozenset({"set-content", "add-content", "clear-content", "out-file",
+                                           "export-csv", "export-clixml", "tee-object"})
+_CONTENT_DESTINATION_OPTIONS = frozenset({"-path", "-literalpath", "-filepath"})
+_CONTENT_VALUE_OPTIONS = frozenset({"-encoding", "-value", "-depth", "-delimiter", "-width"})
+_CONTENT_SWITCHES = frozenset({"-force", "-nonewline", "-append", "-noclobber", "-notypeinformation"})
+
+
+def _write_scan_segments(command: str, *, shell_dialect: str) -> list[str] | None:
+    return _split_command_separators(command.strip(), shell_dialect=shell_dialect, write_scan=True)
+
+
+def _write_scan_words(segment: str) -> list[str]:
+    return _WRITE_SCAN_WORD.findall(segment)
+
+
+def _segment_write_attempt(segment: str, *, broad: bool) -> bool:
+    words = _write_scan_words(segment)
+    if not words:
+        return False
+    if any(word in {">", ">>"} for word in words):
+        return True
+    executable, *arguments = map(_unquoted_cli_value, words)
+    # A Windows executable path and a quoted search expression are lexical
+    # words, including when either has a space or punctuation in it.
+    known_read = write_detection.read_command_may_write(executable, arguments)
+    if known_read is not None:
+        return known_read
+    return _OBVIOUS_WRITE.search(segment) is not None or broad and write_detection.broad_write(segment)
+
+
+def _content_destination(words: list[str]) -> str | None:
+    """Accept one explicit PowerShell write path when parameter binding is clear."""
+    if not words or words[0].casefold() not in _CONTENT_DESTINATION_COMMANDS:
+        return None
+    path = None
+    index = 1
+    while index < len(words):
+        word = words[index].casefold()
+        if word in _CONTENT_SWITCHES:
+            index += 1
+            continue
+        if word in _CONTENT_DESTINATION_OPTIONS | _CONTENT_VALUE_OPTIONS:
+            if index + 1 >= len(words) or words[index + 1].startswith("-"):
+                return None
+            index += 1
+            if word in _CONTENT_DESTINATION_OPTIONS:
+                if path is not None:
+                    return None
+                path = words[index]
+        elif words[index].startswith("-") or words[index].startswith(("$", "@")):
+            return None
+        elif path is None:
+            path = words[index]
+        else:
+            # Multiple positional operands are ambiguous across cmdlets.
+            return None
+        index += 1
+    return path
+
+
+def _literal_destination(word: str) -> str | None:
+    value = _unquoted_cli_value(word)
+    if (not value or any(char in value for char in "\"'`$%*?[],;")
+            or any(ord(char) < 32 or "\u2018" <= char <= "\u201f" for char in value)):
+        return None
+    return value
+
+
+def _control_state_write_target(payload: dict[str, Any], root: Path) -> str | None:
+    """Detect protected write paths, keeping read operands separate from destinations."""
+    tool = payload.get("tool_name") or payload.get("tool")
+    normalized = _tool_basename(tool) if isinstance(tool, str) else ""
+    if _obvious_mutation_tool(normalized) or normalized in _CONTROLLER_MUTATION_TOOL_NAMES:
+        return _control_state_target(payload, root)
+    command = _bash_command(payload)
+    if command is None:
+        return _control_state_target(payload, root) if _obvious_write_attempt(payload, broad=True) else None
+    segments = _write_scan_segments(command, shell_dialect=_maintenance_shell_dialect(payload))
+    if segments is None:
+        return _control_state_target(payload, root) if _obvious_write_attempt(payload, broad=True) else None
+    unresolved = False
+    for segment in segments:
+        if not _segment_write_attempt(segment, broad=True):
+            continue
+        words = _write_scan_words(segment)
+        redirects = [idx for idx, word in enumerate(words) if word in {">", ">>"}]
+        if redirects == [len(words) - 2] and not _segment_write_attempt(" ".join(words[:-2]), broad=True):
+            operand = words[-1]
+        else:
+            operand = _content_destination(words) if not redirects else None
+        destination = _literal_destination(operand) if operand is not None else None
+        if destination is None:
+            # Dynamic destinations can refer back to any visible path in the
+            # command. Keep the coarse guard when the shell scope is unknown.
+            unresolved = True
+            continue
+        target = _protected_path_in(destination.replace("\\", "/"))
+        try:
+            path = Path(destination)
+            absolute = path.is_absolute() or ntpath.isabs(destination)
+            if not absolute:
+                # A relative destination may already name a protected path
+                # from the initial cwd. Cwd changes within the shell remain
+                # unresolved and retain the coarse deny-only fallback.
+                candidate_cwd = payload.get("cwd")
+                workdir = payload.get("tool_input", {}).get("workdir")
+                cwd = root
+                if isinstance(candidate_cwd, str) and candidate_cwd:
+                    cwd = cwd / candidate_cwd
+                if isinstance(workdir, str) and workdir:
+                    cwd = cwd / workdir
+                path = cwd / path
+                unresolved = True
+            target = target or _protected_path_in(path.resolve().as_posix())
+        except (OSError, ValueError, RuntimeError):
+            unresolved = True
+            continue
+        if target is not None:
+            return target
+    return _control_state_target(payload, root) if unresolved else None
 
 
 def _command_material(payload: dict[str, Any]) -> str | list[str] | None:
@@ -6148,22 +6506,29 @@ def _obvious_write_attempt(payload: dict[str, Any], *, broad: bool = False) -> b
         return False
     if _tool_basename(tool) in _CONTROLLER_MUTATION_TOOL_NAMES:
         return True
+    if _context_operation(payload) in _CHILD_LEDGER_APPENDS:
+        # The strict runner recognizer has already ruled out executable shell
+        # syntax. Observation text and declared check IDs are operands.
+        return False
     command = _bash_command(payload)
-    if isinstance(command, str) and _OBVIOUS_WRITE.search(command) is not None:
-        return True
+    if isinstance(command, str):
+        segments = _write_scan_segments(command, shell_dialect=_maintenance_shell_dialect(payload))
+        if segments is not None:
+            return any(_segment_write_attempt(segment, broad=broad) for segment in segments)
+        if _OBVIOUS_WRITE.search(command) is not None:
+            return True
     if not broad:
         return False
     material = _command_material(payload)
     if material is None:
         return False
     if isinstance(material, list):
+        known_read = write_detection.read_command_may_write(material[0], material[1:])
+        if known_read is not None:
+            return known_read
         if _OBVIOUS_WRITE.search(" ".join(material)) is not None:
             return True
-    elif _context_operation(payload) in _CHILD_LEDGER_APPENDS:
-        # A standalone observe/verify call carries free text; a read-only actor
-        # must stay able to record it whatever words the text contains.
-        return False
-    return write_detection.broad_write(material)
+    return write_detection.broad_write(material, powershell=_maintenance_shell_dialect(payload) == "powershell")
 
 
 def _obvious_mutation_tool(tool: str) -> bool:
@@ -6282,6 +6647,8 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
         bound, diagnostic = _bound_child_pretool_diagnostic(root, payload)
         if not bound:
             _best_effort_record(_record_bound_role_session_denial, root, payload, diagnostic)
+            if _context_operation(payload) in _CHILD_LEDGER_APPENDS:
+                return _permission_deny("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN: exact live native handoff identity is unavailable")
             tool_ = payload.get("tool_name") or payload.get("tool")
             normalized_ = _tool_basename(tool_) if isinstance(tool_, str) else ""
             task_id = _active_task_id(root)
@@ -6305,6 +6672,8 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
     role = _native_agent_roles().get(native_agent_type, "unknown")
     binding = roles.get_codex_binding(role)
     role_names = _native_role_names()
+    if normalized == "send_message" and _bound_child_parent_message(root, payload):
+        return ""
     if normalized in _DELEGATION_TOOL_NAMES:
         if normalized == "spawn_agent" and roles.is_astra_model(_delegation_input(payload).get("model")):
             return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: explicit Astra selection is Controller-only and requires the current task's human opt-in.")
@@ -6318,8 +6687,6 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
                 return _permission_deny("THALIRIS_EXECUTION_CONSTRAINT: luna-only requires an observable named execution binding.")
             return ""
         if native_agent_type is None and normalized in _FRESH_CHILD_REUSE_TOOL_NAMES and not _managed_collaboration_target(root, payload):
-            return ""
-        if normalized == "send_message" and managed_task_state(root)[0] == "ACTIVE" and _bound_child_parent_message(root, payload):
             return ""
         if normalized != "spawn_agent" or binding is None or not binding.allowed_delegation_targets:
             return _permission_deny(f"THALIRIS_ROLE_SESSION_DELEGATION: a managed {role_names} session may only use its explicit allowed fresh delegation targets.")
@@ -6336,6 +6703,10 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
             return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: only Investigator delegation is permitted.")
         return _pre_admission_role_route(root, payload)
     operation, context_targets = _context_call(payload)
+    hidden = _compound_identity_operation(payload) if operation is None else None
+    if hidden is not None:
+        return _permission_deny(
+            f"THALIRIS_ROLE_SESSION_CONTROL_STATE_MUTATION: use {STANDALONE_RUNNER_FORM} for {hidden}.")
     raw_command = _bash_command(payload)
     if isinstance(raw_command, str) and _RAW_CORE_IDENTITY_STATE.search(raw_command):
         _best_effort_record(_record_protocol_deviation, root, payload, operation="identity-raw-core", target="thaliris-core identity", blocked=True)
@@ -6346,32 +6717,42 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
             return _permission_deny("THALIRIS_EVIDENCE_TASK_UNAVAILABLE: selected evidence operations require an active task")
         ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
         child = _bound_child_record(ledger, payload)
-        selected_handoff = _direct_context_option(payload, {"--handoff-id"}, digest_only=False)
-        selected_role = _direct_context_option(payload, {"--role"}, digest_only=False)
-        selected_task = _direct_context_option(payload, {"--task-id"}, digest_only=False)
-        if child is None or selected_handoff is not None and selected_handoff != child["handoff_id"] or child is not None and selected_role != child["role"]:
+        if child is None:
+            code = ("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN" if operation in _CHILD_LEDGER_APPENDS
+                    else "THALIRIS_EVIDENCE_PRODUCER_CONFLICT")
+            return _permission_deny(code + ": exact live native handoff identity is unavailable")
+        selected_handoffs = _direct_context_option_values(payload, {"--handoff-id"})
+        selected_roles = _direct_context_option_values(payload, {"--role"})
+        selected_tasks = _direct_context_option_values(payload, {"--task-id"})
+        if (selected_handoffs and selected_handoffs != [child["handoff_id"]]
+                or (selected_roles or operation not in _CHILD_LEDGER_APPENDS)
+                and selected_roles != [child["role"]]):
             return _permission_deny("THALIRIS_EVIDENCE_PRODUCER_CONFLICT: exact live role and handoff required")
-        if selected_task is not None and selected_task != task_id:
+        if any(task != task_id for task in selected_tasks):
             return _permission_deny("THALIRIS_EVIDENCE_TASK_CONFLICT: selected task differs from the native handoff")
         if operation in _CHILD_LEDGER_APPENDS:
-            actor = _direct_context_option(payload, {"--agent-id-hash"})
-            if actor is not None and actor != child["agent_id_hash"]:
+            actors = _direct_context_option_values(payload, {"--agent-id-hash"})
+            if actors and actors != [child["agent_id_hash"]]:
                 return _permission_deny("THALIRIS_EVIDENCE_PRODUCER_CONFLICT: " + (
                     "observation" if operation == "task-observe" else "verification") + " native producer differs")
         elif child["role"] != "curator":
             return _permission_deny("THALIRIS_CURATOR_SELECTION_REQUIRED")
         additions = []
-        if selected_task is None:
+        if not selected_roles:
+            additions.append("--role " + child["role"])
+        if not selected_tasks:
             additions.append("--task-id " + task_id)
-        if selected_handoff is None:
+        if not selected_handoffs:
             additions.append("--handoff-id " + child["handoff_id"])
-        if operation in _CHILD_LEDGER_APPENDS and actor is None:
+        if operation in _CHILD_LEDGER_APPENDS and not actors:
             additions.append("--agent-id-hash " + child["agent_id_hash"])
         return _updated_command_output(payload, " ".join(additions)) if additions else ""
     if operation in _CHILD_CONTEXT_MUTATIONS:
         target = f"thaliris {operation}"
         _best_effort_record(_record_protocol_deviation, root, payload, operation=operation, target=target, blocked=True)
         return _permission_deny(f"THALIRIS_ROLE_SESSION_CONTROL_STATE_MUTATION: a {role_names} session may not modify Controller-owned control state.")
+    if _execution_wait_retrieval(payload):
+        return ""
     if operation in _CHILD_CONTEXT_READS:
         for target in context_targets or [f"thaliris {operation}"]:
             _best_effort_record(
@@ -6386,9 +6767,10 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
         if operation == "task-status":
             return _updated_command_output(payload, "--suppress-protocol-notice")
         return ""
-    target = _control_state_target(payload, root)
+    write_target = _control_state_write_target(payload, root)
+    target = write_target or _control_state_target(payload, root)
     if target is not None:
-        mutation = _obvious_write_attempt(payload) or _obvious_mutation_tool(normalized)
+        mutation = write_target is not None
         # Project identity files are ordinary readable repository content;
         # only an obvious write is control-state misuse, so a read of them is
         # not recorded as a deviation.
@@ -6492,7 +6874,7 @@ def _direct_init_call(root: Path, payload: dict[str, Any]) -> bool:
     separator_check = command.lstrip()
     if separator_check.startswith("&") and len(separator_check) > 1 and separator_check[1].isspace():
         separator_check = separator_check[1:].lstrip()
-    segments = _split_command_separators(separator_check)
+    segments = _split_command_separators(separator_check, shell_dialect=_maintenance_shell_dialect(payload))
     if segments is None or len(segments) != 1:
         return False
     arguments = _context_arguments(command)
@@ -6926,24 +7308,26 @@ def _isolation_classification(tool: str, tool_input: dict[str, Any], _role: str)
     return {"required": "YES", "fork_turns": "OTHER", "status": "FAIL"}
 
 
-def _managed_handoff_target(root: Path, payload: dict[str, Any]) -> bool:
-    """Whether a Controller collaboration call names a handoff-bound child."""
+def _managed_handoff_target(root: Path, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Find a handoff-bound collaboration target for deny-only checks."""
     task_id = _active_task_id(root)
     tool_input = _delegation_input(payload)
     target = next((tool_input[key] for key in ("target", "agent_id", "id", "task_id", "task_name")
                    if isinstance(tool_input.get(key), str)), None)
     if task_id is None or target is None:
-        return False
+        return None
     try:
         state = _load_lifecycle(_lifecycle_path(root, task_id), task_id, verify_authority=False)
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
-        return False
+        return None
     child = _child_for_native_name(state["children"], target)
-    return bool(child is not None and child.get("managed") is True and child.get("handoff_bound") is True)
+    if child is not None and child.get("managed") is True and child.get("handoff_bound") is True:
+        return child
+    return None
 
 
 def _active_child_communication(root: Path, payload: dict[str, Any]) -> bool:
-    """Supplement an existing live handoff; never reuse a FINAL child."""
+    """Supplement an existing live handoff before its Stop observation."""
     task_id = _active_task_id(root)
     if task_id is None:
         return False
@@ -6957,7 +7341,7 @@ def _active_child_communication(root: Path, payload: dict[str, Any]) -> bool:
     return bool(child is not None and child.get("managed") is True and child.get("handoff_bound") is True
         and child.get("management_disposition") != "ABANDONED_DEPENDENCY"
         and not _native_execution_terminal(child) and child.get("native_terminal_status") != "not_found"
-        and not child.get("native_status_conflict"))
+        and not child.get("native_status_conflict") and child.get("stop_observed") is None)
 
 
 def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_hook_abi: str | None = None) -> str:
@@ -7006,6 +7390,8 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
         # task/authority state, including recovery and pre-admission use.
         if _exact_standalone_controller_instructions_request(payload):
             return ""
+    if normalized in _CONTROLLER_EXECUTION_TOOL_NAMES and _execution_wait_retrieval(payload):
+        return ""
     if operation in {"codex-install", "codex-uninstall"}:
         if _controller_actor_assurance(payload) == "CHILD" or not _trusted_host_maintenance_route(payload):
             return _permission_deny("THALIRIS_HOST_MAINTENANCE_INTENT_REQUIRED: exact Host operation and approved immutable identity are required.")
@@ -7040,17 +7426,16 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             return _permission_deny("THALIRIS_TASK_AUTHORITY_CONFLICT: selected task evidence changed; preserve it and resolve before managed control")
         return ""
     explicit_start = operation == "task-start" and _direct_context_option(payload, {"--authority-contract"}, digest_only=False) is not None
-    target = _control_state_target(payload, root)
-    if (anchor is not None or _controller_actor_assurance(payload) == "CONTROLLER") and target is not None and (_obvious_write_attempt(payload) or _obvious_mutation_tool(normalized)):
+    write_target = _control_state_write_target(payload, root)
+    if (anchor is not None or _controller_actor_assurance(payload) == "CONTROLLER") and write_target is not None:
         return _permission_deny("THALIRIS_CONTROL_STATE_DIRECT_WRITE: use explicit checked Thaliris operations.")
     if _controller_actor_assurance(payload) != "CONTROLLER" and anchor is None and not explicit_start:
         # Codex 0.159.2 Review delegates share the owner's session_id and omit
         # agent fields. Session matches and field absence are not Root proof.
         # Keep ordinary work available; withhold only dangerous control grants.
-        target = _control_state_target(payload, root)
         if (operation in _CHILD_CONTEXT_MUTATIONS or _compound_invalid_state_mutation(payload)
                 or state_status == "ACTIVE" and _managed_control_dependency(payload, root)
-                or target is not None and (_obvious_write_attempt(payload) or _obvious_mutation_tool(normalized))):
+                or write_target is not None):
             return _permission_deny("THALIRIS_CONTROLLER_ACTOR_UNKNOWN: this Host cannot distinguish every Controller from delegated actors; managed control authority is unavailable.")
         if operation == "codex-bootstrap" and state_status == "ACTIVE":
             return _issue_bootstrap_observation(root, _task_id, payload, managed_hook_abi)
@@ -7076,10 +7461,7 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
         schema_mismatch = core.task_state_schema_diagnostic(root) if operation == "task-recover-state" else None
         if operation == "task-recover-state" and _recovery_command_admitted(root, payload, schema_mismatch):
             return _issue_task_start_attestation(root, payload, managed_hook_abi)
-        target = _control_state_target(payload, root)
-        if operation in _CHILD_CONTEXT_MUTATIONS or _compound_invalid_state_mutation(payload) or (
-            target is not None and (_obvious_write_attempt(payload) or _obvious_mutation_tool(normalized))
-        ):
+        if operation in _CHILD_CONTEXT_MUTATIONS or _compound_invalid_state_mutation(payload) or write_target is not None:
             _best_effort_record(_record_controller_guard_event, root, payload, "INVALID_STATE", "blocked")
             return _permission_deny("THALIRIS_INVALID_STATE: managed control is unavailable until the task state is diagnosed or repaired.")
         return ""
@@ -7136,7 +7518,9 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
                     f"THALIRIS_CONTROLLER_IDENTITY_NOT_INJECTED: the Thaliris PreToolUse hook cannot attach the Controller"
                     f" identity to {hidden} inside this compound command. Use {STANDALONE_RUNNER_FORM}; no other"
                     " separator, redirection or second command.")
-        if operation in {"task-evidence-register", "task-observe"}:
+        if operation in IDENTITY_INJECTED_OPERATIONS:
+            if operation in RECOVERY_CONTROLLER_OPERATIONS and (owner is None or owner != _session_id_hash(payload)):
+                return _permission_deny("THALIRIS_CONTROLLER_NOT_OWNER: recovery evidence requires the owning Controller.")
             if operation == "task-observe" and payload.get("readonly") is True:
                 # Readonly children have their separate exact handoff append
                 # path. That exception cannot become a Controller-local grant.
@@ -7144,15 +7528,19 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             # Existing session association, not an authority or bearer token.
             # CLI preselection and Controller-local facts compare the owner;
             # legacy registration/import keeps its existing authority behavior.
-            supplied = _direct_context_option(payload, {"--controller-session-id-hash"})
+            supplied = _direct_context_option_values(payload, {"--controller-session-id-hash"})
             session_hash = _session_id_hash(payload)
-            if session_hash is None or supplied is not None and supplied != session_hash:
+            if session_hash is None or supplied and supplied != [session_hash]:
                 return _permission_deny(
                     "THALIRIS_EVIDENCE_DISPATCH_CONFLICT: Controller session association differs from the Hook actor."
                     " Omit --controller-session-id-hash: the Hook supplies this session's current value. A copied value"
                     " from another session or an earlier thread is not current.")
-            if supplied is None:
-                return _updated_command_output(payload, "--controller-session-id-hash " + session_hash)
+            additions = [] if supplied else ["--controller-session-id-hash " + session_hash]
+            if (operation in _CHILD_LEDGER_APPENDS | RECOVERY_CONTROLLER_OPERATIONS and owner == session_hash
+                    and not _direct_context_option_values(payload, {"--task-id", "--session-id"})):
+                additions.append("--task-id " + _task_id)
+            if additions:
+                return _updated_command_output(payload, " ".join(additions))
         if normalized in _FRESH_CHILD_REUSE_TOOL_NAMES and _managed_collaboration_target(root, payload) or normalized == "Agent":
             _best_effort_record(_record_controller_guard_event, root, payload, "CHILD_REUSE", "blocked")
             return _permission_deny("THALIRIS_FRESH_ROLE_SESSION_REQUIRED: continue work with a new named-role spawn_agent(fork_turns=\"none\") handoff.")
@@ -7335,7 +7723,7 @@ def _foreign_pre_tool_decision(root: Path, payload: dict[str, Any]) -> str | Non
         if operation == "codex-bootstrap":
             # The runner answers a foreign session with a short note, never guidance.
             return ""
-        if operation in foreign_session.DENIED_COMMANDS:
+        if operation in foreign_session.DENIED_COMMANDS or operation in RECOVERY_CONTROLLER_OPERATIONS:
             return _permission_deny(foreign_session.command_denial(f"thaliris {operation}"))
         command = _bash_command(payload)
         hidden = foreign_session.mentions_denied_command(command) if command is not None else None

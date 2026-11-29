@@ -11,7 +11,7 @@ import tempfile
 
 from . import __version__
 from . import codex_adapter, codex_bootstrap, foreign_session, lifecycle, task_authority, roles, host_maintenance, runtime_identity, diagnostics, observation_transport, project_identity
-from thaliris import core, identity
+from thaliris import core, fulfillment, identity
 from thaliris.errors import TASK_REVISION_CONFLICT, ThalirisError, error_envelope
 from thaliris.core import TaskStateSchemaIncompatible, artifact_get, catalog, document_get, milestone_check, rollback, stale, task_artifact, task_get, task_promote, task_show, task_status, task_update
 
@@ -79,7 +79,13 @@ def _controller_evidence_output(root: Path, args: argparse.Namespace, out: dict)
         "task-update", "task-artifact", "task-promote", "task-evidence-register",
         "task-judge", "task-close", "task-mode", "task-dispose-dependency",
         "task-observe", "task-check", "task-verify", "document-maintain", *project_identity.MUTATIONS,
-    } or getattr(args, "role", "controller") != "controller":
+    }:
+        return out
+    role = getattr(args, "role", "controller")
+    if role is None and out.get("ok") and getattr(args, "controller_session_id_hash", None) is not None:
+        # The evidence adapter has already admitted the inferred Controller.
+        role = "controller"
+    if role != "controller":
         return out
     try:
         state = core._load_state(root)
@@ -117,7 +123,7 @@ def _inline_input(value: str | None, input_path: str | None):
     except ValueError as exc:
         raise ThalirisError(
             "INPUT_JSON_INVALID", "invalid --json: " + str(exc),
-            recovery="supply one JSON object, or use --input <file|->",
+            recovery="write one UTF-8 JSON object to a file and retry one standalone runner invocation with --input FILE",
         ) from exc
     if not isinstance(body, dict):
         raise ThalirisError("INPUT_NOT_OBJECT", "task input must be a JSON object",
@@ -190,9 +196,9 @@ def _parser() -> argparse.ArgumentParser:
     from . import controller_instructions
     controller_selection = controller_help.add_mutually_exclusive_group()
     controller_selection.add_argument("--section", choices=controller_instructions.SECTIONS)
-    controller_selection.add_argument("--resident", action="store_true", help="retrieve complete normal Controller guidance")
-    controller_help.add_argument("--offset", type=int, help="opt-in resident recovery offset in Unicode code points")
-    controller_help.add_argument("--limit", type=int, help="resident recovery size in Unicode code points (1-16384)")
+    controller_selection.add_argument("--resident", action="store_true", help="retrieve complete normal Controller guidance explicitly")
+    controller_help.add_argument("--offset", type=int, help="retrieve a bounded resident chunk at this Unicode code-point offset")
+    controller_help.add_argument("--limit", type=int, help="override the bounded chunk size with 1–16384 Unicode code points")
     controller_help.add_argument("--expected-sha256", help="pin resident recovery to the canonical body digest")
     q = sub.add_parser("init")
     q.add_argument(
@@ -323,7 +329,7 @@ def _parser() -> argparse.ArgumentParser:
             q.add_argument("--task-id", help="exact task selection supplied by the native handoff")
             q.add_argument("--handoff-id")
     q = sub.add_parser("task-observe", help="append selected handoff evidence, or Controller local facts with payload base_revision CAS")
-    q.add_argument("--role", required=True, choices=codex_adapter.role_choices())
+    q.add_argument("--role", choices=codex_adapter.role_choices(), help="optional when native producer identity is supplied by the Hook")
     q.add_argument("--task-id", help="exact task selection supplied by the native handoff")
     q.add_argument("--handoff-id")
     q.add_argument("--agent-id-hash")
@@ -331,13 +337,35 @@ def _parser() -> argparse.ArgumentParser:
     observation = q.add_mutually_exclusive_group(required=True)
     observation.add_argument("--input")
     observation.add_argument("--observation-json", help="one inline JSON observation; useful to readonly native roles")
+    observation.add_argument("--text", type=observation_transport.decode_text, help="one selected local finding for the bound native handoff")
+    source = q.add_mutually_exclusive_group()
+    source.add_argument("--source-path", type=observation_transport.decode_text, help="evidence file locator, optionally including a line number")
+    source.add_argument("--source-command", type=observation_transport.decode_text, help="command that supplied evidence, recorded as text")
+    q.add_argument("--uncertainty", type=observation_transport.decode_text, help="optional uncertainty about the finding supplied with --text")
+    q.add_argument("--base-dir", help="directory used to resolve relative evidence paths (defaults to the managed root)")
+    q = sub.add_parser("task-fulfillment", help="record one owning Controller disposition for a named one-time request")
+    source = q.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", help="fulfillment entry JSON file path, or - for stdin")
+    source.add_argument("--json", help="inline fulfillment entry JSON")
+    q.add_argument("--expected-sha256", help="current entry digest for replacement; omit for a new request and case")
+    q.add_argument("--task-id", help=argparse.SUPPRESS)
+    q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
+    q = sub.add_parser("task-fulfillment-list", help="read the project Fulfillment Index")
+    q.add_argument("--request-id")
+    q.add_argument("--case-id")
+    q = sub.add_parser("task-recovery", help="retrieve the owning Controller's Inbox or capacity continuation")
+    q.add_argument("--inbox-ref", help="exact Inbox receipt digest")
+    q.add_argument("--predecessor", action="store_true", help="select the linked predecessor snapshot")
+    q.add_argument("--task-id", help=argparse.SUPPRESS)
+    q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
     q = sub.add_parser("task-verify", help="run one declared check and record its result (Controller, or a bound child as its handoff producer)")
-    q.add_argument("--role", required=True, choices=codex_adapter.role_choices())
+    q.add_argument("--role", choices=codex_adapter.role_choices(), help="optional when native producer identity is supplied by the Hook")
     q.add_argument("--check", required=True, help="declared check id")
     q.add_argument("--base-revision", type=int, help="optional strict revision CAS, enforced before the run and at the append")
     q.add_argument("--task-id", help="exact task selection supplied by the native handoff")
     q.add_argument("--handoff-id")
     q.add_argument("--agent-id-hash")
+    q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
     sub.add_parser("task-show")
     q = sub.add_parser("task-status", help="bounded Controller routing packet (compact by default)")
     q.add_argument("--view", choices=("compact", "full"), default="compact",
@@ -464,13 +492,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "codex-bootstrap":
                 _write_utf8_line(json.dumps(foreign_session.bootstrap_note(), ensure_ascii=False, separators=(",", ":")))
                 return 0
-            if args.command in foreign_session.DENIED_COMMANDS:
+            if args.command in foreign_session.DENIED_COMMANDS or args.command in lifecycle.RECOVERY_CONTROLLER_OPERATIONS:
                 raise ValueError(foreign_session.command_denial(f"thaliris {args.command}"))
         if args.command == "execution-wait" and not args.arguments:
             from .execution_observation import guide
             _write_utf8_line(json.dumps(guide(include_source=args.tool_source), ensure_ascii=False))
             return 0
-        command_task_id = getattr(args, "task_id", None) if args.command in {"task-abandon", "task-observe", "task-verify", "document-maintain"} else None
+        command_task_id = getattr(args, "task_id", None) if args.command in {"task-abandon", "task-observe", "task-verify", "document-maintain", *lifecycle.RECOVERY_CONTROLLER_OPERATIONS} else None
         if args.selected_task_id and command_task_id and args.selected_task_id != command_task_id:
             raise ValueError("conflicting selected task IDs")
         selected = args.selected_task_id or command_task_id
@@ -479,25 +507,30 @@ def main(argv: list[str] | None = None) -> int:
         core.select_task(root, selected)
         if args.command in {"xhost-reserve", "xhost-run", "xhost-result"} and selected is None:
             raise ValueError("XHOST_TASK_SELECTION_REQUIRED")
-        if args.command in {"task-update", "task-artifact", "task-close", "task-promote", "task-mode", "task-associate", "task-dispose-dependency", "task-recover-authority", "task-recover-state", "task-evidence-register", "task-observe", "task-judge", "task-check", "task-verify", "document-maintain", *project_identity.MUTATIONS} and selected is None:
+        if args.command in {"task-observe", "task-verify"} and selected is None and args.role is None:
+            raise ThalirisError("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN", "native evidence task and producer are unknown",
+                                recovery="run the standalone command in the bound native handoff or owning Controller session",
+                                details={"identity": "UNKNOWN"})
+        if args.command in {"task-update", "task-artifact", "task-close", "task-promote", "task-mode", "task-associate", "task-dispose-dependency", "task-recover-authority", "task-recover-state", "task-evidence-register", "task-observe", "task-judge", "task-check", "task-verify", "document-maintain", *project_identity.MUTATIONS, *lifecycle.RECOVERY_CONTROLLER_OPERATIONS} and selected is None:
             raise ValueError("explicit --task-id or associated --session-id required for managed control")
         if args.command == "controller-instructions":
             from . import controller_instructions
             runner = controller_instructions.runner_command(codex_adapter._codex_home() / lifecycle.HOST_RUN_SCRIPT_NAME)
             chunked = args.offset is not None or args.limit is not None or args.expected_sha256 is not None
             if chunked:
-                if not args.resident or args.offset is None or args.limit is None:
-                    raise ValueError("resident recovery requires --resident --offset N --limit N")
+                if not args.resident or args.offset is None:
+                    raise ValueError("resident recovery requires --resident --offset N")
                 _write_utf8_line(json.dumps(controller_instructions.resident_chunk(
-                    runner, offset=args.offset, limit=args.limit, expected_sha256=args.expected_sha256), ensure_ascii=False))
+                    runner, offset=args.offset, limit=args.limit, expected_sha256=args.expected_sha256),
+                    ensure_ascii=False, separators=(",", ":")))
                 return 0
             if args.resident:
-                delivery = controller_instructions.guidance_delivery_fields(runner)
+                digest, byte_count, resident = controller_instructions.resident_digest(runner)
                 _write_utf8_line(json.dumps({
                     "ok": True,
-                    "controller_guidance_sha256": delivery["controller_guidance_sha256"],
-                    "controller_guidance_utf8_bytes": delivery["controller_guidance_utf8_bytes"],
-                    "content": delivery["controller_guidance"],
+                    "controller_guidance_sha256": digest,
+                    "controller_guidance_utf8_bytes": byte_count,
+                    "content": controller_instructions._frame_resident(digest, byte_count, resident),
                 }, ensure_ascii=False))
             else:
                 content = (controller_instructions.render(runner, section=args.section) if args.section
@@ -655,8 +688,25 @@ def main(argv: list[str] | None = None) -> int:
                                       supersede=args.supersede)
         elif args.command == "task-verify":
             out = codex_adapter.task_verify(root, args.role, args.check, args.handoff_id, args.agent_id_hash,
-                                            base_revision=args.base_revision)
-        elif args.command == "task-observe": out = codex_adapter.task_observe(root, args.role, args.handoff_id, args.agent_id_hash, args.input, args.observation_json, controller_session_id_hash=args.controller_session_id_hash)
+                                            base_revision=args.base_revision,
+                                            controller_session_id_hash=args.controller_session_id_hash)
+        elif args.command == "task-observe":
+            out = codex_adapter.task_observe(root, args.role, args.handoff_id, args.agent_id_hash,
+                                             args.input, args.observation_json,
+                                             controller_session_id_hash=args.controller_session_id_hash,
+                                             observation_text=args.text, source_path=args.source_path,
+                                             source_command=args.source_command, uncertainty=args.uncertainty, base_dir=args.base_dir)
+        elif args.command == "task-fulfillment":
+            with _inline_input(args.json, args.input) as source:
+                out = codex_adapter.task_fulfillment(root, core._read_input(source), args.expected_sha256, args.controller_session_id_hash)
+        elif args.command == "task-fulfillment-list":
+            if (args.request_id is None) != (args.case_id is None):
+                raise ValueError("specify both --request-id and --case-id for an exact fulfillment lookup")
+            out = ({"ok": True, "entries": fulfillment.entries(root)} if args.request_id is None else
+                   {"ok": True, "entry": fulfillment.get(root, args.request_id, args.case_id)})
+        elif args.command == "task-recovery":
+            out = codex_adapter.task_recovery(root, args.controller_session_id_hash, inbox_ref=args.inbox_ref,
+                                              predecessor=args.predecessor)
         elif args.command == "document-maintain": out = codex_adapter.document_maintain(root, args.role, args.base_revision, args.input, args.handoff_id)
         elif args.command == "identity-status": out = identity.identity_status(root, session_key=_identity_session_key(root, args))
         elif args.command == "identity-note":

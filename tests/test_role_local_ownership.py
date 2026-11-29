@@ -17,6 +17,8 @@ from thaliris_codex import codex_adapter as adapter, codex_bootstrap, controller
 
 def test_child_profiles_keep_local_decisions_without_controller_routing_or_protocols():
     controller = controller_instructions.resident("runner")
+    detailed_procedures = roles.demand_role_procedures()
+    assert "local observation id and source id to at most 23 characters" in detailed_procedures
     assert controller.strip() in codex_bootstrap.controller_guidance().replace(
         codex_bootstrap._controller_guidance_runner(), "runner"
     )
@@ -24,9 +26,11 @@ def test_child_profiles_keep_local_decisions_without_controller_routing_or_proto
         for name, (model, effort, role) in roles.agent_profiles(policy).items():
             text = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())["developer_instructions"]
             assert "task-observe" in text
+            assert "23 characters" not in text
             if roles.get_codex_binding(role).allowed_delegation_targets:
                 assert 'fork_turns="none"' in text and "fork_context=false" in text
-                assert roles._FOCUSED_SCANNER_INSTRUCTIONS in text
+                assert roles._SCANNER_BOUNDARY in text
+                assert roles._WAITING_INSTRUCTIONS in text
 
 
 def test_role_ownership_predecessor_migrates_only_exact_filename_bound_bytes():

@@ -242,6 +242,7 @@ def test_powershell_smart_quotes_refused_before_inline_normalization(evidence_ta
     result = json.loads(lifecycle.handle_hook(root, "PreToolUse", _request(child, command)))["hookSpecificOutput"]
     assert result["permissionDecision"] == "deny"
     assert "THALIRIS_UNSUPPORTED_SHELL_QUOTE" in result["permissionDecisionReason"]
+    assert "use --input FILE or JSON Unicode escapes in inline JSON" in result["permissionDecisionReason"]
     assert "updatedInput" not in result
     assert not core.task_show(root)["state"]["evidence_continuity"]["observations"]
     # POSIX gives the same Unicode text literal semantics, so it remains data.

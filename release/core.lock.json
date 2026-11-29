@@ -1,5 +1,5 @@
 {
   "repository": "Iris0fTheValley/Thaliris",
-  "commit": "03868fec8c3ec9f5564c6bad373c7c96e43c52d5",
-  "reason": "Core 0.6.2 (schema-12 foreign-runner handoffs, exact session binding, foreign result and usage recording, and readonly producer claims)"
+  "commit": "966ed861675c128e03ce8552892087e4a42036d0",
+  "reason": "Core 0.6.3 (fulfillment/recovery receipts and bounded surface snapshots)"
 }
