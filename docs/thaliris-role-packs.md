@@ -31,7 +31,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
@@ -56,7 +56,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
@@ -79,7 +79,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
@@ -104,7 +104,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
@@ -129,7 +129,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
@@ -152,7 +152,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
@@ -176,7 +176,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Output Contract
 
 - Use a separate tool call per evidence command with literal pinned runner and --root paths, no shell variables. Use --root <assigned project> task-observe for decisive facts and sources. Return unbound evidence and sources in FINAL.
-- Run task-verify --check <id> for each declared check. Fix in-scope defects if writable. Green grants nothing. For owned long commands use execution-wait --tool-source.
+- Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. A green check grants nothing. For owned long commands use execution-wait --tool-source.
 - FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.
 - End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.
 ```thaliris-claims
