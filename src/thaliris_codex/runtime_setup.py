@@ -297,6 +297,26 @@ def _installer_python():
         yield str(tools / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 
 
+def _compile_startup(executable: Path) -> None:
+    """Build checked caches only in the fresh venv, before the first manifest."""
+    import py_compile
+
+    site = runtime_identity._package_dir(executable).parent
+    for package, modules in (("thaliris", ("core", "identity")),
+                             ("thaliris_codex", ("lifecycle", "codex_adapter"))):
+        sources = [runtime_identity._safe_file(site / package / (name + ".py")) for name in modules]
+        cache = site / package / "__pycache__"
+        cache.mkdir()  # Never adopt an existing cache or follow a redirected directory.
+        for source in sources:
+            # EnvBuilder uses this interpreter. Ignore any external cache prefix.
+            name = Path(importlib.util.cache_from_source(str(source), optimization="")).name
+            try:
+                py_compile.compile(str(source), cfile=str(cache / name), doraise=True, optimize=0,
+                                   invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+            except py_compile.PyCompileError as exc:
+                raise ValueError(f"cannot compile runtime module {source.name}") from exc
+
+
 def _primary_console(executable: Path) -> None:
     """Finish pip's new launcher before pinning it. Never edit a selected runtime."""
     runtime_identity._safe_file(executable)
@@ -388,6 +408,7 @@ def create(directory: Path, core_source: str, adapter_source: str) -> dict:
         _release_console(interpreter)
         executable = interpreter.parent / ("thaliris.exe" if os.name == "nt" else "thaliris")
         _primary_console(executable)
+        _compile_startup(executable)
         contents = runtime_identity.manifest_bytes(executable)
         # Check runtime dependency versions without installing package-manager
         # machinery into the runtime or importing code from the caller's checkout.

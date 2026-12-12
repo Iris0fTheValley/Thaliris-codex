@@ -18,7 +18,7 @@ from thaliris_codex import runtime_setup, runtime_identity, host_maintenance, ho
 def source_wheel(tmp_path, name, package, *, entry=False, legacy_cli=False, version=None):
     """Pack current test source as a disposable fixture, not a release artifact."""
     if version is None:
-        version = {"thaliris": "0.6.4", "thaliris_codex": "0.6.8"}.get(name, "0.6.3")
+        version = {"thaliris": "0.6.4", "thaliris_codex": "0.6.9"}.get(name, "0.6.3")
     path = tmp_path / f"{name}-{version}-py3-none-any.whl"
     info = f"{name}-{version}.dist-info"
     with zipfile.ZipFile(path, "w") as wheel:
@@ -54,6 +54,14 @@ def test_primary_console_preserves_unrecognized_and_shared_files(tmp_path):
     assert alias.read_bytes() == content
 
 
+def _startup_files(target):
+    files = set(target.rglob("*.pyc"))
+    assert len(files) == 4
+    assert {p.name.split(".")[0] for p in files} == {"core", "identity", "lifecycle", "codex_adapter"}
+    assert all(p.read_bytes()[4:8] == b"\x03\x00\x00\x00" for p in files)
+    return files
+
+
 def test_pipless_installed_updater_can_create_new_immutable_runtime(tmp_path):
     import thaliris
     import thaliris_codex
@@ -71,7 +79,7 @@ def test_pipless_installed_updater_can_create_new_immutable_runtime(tmp_path):
     assert json.loads(result.stdout)["ok"] is True
     assert runtime_identity.manifest_bytes(executable) == before
     assert not list(second.rglob("pip-*.dist-info"))
-    assert not list(second.rglob("*.pyc"))
+    _startup_files(second)
 
 
 def test_python311_pip_bootstrap_creates_runtime_without_pth_repair(tmp_path, monkeypatch):
@@ -89,7 +97,7 @@ def test_python311_pip_bootstrap_creates_runtime_without_pth_repair(tmp_path, mo
     assert not list(target.rglob("*.pth"))
     assert not list(target.rglob("setuptools*"))
     assert not list(target.rglob("pip-*.dist-info"))
-    assert not list(target.rglob("*.pyc"))
+    startup = _startup_files(target)
     executable = Path(result["executable"])
     assert result["runtime_dir"] == str(runtime_identity.physical_directory(target))
     assert result["console_smoke"]["interpreter"] == str(executable.parent / ("python.exe" if os.name == "nt" else "python"))
@@ -112,7 +120,7 @@ def test_python311_pip_bootstrap_creates_runtime_without_pth_repair(tmp_path, mo
         planned = subprocess.run(command, env=environment, capture_output=True, timeout=15)
         assert planned.returncode == 0, planned.stderr or planned.stdout
         assert json.loads(planned.stdout)["maintenance_contract"]["candidate"] == selection
-        assert not list(target.rglob("*.pyc"))
+        assert _startup_files(target) == startup
     assert not home.exists()
     assert runtime_identity.manifest_bytes(executable) == before
     home.mkdir()
@@ -181,6 +189,12 @@ raise SystemExit(cli.main(sys.argv[2:]))
     with pytest.raises(ValueError, match="already exists"):
         runtime_setup.create(target, core, adapter)
     assert runtime_identity.manifest_bytes(executable) == before
+    for file in startup:
+        original = file.read_bytes()
+        file.write_bytes(original + b"drift")
+        with pytest.raises(ValueError, match="python_bytecode"):
+            runtime_identity.validate_manifest(before, executable, result["runtime_sha256"])
+        file.write_bytes(original)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="actual Windows pip console launcher ABI")
@@ -311,6 +325,7 @@ def test_redirected_empty_cleanup_allows_same_path_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_identity, "manifest_bytes", lambda _executable: b"manifest")
     monkeypatch.setattr(runtime_identity, "manifest_identity", lambda _contents: "digest")
     monkeypatch.setattr(runtime_setup, "_primary_console", lambda _exe: None)
+    monkeypatch.setattr(runtime_setup, "_compile_startup", lambda _exe: None)
     monkeypatch.setattr(runtime_identity, "console_smoke", lambda *_args, **_kwargs: {"ok": True})
     monkeypatch.setattr(host_preflight, "verify_runtime", lambda *_args: None)
 

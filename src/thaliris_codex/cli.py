@@ -225,7 +225,7 @@ _INPUT_HELP = {
 }
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(*, hook_only: bool = False) -> argparse.ArgumentParser:
     p = _Parser(
         prog="thaliris",
         description=(
@@ -235,6 +235,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     _add_global_arguments(p)
     sub = p.add_subparsers(dest="command", required=True)
+    if not hook_only:
+        _add_cli_commands(sub)
+    q = sub.add_parser("audit-hook", help=argparse.SUPPRESS)
+    q.add_argument("event", choices=lifecycle.HOOK_EVENTS)
+    q.add_argument("--managed-hook-abi", help=argparse.SUPPRESS)
+    q.add_argument("--maintenance-replay-contract", help=argparse.SUPPRESS)
+    return p
+
+
+def _add_cli_commands(sub) -> None:
     sub.add_parser("runtime-check", help="report this public console's interpreter and package origin without mutation")
     q = sub.add_parser("execution-wait", help="retrieve packaged helper or run an owned foreground observation")
     q.add_argument("--tool-source", action="store_true", help="include packaged JS source in the read-only guide")
@@ -459,11 +469,6 @@ def _parser() -> argparse.ArgumentParser:
     q = sub.add_parser("rollback")
     q.add_argument("backup")
     sub.add_parser("version")
-    q = sub.add_parser("audit-hook", help=argparse.SUPPRESS)
-    q.add_argument("event", choices=("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop"))
-    q.add_argument("--managed-hook-abi", help=argparse.SUPPRESS)
-    q.add_argument("--maintenance-replay-contract", help=argparse.SUPPRESS)
-    return p
 
 
 def _request_parser() -> argparse.ArgumentParser:
@@ -523,12 +528,15 @@ def main(argv: list[str] | None = None) -> int:
     # scoped to the codex-bootstrap command; other command error schemas stay
     # unchanged.  Classify the effective argv after the existing pretty-option
     # normalization so the probe and real parser see identical input.
-    bootstrap_requested = _requested_command(argv) == "codex-bootstrap"
+    # Installed hooks always put the command first. Leave global options and
+    # all other command classification to the full grammar.
+    hook_only = bool(argv) and argv[0] == "audit-hook"
+    bootstrap_requested = not hook_only and _requested_command(argv) == "codex-bootstrap"
     args = None
     root = None
     attach_evidence = False
     try:
-        args = _parser().parse_args(argv)
+        args = _parser(hook_only=hook_only).parse_args(argv)
         if args.command == "runtime-check":
             invoked = Path(sys.argv[0])
             if sys.platform == "win32" and invoked.suffix != ".exe":

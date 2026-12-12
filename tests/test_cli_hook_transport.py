@@ -11,6 +11,22 @@ import pytest
 from thaliris_codex import cli, codex_adapter, lifecycle, host_maintenance, diagnostics
 
 
+def test_installed_hook_parser_preserves_grammar():
+    full, hook = cli._parser(), cli._parser(hook_only=True)
+    for event in lifecycle.HOOK_EVENTS:
+        argv = ["audit-hook", event, "--managed-hook-abi", lifecycle.MANAGED_HOOK_ABI]
+        assert full.parse_args(argv) == hook.parse_args(argv)
+    for argv in (["audit-hook", "PreToolUse", "--maintenance-replay-contract", "file.json"],
+                 ["audit-hook", "Stop", "--managed-hook-abi", "old"]):
+        assert full.parse_args(argv) == hook.parse_args(argv)
+    for argv in (["audit-hook"], ["audit-hook", "bad"], ["audit-hook", "Stop", "--unknown"]):
+        with pytest.raises(ValueError) as original:
+            full.parse_args(argv)
+        with pytest.raises(ValueError) as fast:
+            hook.parse_args(argv)
+        assert str(original.value) == str(fast.value)
+
+
 @pytest.mark.parametrize("replay", [False, True])
 @pytest.mark.parametrize("signature", [b"", b"\xef\xbb\xbf"])
 def test_hook_utf8_document_preserves_exact_payload(tmp_path, monkeypatch, replay, signature):

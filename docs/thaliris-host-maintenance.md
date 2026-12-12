@@ -58,6 +58,13 @@ Setup checks this without relying on a shell setting. The example below uses
 that setup. For a runtime created by an older or unknown installer, keep
 `PYTHONDONTWRITEBYTECODE=1` in each shell before calling its executable directly.
 An updated wheel alone cannot change an existing launcher.
+
+Setup 0.6.9 precompiles four modules during creation of a new runtime. Core
+and identity, plus the Codex lifecycle and adapter, use checked-hash bytecode.
+The initial manifest pins the sources and all four generated files. The launcher
+still disables writes. Leave these files in place. Added, missing or changed
+bytecode is runtime drift. Existing installations keep their original manifests.
+
 Preparation, executor/candidate selection and installation use the
 same final directory. Old owned manifests remain readable for diagnosis and
 ownership; a newly selected executor/candidate must have the setup location
@@ -436,6 +443,11 @@ prefix 与 package origin，并在生成维护 contract 前通过。0.6.7 起，
 启动器中自动禁写字节码，并在未设置环境变量的情况下验证。直接使用上面的示例即可。
 若运行包由旧版或版本不明的工具创建，仍需在每个 shell 首次直调前设置
 `PYTHONDONTWRITEBYTECODE=1`。仅更新 wheel 不会改变已有启动器。
+
+0.6.9 版安装工具在创建运行包时预编译四个高频模块。首次生成清单时一并记录
+源码和四个经过哈希检查的字节码文件。启动后仍禁写字节码，无需手动清理。
+新增、缺失或修改任何字节码文件都会触发完整性检查。已有安装沿用原清单。
+
 准备、contract 的 executor/candidate 与最终安装绑定同一目录；旧授权 manifest
 仍可用于诊断与 ownership，新选择的 executor/candidate 必须有 setup 位置 anchor
 并支持 `runtime-check`。旧 generation 保留原有安全与准确文件校验，不赋予新的
