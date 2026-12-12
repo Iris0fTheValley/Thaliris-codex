@@ -132,11 +132,14 @@ def child_environment() -> dict[str, str]:
     return environment
 
 
-def console_smoke(executable: Path, contents: bytes) -> dict[str, object]:
+def console_smoke(executable: Path, contents: bytes, *, standalone: bool = False) -> dict[str, object]:
     """Exercise the ordinary public launcher before selecting maintenance intent."""
     record = validate_manifest(contents, executable, manifest_identity(contents))
     try:
-        probe = subprocess.run([str(executable), "runtime-check"], env=child_environment(),
+        environment = child_environment()
+        if standalone:  # Only new launchers promise this. Protect existing installations.
+            environment.pop("PYTHONDONTWRITEBYTECODE", None)
+        probe = subprocess.run([str(executable), "runtime-check"], env=environment,
                                capture_output=True, check=False, timeout=15)
         if probe.returncode or probe.stderr:
             raise ValueError("final-path public runtime console smoke failed")

@@ -18,7 +18,7 @@ from thaliris_codex import runtime_setup, runtime_identity, host_maintenance, ho
 def source_wheel(tmp_path, name, package, *, entry=False, legacy_cli=False, version=None):
     """Pack current test source as a disposable fixture, not a release artifact."""
     if version is None:
-        version = {"thaliris": "0.6.4", "thaliris_codex": "0.6.6"}.get(name, "0.6.3")
+        version = {"thaliris": "0.6.4", "thaliris_codex": "0.6.7"}.get(name, "0.6.3")
     path = tmp_path / f"{name}-{version}-py3-none-any.whl"
     info = f"{name}-{version}.dist-info"
     with zipfile.ZipFile(path, "w") as wheel:
@@ -38,6 +38,20 @@ def source_wheel(tmp_path, name, package, *, entry=False, legacy_cli=False, vers
         if entry:
             wheel.writestr(info + "/entry_points.txt", "[console_scripts]\nthaliris = thaliris_codex.cli:main\n")
     return str(path) + "#sha256=" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_primary_console_preserves_unrecognized_and_shared_files(tmp_path):
+    file = tmp_path / ("thaliris.exe" if os.name == "nt" else "thaliris")
+    content = b"unknown entry point\n"
+    file.write_bytes(content)
+    with pytest.raises(ValueError, match="launcher|entry point"):
+        runtime_setup._primary_console(file)
+    assert file.read_bytes() == content
+    alias = tmp_path / "other"
+    alias.hardlink_to(file)
+    with pytest.raises(ValueError, match="shared runtime launcher"):
+        runtime_setup._primary_console(file)
+    assert alias.read_bytes() == content
 
 
 def test_pipless_installed_updater_can_create_new_immutable_runtime(tmp_path):
@@ -87,15 +101,18 @@ def test_python311_pip_bootstrap_creates_runtime_without_pth_repair(tmp_path, mo
     assert host_maintenance.selected_runtime(selection)[0] == executable
     home = tmp_path / "home"
     monkeypatch.setenv("CODEX_HOME", str(home))
-    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    environment = runtime_identity.child_environment()
+    environment.pop("PYTHONDONTWRITEBYTECODE")
     # A plan is generated only after the public final-path launcher smoke. No
     # installation or approval is performed by planning in this empty home.
-    planned = subprocess.run([str(executable), "codex-maintenance-plan", "codex-install",
+    command = [str(executable), "codex-maintenance-plan", "codex-install",
         "--executable", str(executable), "--source-pin", selection["source_pin"],
-        "--human-instruction", "Prepare this disposable fixture for review."],
-        env=runtime_identity.child_environment(), capture_output=True, timeout=15)
-    assert planned.returncode == 0, planned.stderr or planned.stdout
-    assert json.loads(planned.stdout)["maintenance_contract"]["candidate"] == selection
+        "--human-instruction", "Prepare this disposable fixture for review."]
+    for _ in range(2):
+        planned = subprocess.run(command, env=environment, capture_output=True, timeout=15)
+        assert planned.returncode == 0, planned.stderr or planned.stdout
+        assert json.loads(planned.stdout)["maintenance_contract"]["candidate"] == selection
+        assert not list(target.rglob("*.pyc"))
     assert not home.exists()
     assert runtime_identity.manifest_bytes(executable) == before
     home.mkdir()
@@ -293,7 +310,8 @@ def test_redirected_empty_cleanup_allows_same_path_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_setup.subprocess, "run", lambda *_args, **_kwargs: calls.append("command"))
     monkeypatch.setattr(runtime_identity, "manifest_bytes", lambda _executable: b"manifest")
     monkeypatch.setattr(runtime_identity, "manifest_identity", lambda _contents: "digest")
-    monkeypatch.setattr(runtime_identity, "console_smoke", lambda *_args: {"ok": True})
+    monkeypatch.setattr(runtime_setup, "_primary_console", lambda _exe: None)
+    monkeypatch.setattr(runtime_identity, "console_smoke", lambda *_args, **_kwargs: {"ok": True})
     monkeypatch.setattr(host_preflight, "verify_runtime", lambda *_args: None)
 
     import importlib.util

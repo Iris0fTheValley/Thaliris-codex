@@ -13,6 +13,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import uuid
 import venv
+import zipfile
 
 from . import runtime_identity
 
@@ -295,6 +297,35 @@ def _installer_python():
         yield str(tools / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 
 
+def _primary_console(executable: Path) -> None:
+    """Finish pip's new launcher before pinning it. Never edit a selected runtime."""
+    runtime_identity._safe_file(executable)
+    if executable.stat().st_nlink != 1:
+        raise ValueError("shared runtime launcher")
+    runtime_identity._assert_launcher_binding(executable)
+    data = executable.read_bytes()
+    if os.name == "nt":
+        # Binding validation requires exactly one __main__.py. Preserve the
+        # entire PE and interpreter line, including the long-path separator.
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entry, = archive.infolist()
+            prefix = data[:entry.header_offset]
+            script = archive.read(entry)
+    else:
+        script = data
+    # Keep pip's POSIX shebang / shell trampoline and its argument handling.
+    marker = b"from thaliris_codex.cli import main"
+    if script.count(marker) != 1:
+        raise ValueError("unsupported Thaliris console entry point")
+    script = script.replace(marker, b"import sys\nsys.dont_write_bytecode = True\n" + marker)
+    if os.name == "nt":
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr(entry, script)
+        script = prefix + payload.getvalue()
+    executable.write_bytes(script)
+
+
 def _release_console(interpreter: Path) -> None:
     """Render the public updater with isolation BEFORE any package import.
 
@@ -312,7 +343,7 @@ def _release_console(interpreter: Path) -> None:
         with wrapper.open("xb") as stream:
             # ASCII source avoids cmd code-page corruption for Unicode user
             # directories. The containing runtime and final path are pinned by
-            # the unchanged primary launcher, location anchor and full manifest.
+            # the primary launcher binding, location anchor and full manifest.
             stream.write(b'@"%~dp0python.exe" -I -B -m thaliris_codex.release_manager %*\r\n')
         generated.unlink()  # our just-generated console; never an existing runtime
     else:
@@ -356,6 +387,7 @@ def create(directory: Path, core_source: str, adapter_source: str) -> dict:
                            env=environment, check=True, stdout=sys.stderr)
         _release_console(interpreter)
         executable = interpreter.parent / ("thaliris.exe" if os.name == "nt" else "thaliris")
+        _primary_console(executable)
         contents = runtime_identity.manifest_bytes(executable)
         # Check runtime dependency versions without installing package-manager
         # machinery into the runtime or importing code from the caller's checkout.
@@ -365,7 +397,7 @@ def create(directory: Path, core_source: str, adapter_source: str) -> dict:
                        env=environment, check=True, stdout=sys.stderr)
         if runtime_identity.manifest_bytes(executable) != contents:
             raise ValueError("new runtime changed during verification")
-        smoke = runtime_identity.console_smoke(executable, contents)
+        smoke = runtime_identity.console_smoke(executable, contents, standalone=True)
         from .host_preflight import verify_runtime
         verify_runtime(executable, contents)
         return {"ok": True, "executable": str(executable),

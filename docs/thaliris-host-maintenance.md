@@ -52,9 +52,12 @@ the original interpreter survives and the copied launcher can still execute.
 Setup invokes the normal public `thaliris.exe runtime-check` from the final path
 and checks its actual interpreter, prefix and package origin. Selection repeats
 this side-effect-free smoke after byte/isolation/provenance checks and before
-maintenance contract generation or Host mutation. When calling the candidate
-executable directly, set `PYTHONDONTWRITEBYTECODE=1` before the first invocation
-in each shell. Otherwise imports can add cache files and invalidate the manifest.
+maintenance contract generation or Host mutation. Runtime setup 0.6.7 and later
+disables bytecode writes in the new launcher before importing the packages.
+Setup checks this without relying on a shell setting. The example below uses
+that setup. For a runtime created by an older or unknown installer, keep
+`PYTHONDONTWRITEBYTECODE=1` in each shell before calling its executable directly.
+An updated wheel alone cannot change an existing launcher.
 Preparation, executor/candidate selection and installation use the
 same final directory. Old owned manifests remain readable for diagnosis and
 ownership; a newly selected executor/candidate must have the setup location
@@ -70,7 +73,6 @@ ownership snapshot is inspection evidence only: it never approves existing files
 For example, in PowerShell, after installing the immutable candidate wheels:
 
 ```powershell
-$env:PYTHONDONTWRITEBYTECODE = '1'
 $exe = $runtime.executable # returned by the packaged runtime setup
 $plan = (& $exe codex-maintenance-plan codex-install --executable $exe --source-pin 'git+https://github.com/Iris0fTheValley/Thaliris-codex.git@<reviewed-full-40-character-commit>' --human-instruction 'Install the reviewed Thaliris Host integration requested by the user.' | ConvertFrom-Json)
 [IO.File]::WriteAllText((Join-Path (Get-Location) 'host-install-intent.json'), ($plan.maintenance_contract | ConvertTo-Json -Depth 16), [Text.UTF8Encoding]::new($false))
@@ -430,9 +432,10 @@ ensurepip 的专用环境，通过独立 bootstrap 的 pip 安装已选择的包
 manifest 不能批准 relocation，旧 interpreter 仍存在且复制后的 console 能启动时
 也必须拒绝。通过重定向检查后出现失败时保留候选，另选最终目录重新创建。
 setup 和维护选择使用普通最终路径 `thaliris.exe runtime-check` 验证实际 interpreter、
-prefix 与 package origin，并在生成维护 contract 前通过。直接调用候选程序时，
-每个 shell 在首次调用前都要设置 `PYTHONDONTWRITEBYTECODE=1`，
-否则导入模块可能新增缓存文件，导致清单校验失败。
+prefix 与 package origin，并在生成维护 contract 前通过。0.6.7 起，安装工具在新建
+启动器中自动禁写字节码，并在未设置环境变量的情况下验证。直接使用上面的示例即可。
+若运行包由旧版或版本不明的工具创建，仍需在每个 shell 首次直调前设置
+`PYTHONDONTWRITEBYTECODE=1`。仅更新 wheel 不会改变已有启动器。
 准备、contract 的 executor/candidate 与最终安装绑定同一目录；旧授权 manifest
 仍可用于诊断与 ownership，新选择的 executor/candidate 必须有 setup 位置 anchor
 并支持 `runtime-check`。旧 generation 保留原有安全与准确文件校验，不赋予新的
