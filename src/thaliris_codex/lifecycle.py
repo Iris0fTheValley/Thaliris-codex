@@ -1588,20 +1588,28 @@ def _associated_task(root: Path, payload: dict[str, Any]) -> str | None:
     return None
 
 
-_Splits = dict[tuple[str, str, bool], tuple[list[str] | None, list[str]]]
-_hook_splits: ContextVar[_Splits | None] = ContextVar("thaliris_hook_splits", default=None)
+class _HookLexicon:
+    def __init__(self) -> None:
+        self.splits: dict[tuple[str, str, bool], tuple[list[str] | None, list[str]]] = {}
+        self.prefixes: dict[tuple[str, str], list[str]] = {}
+        self.writes: dict[tuple[str, bool], bool] = {}
+
+
+_hook_lexicon: ContextVar[_HookLexicon | None] = ContextVar("thaliris_hook_lexicon", default=None)
 
 
 def handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str | None = None) -> str:
     # Only lexical results are reusable. Never retain command text between
     # events or share authority, path or identity decisions between checks.
-    splits: _Splits = {}
-    token = _hook_splits.set(splits)
+    lexicon = _HookLexicon()
+    token = _hook_lexicon.set(lexicon)
     try:
         return _handle_hook(root, event, payload, managed_hook_abi)
     finally:
-        splits.clear()
-        _hook_splits.reset(token)
+        lexicon.splits.clear()
+        lexicon.prefixes.clear()
+        lexicon.writes.clear()
+        _hook_lexicon.reset(token)
 
 
 def _handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str | None) -> str:
@@ -5684,9 +5692,10 @@ def _context_help_requested(payload: dict[str, Any]) -> bool:
 
 def _split_command_separators(command: str, separators: list[str] | None = None, *,
                               shell_dialect: str, write_scan: bool = False) -> list[str] | None:
-    splits = _hook_splits.get()
-    if splits is None:
+    lexicon = _hook_lexicon.get()
+    if lexicon is None:
         return _scan_separators(command, separators, shell_dialect, write_scan)
+    splits = lexicon.splits
     key = (command, shell_dialect, write_scan)
     if key not in splits:
         matched: list[str] = []
@@ -6039,13 +6048,14 @@ def _maintenance_shell_dialect(payload: dict[str, Any]) -> str:
             # Some executor schemas carry an unquoted binary path directly,
             # even when that path contains spaces. Match a known executable
             # suffix before falling back to ordinary command-line tokenizing.
-            for name, dialect in (
-                ("bash.exe", "bash"), ("bash", "bash"), ("sh.exe", "bash"), ("sh", "bash"),
-                ("powershell.exe", "powershell"), ("powershell", "powershell"),
-                ("pwsh.exe", "powershell"), ("pwsh", "powershell"),
-            ):
-                if re.match(rf"^.+[\\/]{re.escape(name)}(?=\s|$)", stripped, re.IGNORECASE):
-                    return dialect
+            if "/" in stripped or "\\" in stripped:
+                for name, dialect in (
+                    ("bash.exe", "bash"), ("bash", "bash"), ("sh.exe", "bash"), ("sh", "bash"),
+                    ("powershell.exe", "powershell"), ("powershell", "powershell"),
+                    ("pwsh.exe", "powershell"), ("pwsh", "powershell"),
+                ):
+                    if re.match(rf"^.+[\\/]{re.escape(name)}(?=\s|$)", stripped, re.IGNORECASE):
+                        return dialect
         basename = executable.replace("\\", "/").rsplit("/", 1)[-1].casefold()
         if basename in {"bash", "bash.exe", "sh", "sh.exe"}:
             return "bash"
@@ -6055,6 +6065,16 @@ def _maintenance_shell_dialect(payload: dict[str, Any]) -> str:
 
 
 def _unsupported_shell_command_prefixes(command: str, *, shell_dialect: str) -> list[str]:
+    lexicon = _hook_lexicon.get()
+    if lexicon is None:
+        return _scan_command_prefixes(command, shell_dialect)
+    key = (command, shell_dialect)
+    if key not in lexicon.prefixes:
+        lexicon.prefixes[key] = _scan_command_prefixes(command, shell_dialect)
+    return lexicon.prefixes[key].copy()
+
+
+def _scan_command_prefixes(command: str, shell_dialect: str) -> list[str]:
     """Extract visible calls using the active shell's quote and escape rules.
 
     This deny-only scan does not authorize shell syntax or resolve dynamic command
@@ -6442,6 +6462,16 @@ def _write_scan_words(segment: str) -> list[str]:
 
 
 def _segment_write_attempt(segment: str, *, broad: bool) -> bool:
+    lexicon = _hook_lexicon.get()
+    if lexicon is None:
+        return _scan_segment_write(segment, broad)
+    key = (segment, broad)
+    if key not in lexicon.writes:
+        lexicon.writes[key] = _scan_segment_write(segment, broad)
+    return lexicon.writes[key]
+
+
+def _scan_segment_write(segment: str, broad: bool) -> bool:
     words = _write_scan_words(segment)
     if not words:
         return False

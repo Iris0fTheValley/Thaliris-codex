@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -57,7 +58,37 @@ def test_hook_reuses_only_identical_lexical_scans_and_releases_on_error(tmp_path
         with pytest.raises(RuntimeError, match="fixture"):
             lifecycle.handle_hook(tmp_path, "PreToolUse", {})
         assert len(calls) == len(set(calls)) == 6
-        assert lifecycle._hook_splits.get() is None
+        assert lifecycle._hook_lexicon.get() is None
+
+
+def test_hook_scans_text_once_per_dialect_and_write_mode(tmp_path, monkeypatch):
+    command = "Get-Content report.txt | Select-Object -First 1"
+    prefixes = lifecycle._unsupported_shell_command_prefixes
+    write = lifecycle._segment_write_attempt
+    expected = {shell: prefixes(command, shell_dialect=shell) for shell in ("bash", "powershell")}
+    prefix_scan = Mock(wraps=lifecycle._scan_command_prefixes)
+    write_scan = Mock(wraps=lifecycle._scan_segment_write)
+    monkeypatch.setattr(lifecycle, "_scan_command_prefixes", prefix_scan)
+    monkeypatch.setattr(lifecycle, "_scan_segment_write", write_scan)
+
+    def dispatch(*args):
+        saved = lifecycle._hook_lexicon.get()
+        for _ in range(2):
+            for shell, original in expected.items():
+                parts = prefixes(command, shell_dialect=shell)
+                assert parts == original
+                parts.clear()
+            for broad in (False, True):
+                assert not write("Get-Content report.txt", broad=broad)
+                assert write("echo hello > report.txt", broad=broad)
+        return saved
+
+    monkeypatch.setattr(lifecycle, "_handle_hook", dispatch)
+    for n in (1, 2):
+        saved = lifecycle.handle_hook(tmp_path, "PreToolUse", {})
+        assert not saved.prefixes and not saved.writes
+        assert prefix_scan.call_count == n * 2
+        assert write_scan.call_count == n * 4
 
 
 def _route(root, request):

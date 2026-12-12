@@ -65,6 +65,11 @@ The initial manifest pins the sources and all four generated files. The launcher
 still disables writes. Leave these files in place. Added, missing or changed
 bytecode is runtime drift. Existing installations keep their original manifests.
 
+In 0.6.10 a hook scans identical command prefixes once per shell dialect and
+identical segments once per write-scan mode. The hook clears these results
+on exit, including errors. Repository selection, binary identity and permissions
+are still checked independently. No persistent cache or cleanup is needed.
+
 Preparation, executor/candidate selection and installation use the
 same final directory. Old owned manifests remain readable for diagnosis and
 ownership; a newly selected executor/candidate must have the setup location
@@ -447,6 +452,10 @@ prefix 与 package origin，并在生成维护 contract 前通过。0.6.7 起，
 0.6.9 版安装工具在创建运行包时预编译四个高频模块。首次生成清单时一并记录
 源码和四个经过哈希检查的字节码文件。启动后仍禁写字节码，无需手动清理。
 新增、缺失或修改任何字节码文件都会触发完整性检查。已有安装沿用原清单。
+
+0.6.10 在单次钩子调用内复用相同命令的解析结果。命令前缀按 Shell 方言区分，
+写入识别按扫描模式区分。正常返回和异常退出都会清空结果。仓库定位、程序身份
+和权限仍独立检查，无需维护磁盘缓存。
 
 准备、contract 的 executor/candidate 与最终安装绑定同一目录；旧授权 manifest
 仍可用于诊断与 ownership，新选择的 executor/candidate 必须有 setup 位置 anchor
