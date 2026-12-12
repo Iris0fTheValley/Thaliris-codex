@@ -2059,8 +2059,14 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     # silently claim its observations are durably associated.
     handoffs = {item["id"]: item for item in continuity.get("handoffs", [])}
     unassociated = []
+    pending_stop = 0
     try:
         ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
+        if state.get("status") == "ACTIVE":
+            pending_stop = max((child["stop_observed"] for child in ledger["children"]
+                if isinstance(child, dict) and child.get("depth") == 1 and child.get("managed") is True
+                and type(child.get("stop_observed")) is int and child.get("management_disposition") != _DISPOSED
+                and not child.get("native_status_conflict") and not _native_execution_terminal(child)), default=0)
         unassociated = [{"handoff_id": item["handoff_id"], "role": item["role"],
                         "parent_handoff_id": item["root_handoff_id"] if item.get("depth") == 2 else None}
                        for item in ledger["children"]
@@ -2089,10 +2095,16 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     except (OSError, ValueError):
         packet["inbox_pending"] = {"status": "UNKNOWN"}
     first_screen = recovery_context.recovery_first_screen(root, state) if compact else ""
-    changed = recovery_context.delivery_delta(root, state, session_hash, packet, lines, reset=compact)
-    actionable = (unassociated or packet.get("unassociated_handoffs_status") == "UNKNOWN" or packet.get("inbox_pending")
+    changed = recovery_context.delivery_delta(root, state, session_hash, packet, lines, reset=compact,
+                                              pending_stop=pending_stop)
+    refresh = packet.pop("refresh_revision", False)
+    actionable = (packet.get("native_completion") or unassociated
+                  or packet.get("unassociated_handoffs_status") == "UNKNOWN" or packet.get("inbox_pending")
                   or packet["unincorporated_total"] or packet["unresolved_judgments_total"]
                   or packet["latest_judgments_total"] or _lines_actionable(lines))
+    if refresh and not first_screen and not actionable:
+        return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
+            f"Current task revision {state['revision']} (next --base-revision)."}})
     if not first_screen and (not changed or not actionable):
         return ""
     packet.update(lines)

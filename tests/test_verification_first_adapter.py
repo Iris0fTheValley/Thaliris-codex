@@ -401,7 +401,13 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
 
     # A repeated Stop, and the same text arriving again as a native result, change nothing.
     assert lifecycle._record_subagent_stop(root, _stop(child, message)) is False
-    _list_agents(root, ("claims-implementer", {"completed": message}))
+    event = _event(tool_name="Bash", tool_response="ok")
+    _, packet = _packet(lifecycle._controller_evidence_context(root, event))
+    assert "list_agents once" in packet["native_completion"]
+    assert not lifecycle.native_execution_diagnostic(root)["closed"]
+    assert not lifecycle._controller_evidence_context(root, event)
+    assert "native_completion" not in _list_agents(root, ("claims-implementer", {"completed": message}))
+    assert lifecycle.native_execution_diagnostic(root)["closed"]
     after = _state(root)
     assert len(after["evidence_continuity"]["observations"]) == 2
     assert _handoff(root, handoff)["claims"] == marker
@@ -489,6 +495,26 @@ def test_an_ingest_or_write_failure_degrades_to_a_diagnostic_and_keeps_the_stop(
 
 
 # --- terminal reconciliation and usage ------------------------------------------------------------
+
+def test_stops_batch_one_snapshot_and_surface_its_revision(evidence_task, capsys):
+    root, task_id = evidence_task
+    _register(root, task_id, capsys, {"id": "R1", "workchain_ref": "opaque-1"})
+    event = _event(tool_name="Bash", tool_response="ok")
+    children = [_spawn(root, "investigator", name, marker=_selected_message("C1"))[0]
+                for name in ("first", "second")]
+    message = "Final.\n\n```thaliris-claims\nnone\n```\n"
+    for child in children:
+        assert lifecycle._record_subagent_stop(root, _stop(child, message))
+    hint = lifecycle._controller_evidence_context(root, event)
+    assert hint.count("list_agents once") == 1
+    assert not lifecycle._controller_evidence_context(root, event, compact=False)
+    revision = _revision(root)
+    result = _list_agents(root, ("first", {"completed": message}), ("second", {"completed": message}))
+    assert _revision(root) == revision + 1
+    assert f"Current task revision {revision + 1}" in result
+    assert not lifecycle._controller_evidence_context(root, event)
+    assert codex_adapter.task_close(root, revision + 1)["status"] == "DONE"
+
 
 def test_terminal_completed_text_with_a_claim_block_is_ingested_best_effort(typed_task):
     root, task_id = typed_task
@@ -847,7 +873,7 @@ def test_released_predecessor_profiles_still_upgrade_only_with_exact_bytes_and_f
 def test_adapter_and_core_versions_are_paired():
     import thaliris
     import thaliris_codex
-    assert thaliris_codex.__version__ == "0.6.5"
+    assert thaliris_codex.__version__ == "0.6.6"
     project = tomllib.loads((REPOSITORY / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"] == "0.6.5" and project["dependencies"] == ["thaliris>=0.6.4,<0.7"]
+    assert project["version"] == "0.6.6" and project["dependencies"] == ["thaliris>=0.6.4,<0.7"]
     assert thaliris.__version__ == "0.6.4"

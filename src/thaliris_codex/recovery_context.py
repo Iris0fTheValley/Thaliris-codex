@@ -77,7 +77,8 @@ def _truncated_delivery(field: str, item: dict, budget: int) -> dict | None:
     return shaped(low)
 
 
-def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lines: dict, *, reset: bool) -> bool:
+def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lines: dict, *, reset: bool,
+                   pending_stop: int = 0) -> bool:
     """Select changed entries and save the exact content cursor for this task/session.
 
     This marker has no authority or acceptance significance. The caller owns the
@@ -103,6 +104,20 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
     except (OSError, ValueError):
         packet["cursor_status"] = "UNKNOWN"
     seen = {}
+    # Stop sequence is monotonic within this task. A single native snapshot
+    # covers a batch. Unrelated evidence changes must not ask for it again.
+    last_stop = previous.get("stop_sequence", 0)
+    if type(last_stop) is not int:
+        last_stop = 0
+    if pending_stop > last_stop:
+        packet["native_completion"] = (
+            "SubagentStop lacks terminal proof. Before task-close, use list_agents once for all pending "
+            "direct children unless already confirmed. Use the latest task revision. Never poll.")
+    if pending_stop:
+        seen["stop_sequence"] = max(pending_stop, last_stop)
+    elif last_stop and state.get("status") == "ACTIVE":
+        # Recording usage can advance the revision without changing any claim.
+        packet["refresh_revision"] = True
     remaining = 3200
     omitted = {}
     selected = {field: [] for field in by_collection}

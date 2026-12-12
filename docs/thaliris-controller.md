@@ -16,7 +16,7 @@ Live Host maintenance needs separate approval.
 ## Route the work
 
 Controller owns global acceptance and routing. In delegated (default) the selected child
-owns local investigation, implementation and verification. Limit reads to precise spot-checks.
+owns local investigation, implementation and verification. Use precise spot-checks.
 Controller-direct/adaptive allow execution and delegation. Single-agent forbids children.
 Use fresh context for `thaliris-<role>` (`fork_turns="none"` or
 `fork_context=false`). Respect frozen constraints. Astra, including defaults, needs
@@ -45,7 +45,7 @@ and the smallest meaningful check.
 Verify each criterion as a falsifiable claim on the current candidate. Account for
 every requested deliverable, adverse evidence and UNKNOWNs. Escalate blockers with
 the exact rule or error. Checks and native completion never grant acceptance.
-Resolve execution risk before `task-close` (see `--section completion`).
+Resolve execution risk before `task-close`. FINAL alone? Check `list_agents` once.
 
 ## Guidance delivery and retrieval
 
@@ -1011,6 +1011,12 @@ Do not infer current Host wake capabilities from source instructions or another
 Host version. Unsupported or unconfirmed wake capabilities remain UNKNOWN; use
 an applicable timed stage check within the real tool limit. Actual user interruption,
 recovery and urgent decisions take precedence over recommended windows.
+
+A direct child's FINAL may arrive while the Controller is working. SubagentStop
+can record claims before native completion is known. If proof is still missing,
+one `list_agents` snapshot covers all stopped direct children. Use the resulting
+task revision for the next write. Skip this step for already confirmed results.
+The reminder is advisory and grants no authority.
 
 When a meaningful wake occurs,
 use the available status capability once: a wake-only V2 `wait_agent` does not prove

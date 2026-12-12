@@ -18,7 +18,7 @@ from thaliris_codex import runtime_setup, runtime_identity, host_maintenance, ho
 def source_wheel(tmp_path, name, package, *, entry=False, legacy_cli=False, version=None):
     """Pack current test source as a disposable fixture, not a release artifact."""
     if version is None:
-        version = {"thaliris": "0.6.4", "thaliris_codex": "0.6.5"}.get(name, "0.6.3")
+        version = {"thaliris": "0.6.4", "thaliris_codex": "0.6.6"}.get(name, "0.6.3")
     path = tmp_path / f"{name}-{version}-py3-none-any.whl"
     info = f"{name}-{version}.dist-info"
     with zipfile.ZipFile(path, "w") as wheel:
