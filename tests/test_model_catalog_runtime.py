@@ -111,7 +111,8 @@ def test_installed_codex_emits_patched_catalog_and_role_instructions_to_mock_res
     names = {filename[:-5] for filename in runtime_module.roles.agent_profiles()} | {"default", "explorer", "worker"}
     assert set(evidence["profile_matrix"]) == set(evidence["baseline_profile_matrix"]) == names
     for name in names:
-        assert sum(evidence["baseline_profile_matrix"][name]["wait_policy_counts"].values()) > 0
+        baseline = evidence["baseline_profile_matrix"][name]
+        assert (sum(baseline["wait_policy_counts"].values()) == 0) == (baseline["model"] == "gpt-6.3-astra")
         assert sum(evidence["profile_matrix"][name]["wait_policy_counts"].values()) == 0
     assert sum(evidence["baseline_base_routes"]["fallback"]["wait_policy_counts"].values()) > 0
     assert sum(evidence["base_routes"]["fallback"]["wait_policy_counts"].values()) == 0

@@ -1,4 +1,4 @@
-"""The 6.2 model generation: routing defaults, the Astra family guard and the 0.170.0 catalog."""
+"""Astra routing defaults, family restrictions and compatibility with the 6.2 catalog."""
 from __future__ import annotations
 
 import json
@@ -12,30 +12,31 @@ from tests.test_nested_scanner import active, finish, identity, native_return, s
 from tests.test_upgrade_continuity import _install_profiles, constrained, luna_spawn  # noqa: F401
 from tests.test_preadmission_role_routing import project  # noqa: F401
 
-SOL_ROLES = ("reviewer", "focused-implementer", "reasoning-specialist")
+HIGH_ROLES = ("reviewer", "focused-implementer", "reasoning-specialist")
 LUNA_ROLES = ("investigator", "implementer", "curator", "verifier")
 
 
-def test_sol_roles_default_to_6_2_sol_and_luna_roles_are_unchanged():
-    for role in SOL_ROLES:
-        assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6.2-sol", "high")
+def test_high_roles_default_to_6_3_astra_and_luna_roles_are_unchanged():
+    for role in HIGH_ROLES:
+        assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6.3-astra", "high")
     for role in LUNA_ROLES:
         assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6-luna", "max")
     routing = controller_instructions.render(section="routing")
-    assert "at least `gpt-6.2-sol` at `high`" in routing
-    assert "gpt-6.1-sol" not in routing
+    assert "at least `gpt-6.3-astra` at `high`" in routing
+    assert "gpt-6.2-sol" not in routing
+    assert "when the Hook would supply Astra for an omitted model" in routing
 
 
-def test_astra_profiles_default_to_6_2_astra_and_stay_controller_only():
+def test_astra_profiles_default_to_6_3_astra_and_stay_controller_only():
     for role in ("focused-implementer", "reasoning-specialist"):
-        assert roles.agent_profiles()[f"thaliris-{role}-astra-medium.toml"] == ("gpt-6.2-astra", "medium", role)
-        assert roles.agent_profiles()[f"thaliris-{role}-xhigh.toml"] == ("gpt-6.2-astra", "xhigh", role)
+        assert roles.agent_profiles()[f"thaliris-{role}-astra-medium.toml"] == ("gpt-6.3-astra", "medium", role)
+        assert roles.agent_profiles()[f"thaliris-{role}-xhigh.toml"] == ("gpt-6.3-astra", "xhigh", role)
     registry = roles.render_registry_document().decode()
-    assert "`gpt-6.2-astra`, `medium`" in registry and "`gpt-6.2-astra`, `xhigh`" in registry
+    assert "`gpt-6.3-astra`, `medium`" in registry and "`gpt-6.3-astra`, `xhigh`" in registry
     assert "gpt-6-astra" not in registry
 
 
-@pytest.mark.parametrize("model", ["gpt-6-astra", "gpt-6.2-astra", "gpt-7-astra", "gpt-7.1-astra"])
+@pytest.mark.parametrize("model", ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-7-astra", "gpt-7.1-astra"])
 def test_astra_family_is_matched_by_meaning_not_literal(model):
     assert roles.is_astra_model(model)
 
@@ -46,7 +47,7 @@ def test_non_astra_models_are_not_astra(model):
     assert not roles.is_astra_model(model)
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-7-astra"])
+@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.3-astra", "gpt-7-astra"])
 def test_nested_child_cannot_choose_any_astra_release(active, model):
     parent = start(active)
     denied = lifecycle.handle_hook(active, "PreToolUse", spawn(parent, model=model, reasoning_effort="xhigh"))
@@ -60,7 +61,7 @@ def test_nested_child_may_still_choose_6_2_sol(active):
     assert state(active)["pending_authorized_spawn"]["parent_agent_id_hash"] == lifecycle._identity_hash(parent["agent_id"])
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-7-astra"])
+@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.3-astra", "gpt-7-astra"])
 def test_role_session_spawn_with_any_astra_release_is_refused(project, model):
     root, _home = project
     denied = lifecycle._child_pre_tool_output(root, {
@@ -69,10 +70,11 @@ def test_role_session_spawn_with_any_astra_release_is_refused(project, model):
     assert "explicit Astra selection is Controller-only" in denied
 
 
-def test_ordinary_spawn_routes_to_6_2_sol(active):
-    request = spawn(role="reviewer", use_route_defaults=False)
+@pytest.mark.parametrize("role", HIGH_ROLES)
+def test_ordinary_spawn_routes_to_6_3_astra(active, role):
+    request = spawn(role=role, use_route_defaults=False)
     output = json.loads(lifecycle.handle_hook(active, "PreToolUse", request))["hookSpecificOutput"]
-    assert (output["updatedInput"]["model"], output["updatedInput"]["reasoning_effort"]) == ("gpt-6.2-sol", "high")
+    assert (output["updatedInput"]["model"], output["updatedInput"]["reasoning_effort"]) == ("gpt-6.3-astra", "high")
 
 
 @pytest.mark.parametrize("source", ["bundled", "online"])
@@ -104,17 +106,51 @@ def test_6_2_models_are_in_both_known_rosters_and_change_the_reuse_contract():
         assert catalog._KNOWN_TARGET_CONTEXT[slug] == (catalog._MULTILINE_PREVIOUS, catalog._NEXT)
 
 
-# --- continuity: ACTIVE tasks started before 6.2 ---------------------------
+@pytest.mark.parametrize("source", ["online", "bundled"])
+def test_6_3_astra_preserves_its_target_free_instructions_and_rejects_drift(source):
+    value = json.loads(catalog_0170(source))
+    template = "## Intermediate commentary\n\nDuring ongoing work, aim to send a brief commentary update roughly every 60 seconds.\n"
+    astra = {"slug": "gpt-6.3-astra", "multi_agent_version": "v2",
+             "model_messages": {"instructions_template": template}, "base_instructions": template}
+    value["models"].insert(0, astra)
+    patched, result = catalog.patch_catalog(json.dumps(value).encode(), source=source)
+    assert result["status"] == "COMPATIBLE" and result["patched_templates"] > 0
+    assert json.loads(patched)["models"][0] == astra
+    for field, key in ((astra["model_messages"], "instructions_template"), (astra, "base_instructions")):
+        field[key] = template + catalog.TARGET
+        patched, result = catalog.patch_catalog(json.dumps(value).encode(), source=source)
+        assert patched is None and result["status"] == "KNOWN_ABSENT_MODEL_CHANGED"
+        field[key] = template
 
-def test_active_task_child_routed_with_6_1_sol_finishes_after_the_default_change(active):
-    child = start(active, "reviewer")
+
+def test_6_2_registry_and_profile_ownership_is_filename_bound():
+    # Immutable Git blobs at 13cc11a, independent of subsequent prompt changes.
+    assert "83d4c033e5340cb6000d5fd3a52a1e9d5f5862be7010c4c8fe39932093615238" in codex_adapter._KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES
+    expected = {
+        "thaliris-reasoning-specialist-astra-medium.toml": "74e2da41a8d5c0590ad10913317adbdd801d56fcf69a48cba98bd6cce1a58006",
+        "thaliris-reasoning-specialist-xhigh.toml": "54cd19d4f834cb48fb92148184c59fa37bd7ebfdc07a27e85c8d7b2f0f3c820d",
+        "thaliris-focused-implementer-astra-medium.toml": "50b608870130a7b9ad58feab310f0946eea9e245d6e0c716d81d14b87290b174",
+        "thaliris-focused-implementer-xhigh.toml": "6222990f7ede58685d90b691cd64214e45bf0e5d564b8c8e74f6aaaa13e17d40",
+    }
+    for name, digest in expected.items():
+        assert {n for n, hashes in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+                if digest in hashes} == {name}
+
+
+# --- continuity: ACTIVE tasks started before 6.3 ---------------------------
+
+@pytest.mark.parametrize("model", ["gpt-6.1-sol", "gpt-6.2-sol"])
+def test_active_task_child_routed_with_sol_finishes_after_the_default_change(active, model, monkeypatch):
+    with monkeypatch.context() as predecessor:
+        predecessor.setitem(roles.ROLE_MODEL_ROUTING_DEFAULTS, "reviewer", (model, "high"))
+        child = start(active, "reviewer")
     assert state(active)["children"][0]["handoff_bound"] is True
     finish(active, child)
     assert lifecycle.native_execution_closed(active)
     assert codex_adapter.task_close(active, core.task_show(active)["state"]["revision"])["status"] == "DONE"
 
 
-def test_constrained_task_with_gpt_6_astra_profiles_continues_after_6_2_render(constrained, monkeypatch):
+def test_constrained_task_with_gpt_6_astra_profiles_continues_after_6_3_render(constrained, monkeypatch):
     root, home = constrained
     # Simulate the predecessor release: its Astra profiles were rendered with gpt-6-astra.
     with monkeypatch.context() as predecessor:
@@ -124,9 +160,9 @@ def test_constrained_task_with_gpt_6_astra_profiles_continues_after_6_2_render(c
     assert b'model = "gpt-6-astra"' in astra.read_bytes()
     assert task_authority.check(root)["contract"]["execution_constraint"] == "luna-only"
     assert lifecycle.handle_hook(root, "PreToolUse", luna_spawn()) == ""
-    # The current release re-renders the profiles with gpt-6.2-astra.
+    # The current release re-renders the profiles with gpt-6.3-astra.
     _install_profiles(home, "luna-only")
-    assert b'model = "gpt-6.2-astra"' in astra.read_bytes()
+    assert b'model = "gpt-6.3-astra"' in astra.read_bytes()
     assert task_authority.check(root)["contract"]["execution_constraint"] == "luna-only"
     child = dict(session_id="root-session", turn_id="child-turn", agent_id="child",
                  agent_type=roles.get_codex_binding("implementer").native_profile, model="gpt-6-luna")
@@ -146,4 +182,4 @@ def test_receipt_owns_gpt_6_astra_profiles_and_upgrades_them(tmp_path, monkeypat
     assert b'model = "gpt-6-astra"' in written
     assert codex_adapter._agent_profile_state(written, profile.name, home=home) == "legacy"
     assert authorized_host_install(tmp_path, pinned_test_thaliris)["ok"]
-    assert b'model = "gpt-6.2-astra"' in profile.read_bytes()
+    assert b'model = "gpt-6.3-astra"' in profile.read_bytes()

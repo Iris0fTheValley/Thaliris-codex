@@ -6,173 +6,82 @@ and one selected procedure with `controller-instructions --section <name>`.
 
 ## Start and select the task
 
-The owning Controller runs `<installed pinned runner> --root <repo> codex-bootstrap` directly once for
-substantive project changes, unless the human opts out. Read the complete first
-`controller_guidance` slice and follow `controller_guidance_next_command` and each
-`next_command` until `next_offset` is null. Reuse the digest within the same active context
-only after checking contiguous offsets, matching digests and lengths and the verbatim
-BEGIN/END frame. Recover a clipped continuation with its exact command. Restart clipped
-bootstrap or a changed render with `<installed pinned runner> controller-instructions --resident --offset 0`.
-Use `<installed pinned runner> controller-instructions` for the procedure index or add `--section NAME`
-to retrieve details, including recovery and Host maintenance. A guidance digest only
-deduplicates delivery.
-
-On `READY` (or legacy `DEFINITION_READY_ACTOR_UNKNOWN`), prepare a separate UTF-8 JSON
-authority contract with the actual human instruction, boundary, invariants and acceptance.
-Use the human's execution mode, defaulting to `delegated`. Adaptive can record omitted
-boundary and invariants as `unspecified` and select repo-relative `write_surface` globs.
-Then issue one standalone call:
-`<installed pinned runner> --root '<repo>' --session-id '<current-native-session-id>' task-start '<goal>' --authority-contract '<absolute-file-path>'`.
-Retain the returned Task ID. Select it with global `--task-id <id>` or the explicitly
-associated current session. A stale or separately ACTIVE task grants no authority.
-Explicit existing non-Git directories support admission and execution. Git evidence
-stays UNKNOWN until Git exists. Create Git metadata only within the requested scope.
-
-Authority is persistent Controller-asserted actual human intent. Native tree position,
-session/PID/environment, missing actor fields and guidance receipt confer no authority.
-Known child, readonly, abandoned and fenced actors cannot establish or rewrite it.
-Preserve isolation, readonly, security and user-owned bytes in every mode. An actual
-superior human decision governs changes to goal, scope, acceptance, mode, unfencing
-and security baseline. Live Host maintenance requires separate human authority and
-native activation evidence. Use the exact diagnostic to select recovery. Keep ordinary
-authorized work moving when the failed boundary affects only managed control.
+On READY, run the pinned runner standalone with
+`--root <repo> --session-id <session> task-start <goal> --authority-contract <absolute-file>`.
+Use UTF-8 JSON with human_instruction, boundary, invariants, acceptance, execution_mode.
+Keep the Task ID. See `controller-instructions --section startup`.
+Scope changes require human approval. Preserve readonly, isolation and user bytes.
+Live Host maintenance needs separate approval.
 
 ## Route the work
 
-Controller owns the full goal, constraints, global acceptance and routing. In delegated
-mode the selected child owns its local investigation, implementation and verification.
-Controller direct reads are precise spot-checks for an immediate decision. Leave broad
-searches, tests, diff review and runtime probing in that Workstream. In
-`controller-direct` the Controller may execute and use fresh auxiliary roles.
-`single-agent` permits ordinary execution without children. `adaptive` permits both
-with non-blocking advisories. Use the selected mode and its admitted boundaries.
-
-| Role | Select for | Default native model/effort |
-| --- | --- | --- |
-| Investigator | Selected factual discovery, including nested Scanner work | gpt-6-luna/max |
-| Curator | Selected durable knowledge and INDEX reconciliation | gpt-6-luna/max |
-| Reasoning Specialist | Independent challenge to the decision basis | gpt-6.2-sol/high |
-| Implementer | Stable direction and deterministic convergence | gpt-6-luna/max |
-| Focused Implementer | Coupled invariants and sustained reasoning/implementation | gpt-6.2-sol/high |
-| Verifier | Optional read-only compatibility and readiness checks | gpt-6-luna/max |
-| Reviewer | Optional independent read-only candidate challenge | gpt-6.2-sol/high |
-
-Use the exact registered `thaliris-<role>` agent type with fresh isolation
-(`fork_turns="none"` or legacy `fork_context=false`). Controller owns semantic
-routing. Hook defaults fill omitted model/effort; ordinary generated profiles
-remain model-free. Nested Scanner means a fresh Investigator selected only by
-an Implementer, Focused Implementer or Reviewer for independent uncovered discovery.
-Choose by work shape. Use Focused Implementer for coupled invariants and substantive
-frontend work, at least `gpt-6.2-sol` at `high` for substantive frontend work, even
-when few lines change. Explicit current-task user authorization is required for
-Astra, including fixed exceptional profiles. Maintain frozen execution constraints;
-route an actual conflict for a human decision. Capacity can change sequencing.
+Controller owns global acceptance and routing. In delegated (default), the selected
+child owns local investigation, implementation and verification. Controller reads
+are precise spot-checks. Both controller-direct and adaptive allow execution
+and delegation. Single-agent forbids children.
+Use fresh context for `thaliris-<role>` (`fork_turns="none"` or
+`fork_context=false`). Respect frozen constraints. Astra, including defaults, needs
+explicit current-task user approval. Use Focused Implementer for coupled work
+and substantive frontend (minimum gpt-6.3-astra high). See `--section routing`.
 
 ## Hand off and retain evidence
 
-Send a decision-complete local assignment with goal, acceptance, ownership boundary,
-hard invariants, selected decisions, facts and exact source pointers, known contradictions
-and UNKNOWNs, candidate, requirement refs and any declared check IDs. Exclude the
-unselected working set and parent conversation. Choose the minimum useful role and use
-fresh context. Supplemental facts can clarify the same assignment while active. After
-FINAL choose a fresh child for new work. Children return selected evidence and remaining
-work. Controller retains product acceptance and successor selection.
-
-Use `task-evidence-register` with the current revision and `next_dispatch` for exact
-role/profile, candidate and opaque requirement refs before that spawn, including a
-named fulfillment request/case when relevant. Use the readable marker when appropriate.
-The adapter binds actor, handoff, workchain and selected provenance. Record
-decision-changing evidence with exact source refs. Controller uses `task-judge` to
-reassess each affected requirement on this candidate. Acknowledgement or reading is
-insufficient. Keep prior observations and judgments as history. For exact payloads,
-claims, source attribution, ID lengths, inline JSON transport and revision-conflict
-recovery, retrieve `--section routing` or `--section handoff`.
-
-Classify compiled requirements and declare their small meaningful checks with
-`task-check`; preserve genuinely judgment-only requirements. Use `task-verify --check ID`
-from the bound actor (or explicit `--role ROLE`). Respect `VERIFICATION_WITHHELD`
-and record any authorized override reason through the exact gate. Checks supply
-evidence. Typed `thaliris-claims` index child results, and direct FINAL reports establish
-the local account.
-
-After compaction read the Fulfillment Index for named one-time requests before dispatch,
-then continue the separate ACTIVE goal. Use `task-fulfillment-list` by stable request/case.
-Preserve a satisfied disposition unless an evidenced reopening applies. Read changed
-evidence from the bounded Hook cursor; use `task-status --view full` or `task-get` for
-older evidence. Read `--section task-recovery` for disposition, raw Inbox receipts and
-capacity continuation with `task-fulfillment` and `task-recovery`.
+Before spawn, bind `next_dispatch` role, candidate and requirement refs via `task-evidence-register`.
+Send local goal, boundary, invariants, acceptance, selected decisions, exact source
+pointers, conflicts, unknowns and check IDs. Exclude the unselected working set.
+After compaction read the Fulfillment Index before dispatch.
+Declare compiled requirements' checks with `task-check`. Preserve
+judgment-only requirements. Run `task-verify --check ID`. Respect VERIFICATION_WITHHELD.
+Use FINAL and `thaliris-claims` as evidence. Reassess affected requirements with
+`task-judge` against this candidate.
 
 ## Decide completion
 
-For GPT-6, GPT-6.1 and GPT-6.2 alike, ordinary local diagnosis, reversible repair and
-rerunning the smallest meaningful check are authorized within the selected role and scope.
-Use the evidence to fix in-scope failures and keep working while acceptance is unmet
-and a permitted step can advance it. Use canonical sources and their sync path.
-Escalate a true blocker with the exact rule or error, supporting evidence and the
-decision or dependency required. Work volume, tools used and elapsed time are
-method choices. Obtain explicit authority for a changed contract or an irreversible
-destructive action.
-
 Finish independent work first. For a needed unfinished direct child, use one supported long native wait; never poll or sleep. Check exact status once after wake-only delivery; consume proved completion once, keeping absent proof UNKNOWN. Reassess timeouts. Observe owned processes with their tools; use the pinned runner's execution-wait --tool-source helper to observe owned long shell commands.
 
-Observe owned tests, builds, CI and processes with their tool's actual wait. For your
-own long, finite noninteractive observation use
-`<installed pinned runner> execution-wait --tool-source`. Treat a yielded functions.exec cell as a Host
-boundary: resume only that cell with functions.wait. Distinguish timeouts, interruption
-and tool errors from completion. Use delivered FINAL for semantic judgment while
-preserving a separate UNKNOWN about execution when native proof is unavailable.
-
-Before calling the product complete, state each criterion as a falsifiable claim about
-the current candidate, cite the result that verifies it and account for every requested
-deliverable. Record supporting, adverse and missing evidence separately. If a required
-criterion fails or remains UNKNOWN, continue authorized repair or verification when it
-can change the result. Otherwise state exactly what remains unresolved and why. Child
-test PASS, Reviewer READY, native Completed and mechanical DONE establish distinct
-facts. Controller decides product acceptance. Optional independent review or compatibility
-verification earns its place through decision value. Use `task-close` only with the
-supported active-task revision and resolved execution risk. For status variants, evidence
-limits and exact closure conditions, retrieve `--section completion`.
-
+Continue authorized repair while useful, including ordinary local diagnosis,
+reversible repair and rerunning the smallest meaningful check.
+Verify each criterion as a falsifiable claim on the current candidate. Account for
+every requested deliverable, adverse evidence and UNKNOWNs. Escalate blockers with
+the exact rule or error. Checks and native completion never grant acceptance.
+Resolve execution risk before `task-close` (see `--section completion`).
 
 ## Guidance delivery and retrieval
 
-Bootstrap places status diagnostics first and starts resident delivery in
-`controller_guidance`. When more remains, `controller_guidance_delivery` is
-`INCLUDED_INCOMPLETE` and `controller_guidance_next_command` retrieves the next
-chunk. Each default chunk's content uses at most 2880 UTF-8 bytes after JSON
-escaping, excluding the surrounding quotes. Follow the returned commands in order,
-with their `--expected-sha256` pins, until `next_offset` is null. Each response
-must arrive complete. Read every content value verbatim. Recover a clipped
-continuation by repeating its exact retrieval command. Restart at offset zero
-with `<installed pinned runner> controller-instructions --resident --offset 0` when the initial
-response is clipped or a continuation reports a changed digest.
+Bootstrap puts status diagnostics first. Read `controller_guidance` in full.
+`INCLUDED` normally carries the whole BEGIN/END frame in that response.
+The adapter checks the body and frame digests, byte lengths and offsets before
+emission. It cannot see downstream clipping or establish semantic reading.
+Clipping or keyword filtering invalidates receipt even if the exact END marker
+survives. Recover with `<installed pinned runner> controller-instructions --resident` without
+repeating bootstrap.
 
-Verify contiguous offsets in Unicode code points, starting at zero.
-Each `offset` equals the previous `end_offset`, and the difference between
-`end_offset` and `offset` equals the decoded content's code-point count.
-Compare both digests and all lengths across the chain. Concatenate the exact
-content with no inserted separators and verify `delivery_sha256`,
-`delivery_utf8_bytes`, `delivery_code_points`, BEGIN and the exact END marker.
-Clipping or keyword filtering invalidates receipt even when END remains visible.
-Each chunk reports `complete_acknowledgement:false`. Byte completeness alone
-cannot establish semantic reading.
+If the output channel needs smaller slices, use
+`<installed pinned runner> controller-instructions --resident --offset 0 --limit 1024`.
+For an oversized render (`INCLUDED_INCOMPLETE`), read the first slice and follow
+`controller_guidance_next_command`, then each returned `next_command` in order.
+Repeat a clipped slice using its exact command. Restart with
+`<installed pinned runner> controller-instructions --resident --offset 0` on a changed render.
+Continuation commands pin `--expected-sha256` and carry Unicode code-point
+offsets. Default content fits 2880 JSON-escaped UTF-8 bytes excluding quotes.
+An explicit limit counts code points. Clients can check contiguous offsets,
+consistent metadata and the exact reassembled frame with
+`controller_instructions.verify_resident_chunks`.
 
-The current digest suppresses duplicate guidance only when explicitly passed as
-`--controller-guidance-sha256 <digest>`. Reuse it after complete delivery in the
-same active context. Omit it in a fresh child or new session, after clipping,
-or when guidance changed. The digest grants no authority.
-`<installed pinned runner> controller-instructions --resident` still retrieves the explicit
-full framed copy in one response. Verify its complete frame, canonical-body
-digest and byte count. Retrieve an exact section for missing context.
-Repository docs are rendered from this resource. Assigned children follow their selected handoff and role; they
-may retrieve other rules on demand within their authority. Retrieval grants no authority.
+Byte completeness grants no authority. Every chunk reports
+`complete_acknowledgement:false`. Only after reading a complete, unfiltered
+copy in this active context may another workspace bootstrap use
+`--controller-guidance-sha256 <digest>` to suppress duplicates. Omit it if
+uncertain, after clipping, in a new session or a fresh child.
+Retrieve missing details with `<installed pinned runner> controller-instructions --section <name>`.
+Assigned children follow their selected handoff and role within existing authority.
 
 ## Startup and admission
 
 For substantive file-changing project work, including README-only changes,
 configuration changes and new project creation, unless the human opts out, the owning
 Controller runs `<installed pinned runner> --root <repo> codex-bootstrap` directly once. Read the
-bounded first guidance slice and follow each continuation command, unless a
+resident guidance (see Guidance delivery and retrieval), unless a
 complete copy is already present in the same context and its exact digest was
 supplied. Chatting and read-only work needs
 no project bootstrap. Explicit existing project directories without Git metadata
@@ -407,6 +316,15 @@ successor, Reviewer, closing handoff or fixed pipeline.
 The Controller is the sole task-specific semantic router. Core records identities,
 revisions, hashes, provenance and observations; models decide meaning and completion.
 Native Completed proves execution closure, never child-result meaning or quality.
+For GPT-6, GPT-6.1, GPT-6.2 and GPT-6.3 alike, ordinary local diagnosis, reversible repair and
+rerunning the smallest meaningful check are authorized within the selected role and scope.
+Use the evidence to fix in-scope failures and keep working while acceptance is unmet
+and a permitted step can advance it. Use canonical sources and their sync path.
+Escalate a true blocker with the exact rule or error, supporting evidence and the
+decision or dependency required. Work volume, tools used and elapsed time are
+method choices. Obtain explicit authority for a changed contract or an irreversible
+destructive action.
+
 Controller integrates the original user objective, accepted criteria and all
 available evidence to decide whether the candidate meets the requested product
 behavior. Executors implement and verify their assigned work, then report the
@@ -441,11 +359,11 @@ Choose the minimum necessary fresh role for the Workstream's work shape:
 | --- | --- | --- |
 | Investigator | Selected factual discovery, including nested Scanner work | gpt-6-luna/max |
 | Curator | Selected durable knowledge and INDEX reconciliation | gpt-6-luna/max |
-| Reasoning Specialist | Independent challenge to the decision basis | gpt-6.2-sol/high |
+| Reasoning Specialist | Independent challenge to the decision basis | gpt-6.3-astra/high |
 | Implementer | Stable direction and deterministic convergence | gpt-6-luna/max |
-| Focused Implementer | Coupled invariants and sustained reasoning/implementation | gpt-6.2-sol/high |
+| Focused Implementer | Coupled invariants and sustained reasoning/implementation | gpt-6.3-astra/high |
 | Verifier | Optional read-only compatibility and readiness checks | gpt-6-luna/max |
-| Reviewer | Optional independent read-only candidate challenge | gpt-6.2-sol/high |
+| Reviewer | Optional independent read-only candidate challenge | gpt-6.3-astra/high |
 
 For every Thaliris auxiliary task, including preparation and discovery before the
 main Workstream, select an exact registered Thaliris `agent_type`. Generic native
@@ -491,20 +409,22 @@ those same semantic roles. Stable direction and deterministic convergence use
 ordinary Implementer; coupled invariants requiring sustained reasoning use Focused
 Implementer. Choose one profile per Workstream, not a ladder or size threshold.
 Substantive frontend work uses a stronger minimum: select a fresh, isolated Focused
-Implementer with at least `gpt-6.2-sol` at `high`. This includes new UI or layout,
+Implementer with at least `gpt-6.3-astra` at `high`. This includes new UI or layout,
 component architecture, responsive behavior, interaction, animation, creative SVG
 work and nontrivial visual design, even when only a few files or little code change.
 Only genuinely trivial, fully specified text/color edits or equivalent mechanical
 edits, all of which require no design or behavior decisions, may use a light profile.
 Route by the described work and decisions, not keyword, file-count or code-length
-heuristics. Any higher model selection still requires the existing current-task Astra authorization;
-fresh isolation and selected execution constraints remain in force. If a frozen
+heuristics. The minimum requires current-task Astra authorization. Preserve
+fresh isolation and selected execution constraints. If a frozen
 constraint prevents the stated minimum, report the conflict for a Controller/human
 decision instead of silently downgrading. Generated role profiles remain model-free.
 Capacity pressure may defer or resequence work; it never lowers this minimum, bypasses
 Astra opt-in or changes frozen constraints.
-Any Astra selection requires current-task user authorization before spawn. Static
-Astra medium/xhigh compatibility profiles retain their fixed bindings (`gpt-6.2-astra`);
+Any Astra selection requires current-task user authorization before spawn, including
+when the Hook would supply Astra for an omitted model. Without authorization,
+explicitly select a permitted model that meets the task minimum or report the conflict. Static
+Astra medium/xhigh compatibility profiles retain their fixed bindings (`gpt-6.3-astra`);
 do not use them to bypass that authorization. Ordinary profiles allow native model/effort
 selection within the selected task constraints. Known children cannot choose any
 Astra-family model (`gpt-6-astra`, `gpt-6.2-astra` or a later release)
@@ -626,13 +546,14 @@ managed root. Candidate values supplied as requirements remain visible as unclas
 Read or validate selected local sources in a separate read-only tool call, then issue one
 direct installed-runner invocation for the observation. A terminal newline is supported;
 do not wrap the invocation in variables, scripts or compound shell statements.
-The minimal body is `{"id":"O1","text":"local fact","source_refs":["S1"]}`. A child's local ids
-are namespaced by the adapter: `O1` and its embedded source `S1` are stored as `HANDOFF_ID.O1` and
-`HANDOFF_ID.S1`, so parallel children may all report `O1`; the response lists the stored `appended` ids and
-Controller judgments cite those ids (already-qualified ids are kept; the stored id is limited to 64 characters and a Codex handoff id is `handoff-` plus 32 hex
-(41 characters with the dot), so a child-local observation id and each embedded source id must be at most 23 characters; longer ids are refused with a recovery hint). Include
-`sources: [{"id":"S1","kind":"local","locator":"tests/result.txt","summary":"exact output"}]`
-when the source is not already registered. Source refs must be nonempty and resolve to sources.
+A native child may submit
+`{"text":"local fact","sources":[{"kind":"local","locator":"tests/result.txt","summary":"exact output"}]}`.
+The adapter generates missing observation and embedded source IDs, shortens long local
+IDs deterministically and prefixes them with the handoff ID. Use the stored `appended`
+IDs for judgments. Omitted `source_refs` selects all embedded sources. For an explicit
+selection, give each embedded source an ID. The adapter preserves the exact selection
+while translating local references. References must resolve and be nonempty.
+These defaults do not apply to Controller historical imports.
 Pass ordinary JSON in a shell literal. The trusted PreToolUse Hook transports a literal
 JSON object inside the same `--observation-json` argument using UTF-8/base64 before
 PowerShell/`.cmd` argv dispatch, then adds the normal exact identity fields. The CLI decodes
@@ -652,14 +573,15 @@ The adapter fills candidate, handoff and requirement refs from the selected asso
 conflicting explicit fields are rejected. For new work, before the owning Controller's
 top-level managed spawn use the existing `task-evidence-register` revision CAS to select
 the next dispatch. It may register requirement refs in the same operation:
-`{"requirements":[{"id":"R1","workchain_ref":"opaque-ref"}],"next_dispatch":{"role":"investigator","expected_agent_type":"thaliris-investigator","candidate":"C1","requirement_refs":["R1"]}}`.
+`{"requirements":[{"id":"R1","workchain_ref":"opaque-ref"}],"next_dispatch":{"role":"investigator","candidate":"C1","requirement_refs":["R1"]}}`.
 Use the installed pinned runner with explicit `--root REPO --task-id ID
 task-evidence-register --role controller --base-revision N --input FILE`.
 Hook supplies the existing Controller session association mechanically; persistent task
 authority remains required. The optional
 `next_dispatch` selects exact semantic role and native profile, logical candidate,
 opaque requirement refs and optional Curator `durable_paths`; it does not select model
-or effort. Normal defaults and explicit permitted overrides still apply. The current
+or effort. Omit `expected_agent_type` for the semantic role's registered default native
+profile. An explicit profile must match the role and the actual dispatch exactly. The current
 task authority protects this single selection. During the existing reservation, the
 exact owning Controller's matching top-level spawn consumes it once and registers the
 new exact handoff before Native execution. A wrong role/profile/owner refuses without
@@ -981,6 +903,15 @@ the child's work.
 
 ## Product completion, native completion and mechanical closure
 
+For GPT-6, GPT-6.1, GPT-6.2 and GPT-6.3 alike, ordinary local diagnosis, reversible repair and
+rerunning the smallest meaningful check are authorized within the selected role and scope.
+Use the evidence to fix in-scope failures and keep working while acceptance is unmet
+and a permitted step can advance it. Use canonical sources and their sync path.
+Escalate a true blocker with the exact rule or error, supporting evidence and the
+decision or dependency required. Work volume, tools used and elapsed time are
+method choices. Obtain explicit authority for a changed contract or an irreversible
+destructive action.
+
 Controller integrates the original user objective, acceptance criteria and available
 evidence, including executor reports, test results, relevant runtime observations and
 optional Reviewer findings. Controller decides whether the actual product criteria
@@ -1118,7 +1049,7 @@ mechanical duration/call threshold or a local PASS alone.
 
 Use the exact failure to choose the next operation:
 
-- `CONTINUITY_INVALID` with a namespaced ID limit. Shorten the local observation and embedded source IDs to 23 characters and retry through the same bound handoff.
+- For `CONTINUITY_INVALID`, check ID syntax and source references. A native child may omit IDs and `source_refs` when citing all embedded sources. Keep explicit IDs and references for Controller historical imports.
 - `THALIRIS_UNSUPPORTED_SHELL_QUOTE`. Use a UTF-8 `--input FILE` or JSON Unicode escapes in inline JSON. For a PowerShell single-quoted shell literal, double each ASCII apostrophe.
 - `INPUT_JSON_INVALID`. Save one UTF-8 JSON object and retry one standalone invocation with `--input FILE`. For supported inline operations the Hook, relying on native `updatedInput`, supplies the base64 transport.
 - `TASK_REVISION_CONFLICT`. Read `details.current_revision` and `details.changes_since` from the error. Reconcile the change and submit against the current revision only if the write still applies.

@@ -606,10 +606,9 @@ def is_astra_model(model: object) -> bool:
     return is_model_family(model, "astra")
 
 
-# Default Astra release behind the Controller-only exceptional profiles.
-ASTRA_DEFAULT_MODEL = "gpt-6.2-astra"
-# Default sol release for the high-reasoning roles and the frontend minimum.
-SOL_DEFAULT_MODEL = "gpt-6.2-sol"
+# Ordinary high-effort routes and Controller-only profiles share one release.
+# Selection still requires the current task's explicit Astra authorization.
+ASTRA_DEFAULT_MODEL = "gpt-6.3-astra"
 
 
 def execution_constraint_policy(constraint: str) -> ExecutionConstraintPolicy:
@@ -627,9 +626,9 @@ ROLE_MODEL_ROUTING_DEFAULTS: dict[str, tuple[str, str]] = {
     "investigator": ("gpt-6-luna", "max"),
     "implementer": ("gpt-6-luna", "max"),
     "curator": ("gpt-6-luna", "max"),
-    "reviewer": (SOL_DEFAULT_MODEL, "high"),
-    "focused-implementer": (SOL_DEFAULT_MODEL, "high"),
-    "reasoning-specialist": (SOL_DEFAULT_MODEL, "high"),
+    "reviewer": (ASTRA_DEFAULT_MODEL, "high"),
+    "focused-implementer": (ASTRA_DEFAULT_MODEL, "high"),
+    "reasoning-specialist": (ASTRA_DEFAULT_MODEL, "high"),
     "verifier": ("gpt-6-luna", "max"),
 }
 

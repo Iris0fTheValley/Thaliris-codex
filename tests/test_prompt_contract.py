@@ -54,7 +54,14 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
         *(controller_instructions.SECTIONS[name] for name in controller_instructions.RESIDENT_SECTIONS),
     ]
     assert len(controller_instructions.RESIDENT_SECTIONS) == 4
-    assert round(len(controller_instructions.resident(runner).encode()) * 0.18) <= 3500
+    # Bound the actual framed JSON payload, including escaping, without enlarging the budget.
+    assert len(json.dumps(resident, ensure_ascii=False).encode()) - 2 <= 2880
+    assert "Default native model/effort" not in resident
+    assert "Default native model/effort" in controller_instructions.render(section="routing")
+    assert roles.ASTRA_DEFAULT_MODEL in resident
+    concepts(resident, ("Astra including defaults", "explicit current-task user approval", "frozen constraints"),
+             ("readonly", "isolation", "live Host maintenance", "separate approval"),
+             ("task-evidence-register", "task-judge", "execution risk", "never grant acceptance"))
     for name in ("routing", "handoff", "durable", "identity", "diagnosis", "task-recovery"):
         assert controller_instructions.render(runner, section=name).strip() not in resident
     concepts(
@@ -69,6 +76,9 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
 
 def test_runtime_ownership_has_one_normal_layer_per_concern():
     global_text = adapter._global_agents_block().decode()
+    assert "verify contiguous offsets" not in global_text
+    assert "controller-instructions --resident --offset 0" in global_text
+    assert "controller_guidance_next_command" in global_text
     controller = controller_instructions.render()
     resident = codex_bootstrap.controller_guidance()
     for controller_detail in ("authority-contract", "task-recover-state", "task-recover-authority", "offline_recovery.py"):
@@ -132,7 +142,7 @@ def test_controller_selects_roles_and_accounts_for_goals():
 
 def test_substantive_frontend_work_uses_strong_semantic_routing():
     assert roles.ROLE_MODEL_ROUTING_DEFAULTS["focused-implementer"] == (
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "high",
     )
     controller_policy = controller_instructions.render(section="routing")
@@ -143,7 +153,7 @@ def test_substantive_frontend_work_uses_strong_semantic_routing():
             "responsive behavior", "interaction", "animation", "creative SVG",
             "visual design",
         ),
-        ("Focused Implementer", "gpt-6.2-sol", "high"),
+        ("Focused Implementer", "gpt-6.3-astra", "high"),
         ("few files", "little code"),
         ("genuinely trivial", "fully specified", "text", "color", "mechanical changes"),
         ("current-task Astra authorization", "fresh isolation", "execution constraints"),
@@ -169,7 +179,7 @@ def test_controller_workflows_reuse_evidence_and_reconcile_only_decision_changes
     controller_policy = controller_instructions.render()
     concepts(
         controller_policy,
-        ("bounded first guidance slice", "INCLUDED_INCOMPLETE", "contiguous offsets", "exact END marker", "keyword filtering", "byte completeness", "semantic reading"),
+        ("whole BEGIN/END frame", "INCLUDED_INCOMPLETE", "contiguous offsets", "exact END marker", "keyword filtering", "byte completeness", "semantic reading"),
         ("Controller-local observations", "imported child history", "independent review", "execution mode", "permissions"),
         ("exact Controller-local fact surface", "do not infer its flags or payload", "historical child-import flow"),
         ("only the selected ledger", "schema 7 to 8", "normal CAS/checkpoint", "New Core reads both", "STATE_SCHEMA_INCOMPATIBLE", "one-way compatibility", "not live-task migration or Host installation"),
@@ -360,7 +370,16 @@ def test_prompt_slimming_recognizes_exact_independently_rendered_predecessor_byt
         assert adapter._role_pack_state(packs) == "legacy"
         assert adapter._role_pack_state(packs + b"\nuser edit") == "user"
         previous_details = packs.decode().split("\n## Investigator\n", 1)[1]
-        assert ("### Investigator\n" + previous_details.replace("\n## ", "\n### ")).strip() in roles.demand_role_procedures()
+        # All prior procedure text except the superseded manual ID limit remains available.
+        old_ids = ("The adapter stores your observation and embedded source ids as handoff-id.local-id "
+                   "(41-character prefix, 64-character stored limit), so keep each local observation id "
+                   "and source id to at most 23 characters.")
+        new_ids = ("In native child JSON, omit observation and embedded source IDs to let the adapter "
+                   "generate them. It shortens long IDs automatically. Omit `source_refs` to cite all "
+                   "embedded sources. An explicit selection requires IDs on every embedded source and "
+                   "retains exactly the selected references.")
+        expected = "### Investigator\n" + previous_details.replace("\n## ", "\n### ")
+        assert expected.replace(old_ids, new_ids).strip() in roles.demand_role_procedures()
     finally:
         for name in registered:
             sys.modules.pop(name, None)

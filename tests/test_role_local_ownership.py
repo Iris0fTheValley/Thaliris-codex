@@ -18,7 +18,10 @@ from thaliris_codex import codex_adapter as adapter, codex_bootstrap, controller
 def test_child_profiles_keep_local_decisions_without_controller_routing_or_protocols():
     controller = controller_instructions.resident("runner")
     detailed_procedures = roles.demand_role_procedures()
-    assert "local observation id and source id to at most 23 characters" in detailed_procedures
+    assert "at most 23 characters" not in detailed_procedures
+    for rule in ("omit observation and embedded source IDs", "shortens long IDs automatically",
+                 "Omit `source_refs` to cite all embedded sources", "exactly the selected references"):
+        assert detailed_procedures.count(rule) == len(roles.role_choices()) - 1
     assert controller.strip() in codex_bootstrap.controller_guidance().replace(
         codex_bootstrap._controller_guidance_runner(), "runner"
     )

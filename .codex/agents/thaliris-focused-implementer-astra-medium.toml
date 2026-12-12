@@ -1,6 +1,6 @@
 name = "thaliris-focused-implementer-astra-medium"
 description = "Thaliris focused-implementer execution role"
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "medium"
 developer_instructions = """### Role Mission
 

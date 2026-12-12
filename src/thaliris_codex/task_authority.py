@@ -7,7 +7,7 @@ layer proves human authorship or universal native Root identity.
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import threading
 
@@ -48,6 +48,12 @@ def _lock(root: Path):
     cross-process lock owner. This prevents checking an intermediate digest
     between a checked state append and its authority checkpoint.
     """
+    transaction = getattr(core, "task_transaction", None)
+    if transaction is not None:
+        with transaction(root):
+            yield
+        return
+    # Older Core locks are not reentrant. Only nest adapter calls on them.
     key = root.resolve()
     held = getattr(_held_task_locks, "roots", set())
     if key in held:
@@ -154,24 +160,46 @@ def _check_locked(root: Path, enforce_execution_constraint: bool = True) -> dict
     if core.selected_task(root) is None:
         return None
     store = _store(root)
-    record = store.check()
-    if record is None:
-        return None
     constraint = None
-    if record["contract"].get("execution_constraint") is not None and enforce_execution_constraint:
-        from . import codex_adapter
-        constraint = execution_constraint(record)
-        try:
-            codex_adapter.execution_profile_semantics(root, constraint)
-        except ExecutionConstraintUnsatisfied:
-            raise
-        except ValueError as exc:
-            raise ExecutionConstraintUnsatisfied(str(exc)) from None
-    checked = _with_adapter_defaults(store.check(evidence=_evidence(root, record)))
+
+    def evidence(record: dict) -> dict:
+        nonlocal constraint
+        if enforce_execution_constraint and record["contract"].get("execution_constraint") is not None:
+            from . import codex_adapter
+            constraint = execution_constraint(record)
+            try:
+                codex_adapter.execution_profile_semantics(root, constraint)
+            except ExecutionConstraintUnsatisfied:
+                raise
+            except ValueError as exc:
+                raise ExecutionConstraintUnsatisfied(str(exc)) from None
+        return _evidence(root, record)
+
+    check_once = getattr(store, "check_with_evidence", None)
+    if check_once is not None:
+        checked = check_once(evidence)
+    else:
+        # 0.6.3 needs the validated anchor to select lifecycle evidence.
+        record = store.check()
+        checked = store.check(evidence=evidence(record)) if record is not None else None
+    checked = _with_adapter_defaults(checked)
     if constraint is not None and checked is not None:
         # Callers compare the current name; the stored contract is unchanged.
         checked["contract"] = {**checked["contract"], "execution_constraint": constraint}
     return checked
+
+
+@contextmanager
+def checked_transaction(root: Path, *, enforce_execution_constraint: bool = True):
+    """Check before a nested Core mutation, holding through its checkpoint.
+
+    Core 0.6.3 takes a non-reentrant lock inside each mutation. Keep its
+    original split check/write/checkpoint sequence on that version only.
+    """
+    transaction = getattr(core, "task_transaction", None)
+    with transaction(root) if transaction is not None else nullcontext():
+        check(root, enforce_execution_constraint=enforce_execution_constraint)
+        yield
 
 
 def checkpoint(root: Path) -> None:
@@ -258,7 +286,7 @@ def recover(root: Path, expected: str, reason: str) -> dict:
 
 def switch_mode(root: Path, expected: str, base_revision: int, mode: str, human_instruction: str) -> dict:
     from . import lifecycle
-    check(root)
-    if lifecycle.managed_dependency_pending(root):
-        raise ValueError("TASK_MODE_SWITCH_DEPENDENCIES_PENDING: cancel or abandon selected dependencies before changing execution responsibility; native death remains UNKNOWN")
-    return _store(root).switch_mode(expected, base_revision, mode, human_instruction)
+    with checked_transaction(root):
+        if lifecycle.managed_dependency_pending(root):
+            raise ValueError("TASK_MODE_SWITCH_DEPENDENCIES_PENDING: cancel or abandon selected dependencies before changing execution responsibility; native death remains UNKNOWN")
+        return _store(root).switch_mode(expected, base_revision, mode, human_instruction)

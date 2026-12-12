@@ -1,6 +1,6 @@
 name = "thaliris-focused-implementer-xhigh"
 description = "Thaliris focused-implementer execution role"
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "xhigh"
 developer_instructions = """### Role Mission
 

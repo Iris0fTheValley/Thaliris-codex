@@ -317,6 +317,8 @@ for _profile_name, _profile_hash in _EC1AD7B_FOCUSED_PROFILE_HASHES.items():
         | frozenset({_profile_hash})
     )
 _KNOWN_GENERATED_ROLE_PACK_HASHES = frozenset({
+    # 13cc11a547b89bc05f9ad08281a0ced54a4aa882, blob 345a07571bae9ae8ad0681aff8ae44df587b38bd.
+    "88711b899338c376195293bc3f121b4e7f94823cf607ec4bee40cf8abad8ce14",
     "fd5542ef501e16bc3d409f1e463e465080e1e7e0063164ce113a917ef397a95d",  # immutable 4a754d2 renderer
     "4e4a1af986df48f8c9e0e632506ef13636531dba163fa7ae7032a7d18ab2c36a",  # ec1ad7b committed generated role pack
     "4f6f4a41baedc5bc0b01fa8a37b86d3bdee2384846e260bf8f896cff12b650f4",  # e4b6975 committed generated role pack
@@ -727,6 +729,18 @@ for _profile_set in _PROMPT_SLIMMING_PREDECESSOR_PROFILE_HASHES.values():
             _KNOWN_GENERATED_AGENT_PROFILE_HASHES.get(_profile_name, frozenset()) | frozenset({_profile_hash})
         )
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"4cc40f67f0e8a56fd68967262d94e8e71ad33d7f81647e1347b3efa39b615705"})
+
+
+# Exact tracked bytes from 13cc11a547b89bc05f9ad08281a0ced54a4aa882.
+# Both installation modes used the same four exceptional profiles.
+for _profile_name, _profile_hash in {
+    "thaliris-reasoning-specialist-astra-medium.toml": "74e2da41a8d5c0590ad10913317adbdd801d56fcf69a48cba98bd6cce1a58006",
+    "thaliris-reasoning-specialist-xhigh.toml": "54cd19d4f834cb48fb92148184c59fa37bd7ebfdc07a27e85c8d7b2f0f3c820d",
+    "thaliris-focused-implementer-astra-medium.toml": "50b608870130a7b9ad58feab310f0946eea9e245d6e0c716d81d14b87290b174",
+    "thaliris-focused-implementer-xhigh.toml": "6222990f7ede58685d90b691cd64214e45bf0e5d564b8c8e74f6aaaa13e17d40",
+}.items():
+    _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
+_KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES |= frozenset({"83d4c033e5340cb6000d5fd3a52a1e9d5f5862be7010c4c8fe39932093615238"})
 
 
 def _toml_multiline_basic_string(value: str) -> str:
@@ -1406,7 +1420,7 @@ design belongs to [Codex protocol](../adapter/codex/README.md), not repeated pro
 
 Role meaning is separate from model/profile bindings. The Controller selects the
 role, model and context under the task's authorization; model defaults and routing
-belong to its [resident guidance](thaliris-controller.md). The adapter applies
+appear in the [routing table](thaliris-controller.md#routing-selected-context-evidence-and-acceptance). The adapter applies
 mechanical bindings and preserves readonly and task constraints. Source rendering
 does not prove that a running Host loaded these profiles. Host-specific routing,
 version observations and compatibility details live in the Codex protocol reference.
@@ -1879,15 +1893,12 @@ For substantive file-changing project work, including README-only changes,
 configuration changes and new project creation, unless the human opts out, the
 owning Controller initiates the normal Thaliris bootstrap once by running
 `{route} --root <repo> codex-bootstrap` directly. It places status
-diagnostics before resident Controller guidance. When guidance is
-`INCLUDED_INCOMPLETE`, read the full first chunk and follow
-`controller_guidance_next_command`, then each `next_command` in order to
-the last chunk. Read every complete returned chunk and verify contiguous offsets,
-matching digests and lengths, and the exact reassembled BEGIN/END frame before
-reusing the digest. Clipping or filtering invalidates receipt even if END remains.
-Restart bounded recovery with `{route} controller-instructions --resident --offset 0`
-if the response was clipped or a render changed. Explicit full recovery is
-`{route} controller-instructions --resident`.
+diagnostics before the resident guidance. Read the whole BEGIN/END frame in
+`controller_guidance`. For `INCLUDED_INCOMPLETE`, read each slice and follow
+`controller_guidance_next_command`, then each `next_command` in order.
+Recover clipped, filtered or changed output even if END remains visible with
+`{route} controller-instructions --resident`. For smaller slices use
+`{route} controller-instructions --resident --offset 0 --limit 1024`.
 Only a complete copy in the same active context allows
 `--controller-guidance-sha256 <digest>` on another workspace bootstrap to suppress
 duplicate text. Omit the digest in a new session, a fresh child or after truncation.
@@ -2600,6 +2611,10 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         raise ValueError("cancel_next_dispatch requires exactly one nonempty reason")
     payload = {key: value for key, value in payload.items() if key != "cancel_next_dispatch"}
     selection = payload.get("next_dispatch")
+    if isinstance(selection, dict) and "expected_agent_type" not in selection and isinstance(selection.get("role"), str):
+        binding = roles.get_codex_binding(selection["role"])
+        if binding is not None and binding.native_profile is not None:
+            selection = {**selection, "expected_agent_type": binding.native_profile}
     if "next_dispatch" in payload and (not isinstance(selection, dict)
             or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "fulfillment"}
             or not {"role", "expected_agent_type", "candidate", "requirement_refs"} <= set(selection)
@@ -2625,7 +2640,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         if cancel is not None:
             # Only the exact owning Controller withdraws its own selection.
             # The withdrawn selection stays as history; nothing was dispatched.
-            if task_authority.check(root) is None:
+            if anchor is None:
                 raise ValueError("dispatch selection cancellation requires current task authority")
             require_controller_owner(root, task_id, controller_session_id_hash, "dispatch selection cancellation")
             cancelled = ledger.get("next_evidence_dispatch")
@@ -2708,49 +2723,62 @@ def _selected_handoff(root: Path, handoff_id: str) -> dict:
     return matches[0]
 
 
-def namespaced_observation(handoff_id: str, payload: dict) -> dict:
-    """Prefix child-chosen observation and source ids with the handoff id.
-
-    Sibling children each number their own observations and sources (O1, S1),
-    so the task-wide continuity ids would collide. Ids that already carry the
-    prefix are kept, so a repeated or pre-qualified id is idempotent. Only
-    references to this observation's own embedded sources are renamed; refs to
-    existing task-wide ids are untouched.
-    """
+def namespaced_observation(handoff_id: str, payload: dict, *, existing_sources: set[str] | None = None) -> dict:
+    """Assign child-local IDs and project only explicitly embedded source names."""
     prefix = handoff_id + "."
+    limit = 64 - len(prefix)
+    core._check_json(payload)
+
+    def qualify(item: dict, kind: str) -> str:
+        if "id" not in item:
+            local = kind[0].upper() + secrets.token_hex(10)
+        else:
+            value = item["id"]
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]+", value):
+                raise core.ThalirisError("CONTINUITY_INVALID", f"invalid {kind} id")
+            local = value.removeprefix(prefix)
+        if len(local) > limit:
+            # Hash the whole local name, so retries collide as before and
+            # pre-qualification never changes the stored identity.
+            local = "h" + hashlib.sha256(local.encode("ascii")).hexdigest()[:limit - 1]
+        return prefix + local
+
+    result = {**payload, "id": qualify(payload, "observation")}
     sources = payload.get("sources")
-    local_sources = ({source["id"] for source in sources if isinstance(source, dict) and isinstance(source.get("id"), str)}
-                     if isinstance(sources, list) else set())
+    if not isinstance(sources, list) or not sources:
+        return result
+    names = {}
+    stored = set()
+    projected = []
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ValueError("invalid source reference")
+        identifier = qualify(source, "source")
+        if identifier in stored or identifier == result["id"]:
+            raise core.ThalirisError("CONTINUITY_ID_COLLISION", "duplicate local evidence id",
+                                    details={"id": identifier})
+        stored.add(identifier)
+        if "id" in source:
+            names[source["id"]] = identifier
+        elif "source_refs" in payload:
+            raise ValueError("omit source_refs to cite all embedded sources or give each source an id")
+        projected.append({**source, "id": identifier})
 
-    def rename(value):
-        return prefix + value if isinstance(value, str) and value and not value.startswith(prefix) else value
-
-    result = dict(payload)
-    if "id" in payload:
-        result["id"] = rename(payload["id"])
-    if isinstance(sources, list):
-        result["sources"] = [{**source, "id": rename(source.get("id"))} if isinstance(source, dict) and "id" in source else source
-                             for source in sources]
-    if isinstance(payload.get("source_refs"), list):
-        result["source_refs"] = [rename(ref) if isinstance(ref, str) and ref in local_sources else ref for ref in payload["source_refs"]]
+    # Resolve only after all names are known, including forward references.
+    for item in [result, *projected]:
+        refs = item.get("source_refs")
+        if isinstance(refs, list) and all(isinstance(ref, str) for ref in refs):
+            if existing_sources and any(ref in names and ref in existing_sources for ref in refs):
+                raise core.ThalirisError("CONTINUITY_ID_COLLISION", "ambiguous local and existing source id")
+            item["source_refs"] = [names.get(ref, ref) for ref in refs]
+            # Core checks nested references on state write. Catch these
+            # before an invalid projection can enter the recovery inbox.
+            if item is not result and existing_sources is not None and any(
+                    ref not in stored and ref not in existing_sources for ref in item["source_refs"]):
+                raise core.ThalirisError("CONTINUITY_REFERENCE_INVALID", "unknown embedded source reference")
+    result.setdefault("source_refs", [source["id"] for source in projected])
+    result["sources"] = projected
     return result
-
-
-def _check_namespaced_ids(handoff_id: str, body: dict) -> None:
-    """Refuse (with the local limit) child ids that overflow the 64-character stored limit once namespaced."""
-    sources = body.get("sources")
-    candidates = [("observation id", body.get("id"))]
-    if isinstance(sources, list):
-        candidates += [("source id", item.get("id")) for item in sources if isinstance(item, dict)]
-    limit = 64 - len(handoff_id) - 1
-    for label, value in candidates:
-        if isinstance(value, str) and value.startswith(handoff_id + ".") and len(value) > 64:
-            raise core.ThalirisError(
-                "CONTINUITY_INVALID", f"invalid {label}",
-                recovery=(f"child-local observation and source ids are stored as '{handoff_id}.<id>' (stored limit 64 characters), "
-                          f"so keep each local id to at most {limit} characters and retry with shorter ids"),
-                details={"field": "id", "expected": f"child-local id of 1-{limit} characters",
-                         "got_length": len(value) - len(handoff_id) - 1})
 
 
 def _evidence_actor(root: Path, task: dict, ledger: dict, role: str | None, handoff_id: str | None,
@@ -2845,6 +2873,9 @@ def task_observe(root: Path, role: str | None, handoff_id: str | None, agent_id_
         raise ValueError("task-observe requires exactly one of --input, --observation-json or --text")
     if observation_text is None and any(value is not None for value in (source_path, source_command, uncertainty)):
         raise ValueError("--source-path, --source-command and --uncertainty require --text")
+    # A pipe can block indefinitely. Bind the input to a producer and
+    # validate the current task under the lock only after it has arrived.
+    input_body = core._read_input(input_file) if input_file is not None else None
     with task_authority._lock(root):
         anchor = task_authority.check(root)
         task = core._load_state(root, active=True)
@@ -2862,7 +2893,7 @@ def task_observe(root: Path, role: str | None, handoff_id: str | None, agent_id_
             if not isinstance(body, dict):
                 raise ValueError("observation JSON must be an object")
         else:
-            body = core._read_input(input_file)
+            body = input_body
         if not isinstance(body, dict):
             raise ValueError("observation must be an object")
         raw_body = dict(body)
@@ -2947,8 +2978,7 @@ def _append_bound_observation(root: Path, task: dict, path: Path, ledger: dict, 
     if submitted_by is None:
         # Sibling children choose ids independently (every child may report
         # "O1"); the handoff id makes each one task-unique.
-        body = namespaced_observation(handoff_id, body)
-        _check_namespaced_ids(handoff_id, body)
+        body = namespaced_observation(handoff_id, body, existing_sources=core._known_ids(task, "evidence_refs"))
     seal_child_append = submitted_by is None and anchor is not None
     base = _child_observation_interval(root, task, ledger) if seal_child_append else task["revision"]
     trial = copy.deepcopy(task)
@@ -3101,24 +3131,24 @@ def task_verify(root: Path, role: str | None, check_id: str, handoff_id: str | N
 
 
 def task_close(root: Path, base_revision: int, *, override_reason: str | None = None) -> dict[str, object]:
-    from . import task_authority
+    root = core._repo_root(root)
     # Closing dispatches nothing, so an unsatisfied frozen execution
     # constraint does not block it; every integrity check still runs.
-    task_authority.check(core._repo_root(root), enforce_execution_constraint=False)
-    state = core.task_show(root)["state"]
-    task_id = str(state["task_id"])
-    diagnostic = lifecycle.native_execution_diagnostic(core._repo_root(root))
-    if not diagnostic["closed"]:
-        raise core.ThalirisError(
-            "TASK_NATIVE_EXECUTION_RISK", "task-close requires resolved native execution risk",
-            recovery="inspect the listed exact blockers; observe supported native terminal evidence, or explicitly decide a dependency disposition using its selector and current CAS values; disposal leaves native execution UNKNOWN",
-            details={**diagnostic, "base_revision": state["revision"],
-                     "product_acceptance": "CONTROLLER_DECISION"})
-    # The close gate withholds while a declared check is not green; only the Controller's recorded reason lifts it.
-    result = core.task_close(root, base_revision, expected_task_id=task_id, override_reason=override_reason,
-                             actor="controller")
-    task_authority.checkpoint(core._repo_root(root))
-    ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(core._repo_root(root), task_id), task_id)
+    with task_authority.checked_transaction(root, enforce_execution_constraint=False):
+        state = getattr(core, "task_state", core._load_state)(root)
+        task_id = str(state["task_id"])
+        diagnostic = lifecycle.native_execution_diagnostic(root)
+        if not diagnostic["closed"]:
+            raise core.ThalirisError(
+                "TASK_NATIVE_EXECUTION_RISK", "task-close requires resolved native execution risk",
+                recovery="inspect the listed exact blockers; observe supported native terminal evidence, or explicitly decide a dependency disposition using its selector and current CAS values; disposal leaves native execution UNKNOWN",
+                details={**diagnostic, "base_revision": state["revision"],
+                         "product_acceptance": "CONTROLLER_DECISION"})
+        # Only the Controller's recorded reason lifts a withheld verification gate.
+        result = core.task_close(root, base_revision, expected_task_id=task_id, override_reason=override_reason,
+                                 actor="controller")
+        task_authority.checkpoint(root)
+        ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)
     if ledger.get("dependency_dispositions"):
         result = {**result, "task_disposition": "CLOSED_BY_CONTROLLER",
             "native_execution": "UNKNOWN", "death_proof": "UNKNOWN", "writing_risk": "UNKNOWN",

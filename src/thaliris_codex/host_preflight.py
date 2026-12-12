@@ -8,6 +8,7 @@ Offline operator administration is a distinct disconnected source route.
 from __future__ import annotations
 
 import base64
+from functools import cache
 import hashlib
 import gzip
 import io
@@ -137,34 +138,11 @@ if ($env:THALIRIS_HANDOFF_ID -or (Present "$env:USERPROFILE/.thaliris/xhost-sess
     return "\n".join(line.strip() for line in source.splitlines() if line.strip() and not line.lstrip().startswith("#"))
 
 
-def _platform_source(previous: bool = False) -> str:
-    return (r'''$ErrorActionPreference='Stop'
-function HashBytes($bytes) {
-  $sha=[Security.Cryptography.SHA256]::Create()
-  try { return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() }
-  finally { $sha.Dispose() }
-}
-function FileHash($path) { return HashBytes ([IO.File]::ReadAllBytes($path)) }
-function SafePath($path) {
-  $item=Get-Item -LiteralPath $path -Force
-  while ($null -ne $item) {
-    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('linked path: '+$path) }
-    if ($item -is [IO.FileInfo]) { $item=$item.Directory } else { $item=$item.Parent }
-  }
-}
-''' + degraded_source(previous) + r'''
-function AssertRuntime($bytes,$exe,$identity) {
-  if ($identity -cnotmatch '^[0-9a-f]{64}$' -or (HashBytes $bytes) -cne $identity) { throw 'runtime manifest identity mismatch' }
-  $m=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
-  if ($m.format -cne 'thaliris-installed-runtime-v1' -or $m.executable -cne $exe) { throw 'manifest topology mismatch' }
-  SafePath $exe; SafePath $m.venv_dir; SafePath $m.package_dir
-  $venv=(Get-Item -LiteralPath $m.venv_dir).FullName
-  if (-not $exe.StartsWith($venv+'\',[StringComparison]::OrdinalIgnoreCase) -or -not $m.package_dir.StartsWith($venv+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'runtime topology outside pinned venv' }
-  $expected=@{}; foreach ($e in $m.files.PSObject.Properties) {
-    if ($e.Name -match '(^|/)\.\.?(/|$)|\\|^/|:' -or $e.Value -cnotmatch '^[0-9a-f]{64}$') { throw 'invalid manifest entry' }
-    $expected[$e.Name]=$e.Value
-  }
-  if (-not $expected.ContainsKey('pyvenv.cfg')) { throw 'missing venv configuration pin' }
+def _runtime_scan(legacy: bool) -> str:
+    if legacy:
+        # Frozen inline recovery policy. Its literal bytes are part of both
+        # historical ownership and the Windows command line size contract.
+        return r'''
   $seen=@{}; $diff=[Collections.Generic.List[object]]::new()
   foreach ($item in (Get-ChildItem -LiteralPath $venv -Recurse -Force)) {
     SafePath $item.FullName
@@ -178,7 +156,85 @@ function AssertRuntime($bytes,$exe,$identity) {
   foreach ($name in $expected.Keys) { if (-not $seen.ContainsKey($name)) { $diff.Add(@{path=$name;expected=$expected[$name];actual='ABSENT';surface='runtime'}) } }
   if ($diff.Count) { throw ($diff|ConvertTo-Json -Depth 8 -Compress) }
   if ((FileHash $exe) -cne $m.executable_sha256) { throw 'launcher manifest hash mismatch' }
-  $location=Join-Path $venv 'thaliris-runtime-location.json'
+'''
+    return r'''
+  $seen=@{}; $diff=[Collections.Generic.List[object]]::new()
+  $dirs=[Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+  $dirs.Push([IO.DirectoryInfo]::new($venv))
+  $launcherBytes=$null; $launcherHash=$null; $config=$null
+  $utf8=[Text.UTF8Encoding]::new($false,$true)
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try {
+    while ($dirs.Count) {
+      $dir=$dirs.Pop()
+      SafePath $dir.FullName
+      foreach ($item in $dir.EnumerateFileSystemInfos()) {
+        # Check the live path, including its ancestors, before reading or
+        # descending. Never recursively enumerate a reparse point's target.
+        SafePath $item.FullName
+        if ($item -is [IO.DirectoryInfo]) {
+          if ($item.Name -like '*.pth') { throw 'unsafe installed runtime .pth file' }
+          $dirs.Push($item); continue
+        }
+        $relative=$item.FullName.Substring($venv.Length).TrimStart('\').Replace('\','/')
+        $content=[IO.File]::ReadAllBytes($item.FullName)
+        $actual=[BitConverter]::ToString($sha.ComputeHash($content)).Replace('-','').ToLowerInvariant()
+        $wanted=$expected[$relative]
+        if (-not $wanted) { $wanted='ABSENT' }
+        if ($actual -cne $wanted) { $diff.Add(@{path=$relative;expected=$wanted;actual=$actual;surface=$(if($relative.EndsWith('.pyc')){'python_bytecode'}else{'runtime'})}) }
+        $seen[$relative]=$true
+        if ($item.FullName.Equals($exe,[StringComparison]::OrdinalIgnoreCase)) {
+          $launcherBytes=$content; $launcherHash=$actual
+        }
+        if ($relative -ieq 'pyvenv.cfg') { $config=$utf8.GetString($content) }
+        if ($item.Name -like '*.pth') {
+          foreach ($line in ($utf8.GetString($content) -split '[\r\n]')) {
+            if ($line.Trim() -and -not $line.TrimStart().StartsWith('#')) { throw 'external .pth execution or import path' }
+          }
+        }
+      }
+    }
+  } finally { $sha.Dispose() }
+  foreach ($name in $expected.Keys) { if (-not $seen.ContainsKey($name)) { $diff.Add(@{path=$name;expected=$expected[$name];actual='ABSENT';surface='runtime'}) } }
+  if ($diff.Count) { throw ($diff|ConvertTo-Json -Depth 8 -Compress) }
+  if (-not $launcherHash -or $launcherHash -cne $m.executable_sha256) { throw 'launcher manifest hash mismatch' }
+  if ($config -notmatch '(?im)^\s*include-system-site-packages\s*=\s*false\s*$') { throw 'system site packages enabled' }
+'''
+
+
+def _platform_source(previous: bool = False, *, legacy: bool = False) -> str:
+    legacy = legacy or previous
+    return (r'''$ErrorActionPreference='Stop'
+function HashBytes($bytes) {
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+}
+function FileHash($path) { return HashBytes ([IO.File]::ReadAllBytes($path)) }
+function SafePath($path) {
+''' + (r'''  $item=Get-Item -LiteralPath $path -Force
+  while ($null -ne $item) {
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('linked path: '+$path) }
+    if ($item -is [IO.FileInfo]) { $item=$item.Directory } else { $item=$item.Parent }
+  }
+''' if legacy else r'''  while ($path) {
+    if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('linked path: '+$path) }
+    $path=[IO.Path]::GetDirectoryName($path)
+  }
+''') + r'''}
+''' + degraded_source(previous) + r'''
+function AssertRuntime($bytes,$exe,$identity) {
+  if ($identity -cnotmatch '^[0-9a-f]{64}$' -or (HashBytes $bytes) -cne $identity) { throw 'runtime manifest identity mismatch' }
+  $m=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+  if ($m.format -cne 'thaliris-installed-runtime-v1' -or $m.executable -cne $exe) { throw 'manifest topology mismatch' }
+  SafePath $exe; SafePath $m.venv_dir; SafePath $m.package_dir
+  $venv=(Get-Item -LiteralPath $m.venv_dir).FullName
+  if (-not $exe.StartsWith($venv+'\',[StringComparison]::OrdinalIgnoreCase) -or -not $m.package_dir.StartsWith($venv+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'runtime topology outside pinned venv' }
+  $expected=@{}; foreach ($e in $m.files.PSObject.Properties) {
+    if ($e.Name -match '(^|/)\.\.?(/|$)|\\|^/|:' -or $e.Value -cnotmatch '^[0-9a-f]{64}$') { throw 'invalid manifest entry' }
+    $expected[$e.Name]=$e.Value
+  }
+  if (-not $expected.ContainsKey('pyvenv.cfg')) { throw 'missing venv configuration pin' }''' + _runtime_scan(legacy) + r'''  $location=Join-Path $venv 'thaliris-runtime-location.json'
   if (Test-Path -LiteralPath $location) {
     SafePath $location
     if (-not $expected.ContainsKey('thaliris-runtime-location.json')) { throw 'runtime location anchor is not pinned' }
@@ -190,7 +246,7 @@ function AssertRuntime($bytes,$exe,$identity) {
   if ([IO.Path]::GetExtension($exe) -ieq '.exe') {
     # Use the same short/long distlib ABI as Python installation admission.
     # Successful dispatch via a surviving old interpreter is still relocation.
-    $data=[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe))
+    $data=[Text.Encoding]::UTF8.GetString(''' + ("[IO.File]::ReadAllBytes($exe)" if legacy else "$launcherBytes") + r''')
     $bindings=[regex]::Matches($data,'__WINDOWS_LAUNCHER_BINDING__PK\x03\x04')
     if ($bindings.Count -ne 1) { throw 'Windows console launcher interpreter binding unavailable' }
     $bound=$bindings[0].Groups[1].Value;if (-not $bound) { $bound=$bindings[0].Groups[2].Value }
@@ -198,12 +254,12 @@ function AssertRuntime($bytes,$exe,$identity) {
     if (-not [IO.Path]::IsPathRooted($bound) -or $bound -ine $interpreter) { throw 'runtime launcher location changed: interpreter must be in same final directory' }
     SafePath $interpreter
   }
-  $config=Get-Content -LiteralPath (Join-Path $venv 'pyvenv.cfg') -Raw
+''' + (r'''  $config=Get-Content -LiteralPath (Join-Path $venv 'pyvenv.cfg') -Raw
   if ($config -notmatch '(?im)^\s*include-system-site-packages\s*=\s*false\s*$') { throw 'system site packages enabled' }
   foreach ($pth in (Get-ChildItem -LiteralPath $venv -Recurse -Force -Filter '*.pth' -File)) {
     foreach ($line in (Get-Content -LiteralPath $pth.FullName)) { if ($line.Trim() -and -not $line.TrimStart().StartsWith('#')) { throw 'external .pth execution or import path' } }
   }
-}
+''' if legacy else "") + r'''}
 function Replay($hostHome,$journal,$raw) {
   $h=$raw|ConvertFrom-Json
   if ($null -eq $h -or $null -ne $h.agent_id -or $null -ne $h.agent_type -or $h.readonly -eq $true -or $h.fenced -eq $true) { throw 'HOST_MAINTENANCE_ACTOR_DENIED' }
@@ -295,6 +351,19 @@ try {
   $manifest=$env:THALIRIS_INSTALL_MANIFEST; $identity=$env:THALIRIS_RUNTIME_SHA256; $exe=$env:THALIRIS_EXECUTABLE
   $hostHome=[IO.Path]::GetDirectoryName($manifest);$journal=Join-Path $hostHome 'thaliris-host-transition.json'
   if (Exists $journal) {
+    if (-not $env:THALIRIS_HOOK_EVENT) {
+      # The runner has no parsed argv here. Always stop before dispatch.
+      # Only the runner's own pins supply identity; never select a runtime
+      # from an unfinished journal or infer that the live Host has loaded it.
+      $status='UNKNOWN'
+      try {
+        SafePath $manifest
+        AssertRuntime ([IO.File]::ReadAllBytes($manifest)) $exe $identity
+        $status='MATCH'
+      } catch {}
+      @{ok=$false;status='HOST_TRANSITION_PENDING';transition_pending=$true;runtime_status=$status;execution_assurance='UNKNOWN';diagnostic='Replay the original standalone maintenance contract';decision_required=$true}|ConvertTo-Json -Compress|Write-Output
+      exit 1
+    }
     if ($env:THALIRIS_HOOK_EVENT -ceq 'PreToolUse') {
       $raw=[Console]::In.ReadToEnd()
       Replay $hostHome $journal $raw
@@ -368,8 +437,8 @@ try {
 def recovery_source(previous: bool = False, pin: bool = False) -> str:
     """Literal recovery policy survives removed uninstall entrypoints.
 
-    This uses the same runtime verifier and replay parser as the on-disk
-    preflight. It imports no damaged/new disk policy to decide admission.
+    Inline recovery retains the original full scan and shared replay parser.
+    It imports no damaged/new disk policy to decide admission.
     The caller sets $cause; with ``pin`` also $expected, its Hook script pin. ``previous`` renders the exact 0.5.4 literal for recognition.
     """
     if previous:
@@ -408,7 +477,7 @@ function Stale($m,$n,$w) {
   } catch { return $false }
 }
 ''' if pin else ""
-    return _strip(_platform_source() + stale + r'''
+    return _strip(_platform_source(legacy=True) + stale + r'''
 try {
   $hostHome=[IO.Path]::GetDirectoryName($env:THALIRIS_INSTALL_MANIFEST)
   $journal=Join-Path $hostHome 'thaliris-host-transition.json'
@@ -436,9 +505,11 @@ def _strip(source: str) -> str:
 
 # The on-disk preflight digest pinned by 0.5.4 and earlier entry literals.
 _PREVIOUS_PREFLIGHT_SHA256 = "e8974be7983125d9c3d592df9e1121b07608623f87926302984f7c24b436c542"
+# Exact script pin before the single-pass scan and pending diagnostic.
+_PRE_SCAN_PREFLIGHT_SHA256 = "ab366cabdfe24329d578e4d876ea92c69c6895f01328b87e7675e3a5d4f7f278"
 
 
-def entry_source(previous: bool = False) -> str:
+def entry_source(previous: bool = False, *, pre_scan: bool = False) -> str:
     if previous:
         return (
             "$ErrorActionPreference='Stop';try{"
@@ -452,7 +523,7 @@ def entry_source(previous: bool = False) -> str:
             + "}else{"
             + "@{ok=$false;status='THALIRIS_RUNTIME_IDENTITY_MISMATCH';execution_assurance='UNKNOWN';diagnostic=$_.Exception.Message}|ConvertTo-Json -Compress|Write-Output};exit 1}"
         )
-    digest = hashlib.sha256(script_bytes()).hexdigest()
+    digest = _PRE_SCAN_PREFLIGHT_SHA256 if pre_scan else hashlib.sha256(script_bytes()).hexdigest()
     # Run the hashed bytes themselves: `& file.ps1` is refused under the
     # default Restricted execution policy and would reread a mutable file.
     # The preflight digest is part of the Hook script the Host pins, so a
@@ -471,9 +542,10 @@ def entry_source(previous: bool = False) -> str:
     )
 
 
-def command_entry(previous: bool = False) -> str:
+@cache
+def command_entry(previous: bool = False, *, pre_scan: bool = False) -> str:
     """Pack one literal policy to fit cmd's physical 8191-character line."""
-    return packed_literal_without_variables(entry_source(previous))
+    return packed_literal_without_variables(entry_source(previous, pre_scan=pre_scan))
 
 
 def encoded_entry() -> str:

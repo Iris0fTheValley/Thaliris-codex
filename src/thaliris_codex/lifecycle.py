@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 import hashlib
 import base64
 import json
@@ -424,7 +425,7 @@ def _v041_host_run_script_bytes(executable: Path, runtime_sha256: str) -> bytes:
     ).encode("ascii")
 
 
-def host_hook_script_bytes(previous: bool = False) -> bytes:
+def host_hook_script_bytes(previous: bool = False, *, pre_scan: bool = False) -> bytes:
     """Reach exact actor navigation even when cwd has no ancestor marker.
 
     The verified receiver performs repository selection. This does not create
@@ -433,7 +434,12 @@ def host_hook_script_bytes(previous: bool = False) -> bytes:
     old = _pre_repository_association_host_hook_script_bytes(previous)
     begin = old.index(b'set "_thaliris_search_dir=%CD%"\r\n')
     end = old.index(b':thaliris_dispatch\r\n', begin)
-    return old[:begin] + old[end:]
+    script = old[:begin] + old[end:]
+    if pre_scan:
+        # Only the preflight pin changed in this generation's entry.
+        script = script.replace(host_preflight.command_entry().encode("ascii"),
+                                host_preflight.command_entry(pre_scan=True).encode("ascii"))
+    return script
 
 
 def _pre_repository_association_host_hook_script_bytes(previous: bool = True) -> bytes:
@@ -494,13 +500,13 @@ def _pre_catalog_recovery_host_hook_script_bytes(previous: bool = True) -> bytes
     ).encode("ascii")
 
 
-def host_run_script_bytes(executable: Path, runtime_sha256: str, previous: bool = False) -> bytes:
+def host_run_script_bytes(executable: Path, runtime_sha256: str, previous: bool = False, *, pre_scan: bool = False) -> bytes:
     """Render the installed command used for bootstrap and managed CLI calls."""
     if not re.fullmatch(r"[0-9a-f]{64}", runtime_sha256):
         raise ValueError("invalid installed runtime identity")
     if any(character in str(executable) for character in ('"', "%", "!", "`", "\r", "\n")):
         raise ValueError("runtime path is unsafe for cmd")
-    entry = host_preflight.command_entry(previous)
+    entry = host_preflight.command_entry(previous, pre_scan=pre_scan)
     return (
         "@echo off\r\n"
         "setlocal DisableDelayedExpansion\r\n"
@@ -539,6 +545,7 @@ def installed_run_script_identity(contents: bytes) -> tuple[Path, str] | None:
     try:
         return (path, identity.group(1)) if contents in {
             host_run_script_bytes(path, identity.group(1)),
+            host_run_script_bytes(path, identity.group(1), pre_scan=True),
             host_run_script_bytes(path, identity.group(1), previous=True),
             _previous_host_run_script_bytes(path, identity.group(1)),
             _v041_host_run_script_bytes(path, identity.group(1)),
@@ -640,10 +647,10 @@ def _v041_pinned_host_command(script: Path, executable: Path, executable_sha256:
 
 def _pinned_host_source(script: Path, executable: Path, executable_sha256: str,
                         runtime_sha256: str | None, event: str, *, previous: bool = False,
-                        v054: bool = False) -> str:
+                        v054: bool = False, pre_scan: bool = False) -> str:
     """Build the generated inline Host check; modified trampoline bytes cannot skip it.
 
-    ``previous`` and ``v054`` render earlier registrations for exact recognition.
+    The historical variants render earlier registrations for exact recognition.
     """
     payload = {
         "script": str(script), "executable": str(executable), "sha": executable_sha256,
@@ -651,7 +658,7 @@ def _pinned_host_source(script: Path, executable: Path, executable_sha256: str,
     }
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     script_sha = hashlib.sha256(_pre_repository_association_host_hook_script_bytes() if previous
-                                else host_hook_script_bytes(previous=v054)).hexdigest()
+                                else host_hook_script_bytes(previous=v054, pre_scan=pre_scan)).hexdigest()
     old = previous or v054
     if old:
         data = base64.b64encode(text.encode("utf-8")).decode("ascii")
@@ -696,7 +703,7 @@ def _pinned_host_command(script: Path, executable: Path, executable_sha256: str,
     return 'powershell.exe -NoProfile -NonInteractive -Command "' + source + '"'
 
 
-def _pinned_host_payload(command: str) -> dict[str, Any] | None:
+def _pinned_host_payload(command: str, *, current_only: bool = False) -> dict[str, Any] | None:
     prefix = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
     packed_prefix = 'powershell.exe -NoProfile -NonInteractive -Command "'
     if not command.startswith((prefix, packed_prefix)):
@@ -723,8 +730,13 @@ def _pinned_host_payload(command: str) -> dict[str, Any] | None:
             return None
         if not isinstance(payload, dict) or set(payload) != {"script", "executable", "sha", "runtime", "event", "abi"}:
             return None
+        args = (Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"])
+        if command == _pinned_host_command(*args):
+            return payload
+        if current_only:
+            return None
         if command not in {
-            _pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"]),
+            packed_prefix + host_preflight.packed_literal_without_variables(_pinned_host_source(*args, pre_scan=True)) + '"',
             _legacy_pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"]),
             _v041_pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"], payload["abi"]),
             'powershell.exe -NoProfile -NonInteractive -Command "' + host_preflight.packed_literal_without_variables(
@@ -746,12 +758,21 @@ def _looks_host_trampoline(command: str) -> bool:
                                    'powershell.exe -NoProfile -NonInteractive -Command "')))
 
 
+def _runtime_pin_matches(executable: str, sha: str, manifest: Path, identity: str) -> bool:
+    try:
+        record = runtime_identity.validate_manifest(manifest.read_bytes(), Path(executable), identity)
+        return record["executable_sha256"] == sha
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def _host_hook_command_is_managed(
     value: object,
     event: str,
     codex_home: Path,
     *,
     require_current_pin: bool = False,
+    verify_pin: Callable[[str, str, Path, str], bool] = _runtime_pin_matches,
 ) -> bool:
     """Recognize only complete direct legacy or generated trampoline handlers."""
     if event not in HOOK_EVENTS:
@@ -765,7 +786,7 @@ def _host_hook_command_is_managed(
     command = value.get("command")
     if not isinstance(command, str):
         return False
-    pinned = _pinned_host_payload(command)
+    pinned = _pinned_host_payload(command, current_only=require_current_pin)
     if pinned is not None:
         try:
             script = Path(pinned["script"])
@@ -785,10 +806,7 @@ def _host_hook_command_is_managed(
                 and not (codex_home / HOST_PREFLIGHT_SCRIPT_NAME).is_symlink()
                 and (codex_home / HOST_PREFLIGHT_SCRIPT_NAME).read_bytes() == host_preflight.script_bytes()
                 and executable.is_file() and not executable.is_symlink()
-                and hashlib.sha256(executable.read_bytes()).hexdigest() == pinned["sha"]
-                and runtime_identity.validate_manifest(
-                    (codex_home / runtime_identity.MANIFEST_NAME).read_bytes(), executable, pinned["runtime"]
-                ) is not None
+                and verify_pin(str(executable), pinned["sha"], codex_home / runtime_identity.MANIFEST_NAME, pinned["runtime"])
             )
         except (OSError, RuntimeError, ValueError):
             return False
@@ -809,7 +827,9 @@ def _host_hook_command_is_managed(
         if not script.is_absolute() or script.resolve(strict=True) != (codex_home / HOST_HOOK_SCRIPT_NAME).resolve(strict=True):
             return False
         if script.is_symlink() or script.read_bytes() not in {
-            host_hook_script_bytes(), host_hook_script_bytes(previous=True), _pre_repository_association_host_hook_script_bytes(), _pre_catalog_recovery_host_hook_script_bytes(), _v041_host_hook_script_bytes(), _previous_host_hook_script_bytes(), _legacy_host_hook_script_bytes()
+            host_hook_script_bytes(), host_hook_script_bytes(pre_scan=True), host_hook_script_bytes(previous=True),
+            _pre_repository_association_host_hook_script_bytes(), _pre_catalog_recovery_host_hook_script_bytes(),
+            _v041_host_hook_script_bytes(), _previous_host_hook_script_bytes(), _legacy_host_hook_script_bytes()
         }:
             return False
         if not executable.is_absolute() or executable.is_symlink():
@@ -821,12 +841,9 @@ def _host_hook_command_is_managed(
             return True
         return (
             executable.is_file()
-            and hashlib.sha256(executable.read_bytes()).hexdigest() == match.group("sha").lower()
             and match.group("runtime") is not None
-            and runtime_identity.validate_manifest(
-                (codex_home / runtime_identity.MANIFEST_NAME).read_bytes(), executable,
-                match.group("runtime").lower(),
-            ) is not None
+            and verify_pin(str(executable), match.group("sha").lower(), codex_home / runtime_identity.MANIFEST_NAME,
+                           match.group("runtime").lower())
             and match.group("abi") == MANAGED_HOOK_ABI
         )
     except (OSError, RuntimeError, ValueError):
@@ -1373,6 +1390,9 @@ def host_hooks_health(codex_home: Path) -> dict[str, str]:
         return {"hooks_configured": "UNKNOWN", "host_hook_manual_action_required": "YES"}
     present = True
     manual = False
+    # One disk-health observation covers every event with the same pins.
+    # Never carry a successful observation into the next call or dispatch.
+    verify_pin = cache(_runtime_pin_matches)
     for event in HOOK_EVENTS:
         entries = data["hooks"].get(event)
         if not isinstance(entries, list):
@@ -1383,7 +1403,7 @@ def host_hooks_health(codex_home: Path) -> dict[str, str]:
             if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
             for handler in entry["hooks"]
             if _host_hook_command_is_managed(
-                handler, event, codex_home, require_current_pin=True
+                handler, event, codex_home, require_current_pin=True, verify_pin=verify_pin
             )
         )
         present = present and count == 1

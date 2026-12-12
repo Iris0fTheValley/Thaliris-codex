@@ -155,20 +155,23 @@ def console_smoke(executable: Path, contents: bytes) -> dict[str, object]:
 
 
 def _is_link(path: Path) -> bool:
-    if path.is_symlink():
-        return True
     try:
         info = path.stat(follow_symlinks=False)
     except OSError:
         return False
-    return bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
 
 
 def _safe_file(path: Path) -> Path:
+    return _checked_file(path, tuple(path.parents))
+
+
+def _checked_file(path: Path, parents: tuple[Path, ...]) -> Path:
     if not path.is_absolute() or not path.is_file() or _is_link(path):
         raise ValueError(f"unsafe runtime file: {path}")
     resolved = path.resolve(strict=True)
-    for parent in (path, *path.parents):
+    for parent in (path, *parents):
         if _is_link(parent):
             raise ValueError(f"runtime path contains a symlink: {path}")
     return resolved
@@ -198,9 +201,8 @@ def _package_dir(executable: Path) -> Path:
     return package.resolve(strict=True)
 
 
-def _assert_isolated_venv(venv: Path) -> None:
-    """Reject Python startup paths that can import code outside the pinned tree."""
-    config = (venv / "pyvenv.cfg").read_text(encoding="utf-8")
+def _assert_isolated_config(contents: bytes) -> None:
+    config = contents.decode("utf-8")
     settings = {}
     for line in config.splitlines():
         if "=" in line:
@@ -208,24 +210,31 @@ def _assert_isolated_venv(venv: Path) -> None:
             settings[key.strip().casefold()] = value.strip().casefold()
     if settings.get("include-system-site-packages") != "false":
         raise ValueError("installed runtime must disable system site packages")
-    for pth in venv.rglob("*.pth"):
-        if _is_link(pth) or not pth.is_file():
-            raise ValueError("unsafe installed runtime .pth file")
-        try:
-            lines = pth.read_text(encoding="utf-8").splitlines()
-        except UnicodeError as exc:
-            raise ValueError("unsafe installed runtime .pth encoding") from exc
-        if any(line.strip() and not line.lstrip().startswith("#") for line in lines):
-            raise ValueError("installed runtime .pth may not execute or extend import paths")
+
+
+def _assert_isolated_pth(contents: bytes) -> None:
+    try:
+        lines = contents.decode("utf-8").splitlines()
+    except UnicodeError as exc:
+        raise ValueError("unsafe installed runtime .pth encoding") from exc
+    if any(line.strip() and not line.lstrip().startswith("#") for line in lines):
+        raise ValueError("installed runtime .pth may not execute or extend import paths")
+
+
+def _walk_error(error: OSError) -> None:
+    # os.walk would otherwise omit an unreadable subtree from the identity.
+    raise error
 
 
 def _files(venv: Path) -> dict[str, str]:
     result: dict[str, str] = {}
-    for root, dirs, files in os.walk(venv, followlinks=False):
+    for root, dirs, files in os.walk(venv, onerror=_walk_error, followlinks=False):
         root_path = Path(root)
         dirs[:] = sorted(dirs)
         for name in dirs:
             path = root_path / name
+            if path.match("*.pth"):
+                raise ValueError("unsafe installed runtime .pth file")
             if _is_link(path):
                 # CPython creates this relative, internal alias on 64-bit
                 # POSIX even with symlinks=False. Pin the link itself, while
@@ -238,10 +247,20 @@ def _files(venv: Path) -> dict[str, str]:
                     result["lib64"] = hashlib.sha256(b"symlink:lib").hexdigest()
                 else:
                     raise ValueError("installed runtime contains a symlink")
+        # Siblings share names of ancestors, never filesystem observations.
+        # Recheck every ancestor for each read, including after resolution.
+        parents = (root_path, *root_path.parents)
+        prefix = "" if root_path == venv else root_path.relative_to(venv).as_posix() + "/"
         for name in sorted(files):
-            relative = (root_path / name).relative_to(venv).as_posix()
-            path = _safe_file(root_path / name)
-            result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            path = root_path / name
+            relative = prefix + name
+            contents = _checked_file(path, parents).read_bytes()
+            # Validate Python startup inputs from the exact bytes we pin.
+            if relative == "pyvenv.cfg":
+                _assert_isolated_config(contents)
+            elif path.match("*.pth"):
+                _assert_isolated_pth(contents)
+            result[relative] = hashlib.sha256(contents).hexdigest()
     if not result or "pyvenv.cfg" not in result:
         raise ValueError("installed runtime is incomplete")
     return dict(sorted(result.items()))
@@ -251,17 +270,20 @@ def _manifest_bytes(executable: Path, *, candidate: bool) -> bytes:
     launcher = _safe_file(executable)
     package = _package_dir(launcher)
     venv = launcher.parent.parent.resolve(strict=True)
-    _assert_isolated_venv(venv)
     if candidate or (venv / LOCATION_NAME).exists():
         _assert_location(launcher)
         _assert_launcher_binding(launcher)
+    files = _files(venv)
+    launcher_key = launcher.relative_to(venv).as_posix()
+    if launcher_key not in files:
+        raise ValueError("installed runtime lacks launcher pin")
     record = {
         "format": MANIFEST_FORMAT,
         "executable": str(launcher),
-        "executable_sha256": hashlib.sha256(launcher.read_bytes()).hexdigest(),
+        "executable_sha256": files[launcher_key],
         "venv_dir": str(venv),
         "package_dir": str(package),
-        "files": _files(venv),
+        "files": files,
     }
     return (json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 

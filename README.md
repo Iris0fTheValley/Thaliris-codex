@@ -110,14 +110,16 @@ Controller 必须同时具备以下能力，每一项都很重要：
 
 各角色需要的能力与推荐模型：
 
+使用 Astra（包括省略模型时的默认路由）需要用户在当前任务中明确授权。Controller 的模型由 Host 或用户选择。
+
 | 角色 | 需要的能力 | GPT（Codex） |
 | --- | --- | --- |
-| Controller | 上述六项；整合原始目标、验收标准与证据，判定产品验收 | gpt-6.2-sol（high 或以上）；用户明确选用时可用 gpt-6.2-astra |
+| Controller | 上述六项；整合原始目标、验收标准与证据，判定产品验收 | gpt-6.3-astra（high 或以上） |
 | Investigator | 在选定范围内广泛、准确地收集事实与来源，说明已覆盖与未覆盖范围 | gpt-6-luna（max） |
 | Implementer | 在已确定的方向内实现、验证并修复普通缺陷，直到确定性收敛 | gpt-6-luna（max） |
-| Focused Implementer | 对耦合的不变量持续推理，吸收运行反馈直到语义收敛 | gpt-6.2-sol（high）；用户明确选用时可用 gpt-6.2-astra |
-| Reviewer | 独立挑战已收敛的候选，跨边界寻找反证，不被作者的框架带偏 | gpt-6.2-sol（high） |
-| Reasoning Specialist | 质疑问题框架、因果模型和决策依据 | gpt-6.2-sol（high）；用户明确选用时可用 gpt-6.2-astra |
+| Focused Implementer | 对耦合的不变量持续推理，吸收运行反馈直到语义收敛 | gpt-6.3-astra（high） |
+| Reviewer | 独立挑战已收敛的候选，跨边界寻找反证，不被作者的框架带偏 | gpt-6.3-astra（high） |
+| Reasoning Specialist | 质疑问题框架、因果模型和决策依据 | gpt-6.3-astra（high） |
 | Curator | 依据选定材料精确整理长期知识与 INDEX | gpt-6-luna（max） |
 | Verifier（Codex 兼容角色） | 只读检查验收证据、修改边界与同步 | gpt-6-luna（max） |
 
@@ -210,14 +212,14 @@ thaliris-core --root . --task-id "$TASK_ID" task-status
 
 ## Codex 原生集成
 
-Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks 与 session lifecycle。包依赖为 `thaliris>=0.6.3,<0.7`，而发行和 CI 使用 `release/core.lock.json` 选定的 Core 提交。Core 提供任务记录、证据、跨 Host 子代理和任务授权（authority）API。Codex adapter 负责原生准入、路由、身份关联和生命周期观察。详见[集成协议](adapter/codex/README.md)。
+Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks 与 session lifecycle。包依赖为 `thaliris>=0.6.4,<0.7`，而发行和 CI 使用 `release/core.lock.json` 选定的 Core 提交。Core 提供任务记录、证据、跨 Host 子代理和任务授权（authority）API。Codex adapter 负责原生准入、路由、身份关联和生命周期观察。详见[集成协议](adapter/codex/README.md)。
 
 普通角色的模型/effort 默认路由如下；Controller 会在受管派发检查后为精确注册的 Thaliris 角色补齐省略的选择字段，显式选择保留：
 
 | 角色 | 默认模型 | 默认 effort |
 | --- | --- | --- |
 | Investigator、Implementer、Curator、Verifier | gpt-6-luna | max |
-| Reasoning Specialist、Focused Implementer、Reviewer | gpt-6.2-sol | high |
+| Reasoning Specialist、Focused Implementer、Reviewer | gpt-6.3-astra | high |
 
 角色与执行模型分离。Fresh Child 是通过选择性 Handoff 创建的新原生角色会话：Codex V2 使用 fork_turns=none，V1 使用 fork_context=false；只传递当前工作所需的事实、约束、来源和验收，不传父级对话历史。已完成调查的来源仍可重新打开，子角色沿用其选定范围，不替 Controller 作架构或全局验收决定。
 
@@ -230,5 +232,7 @@ Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks
 通常在 Codex 中明确请求安装、更新或检查 Thaliris，由安装的维护客户端按可信的精确 release input 执行。首次安装、updater 缺失或恢复使用系统 Python 3.11+ 和 thaliris-bootstrap.py；精确命令、manifest/digest 信任选择及维护边界见[发行版生命周期](docs/release-lifecycle.md)。本地只读状态入口是 thaliris-release status。
 
 安装 Host 集成之后，owning Controller 对有实质性文件修改的项目使用已安装 pinned runner 为目标仓库运行一次 codex-bootstrap；这也适用于 README 修改。Bootstrap 不创建 Git 仓库；聊天和只读工作不需要它。Core 和项目启动各自负责不同的部分，源码修改不证明当前 Codex 已加载更新。
+
+正常情况下，`codex-bootstrap` 一次返回完整的 Controller 常驻指令。程序在输出前校验摘要、长度和边界。若输出被截断或过滤，即使仍能看到 END，也请用 `controller-instructions --resident` 重新获取。需要小分片时，参见[恢复步骤](docs/thaliris-controller.md#guidance-delivery-and-retrieval)。
 
 更多 Codex 维护和源码开发说明见[发行版生命周期](docs/release-lifecycle.md)、[Host 维护契约](docs/thaliris-host-maintenance.md)、[Authority 契约](docs/thaliris-task-authority.md)和[adapter 集成协议](adapter/codex/README.md)。

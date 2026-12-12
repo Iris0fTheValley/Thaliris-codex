@@ -1,4 +1,5 @@
 """Explicit retrieval of Controller procedures; never a child injection."""
+from collections.abc import Iterable
 from pathlib import Path
 import hashlib
 import json
@@ -71,7 +72,7 @@ def render(runner: str = "<installed pinned runner>", *, section: str | None = N
         f"{_role_model_selection(role)} |"
         for role in roles.role_choices() if role != "controller"
     )
-    rendered = source.replace("@RUNNER@", runner).replace("@ROLE_ROWS@", rows).replace(
+    rendered = source.replace("@ASTRA_MODEL@", roles.ASTRA_DEFAULT_MODEL).replace("@RUNNER@", runner).replace("@ROLE_ROWS@", rows).replace(
         "@WAITING_INSTRUCTIONS@", _WAITING_INSTRUCTIONS
     ).replace(
         "@EXECUTION_OBSERVATION_INSTRUCTIONS@", _EXECUTION_OBSERVATION_INSTRUCTIONS.strip()
@@ -86,9 +87,10 @@ def _rendered_section(rendered: str, section: str) -> str:
 
 
 def index(runner: str) -> str:
-    return "# Controller procedure index\n\nBootstrap delivers bounded guidance and a digest-pinned continuation command when more remains. " \
-        f"Restart bounded recovery with `{runner} controller-instructions --resident --offset 0`. " \
-        f"Follow each continuation in order. Explicit full recovery is `{runner} controller-instructions --resident`. " \
+    return "# Controller procedure index\n\nBootstrap normally includes the entire resident frame. " \
+        f"Recover clipping with `{runner} controller-instructions --resident`. " \
+        f"For smaller slices use `{runner} controller-instructions --resident --offset 0 --limit 1024` " \
+        "and follow the returned commands in order. " \
         "Retrieve recovery/maintenance when needed, or an exact section when context is missing. " \
         "Retrieval grants no authority.\n\n" + "\n".join(
             f"- {title}: `{runner} controller-instructions --section {name}`"
@@ -190,8 +192,58 @@ def resident_chunk(runner: str, *, offset: int, limit: int | None = None,
     )
 
 
+def verify_resident_chunks(chunks: Iterable[dict[str, object]]) -> str:
+    """Check an optional bootstrap prefix and recovery rows, without asserting receipt."""
+    parts = []
+    end = 0
+    metadata = None
+    terminal = False
+    for chunk in chunks:
+        if "controller_guidance" in chunk:
+            if parts:
+                raise ValueError("unexpected resident bootstrap after first chunk")
+            chunk = {
+                **{key.removeprefix("controller_guidance_"): value for key, value in chunk.items()
+                   if key.startswith("controller_guidance_")},
+                "controller_guidance_sha256": chunk.get("controller_guidance_sha256"),
+                "controller_guidance_utf8_bytes": chunk.get("controller_guidance_utf8_bytes"),
+                "content": chunk["controller_guidance"], "offset_unit": "unicode-code-points",
+            }
+        current = tuple(chunk.get(key) for key in (
+            "controller_guidance_sha256", "controller_guidance_utf8_bytes",
+            "delivery_sha256", "delivery_utf8_bytes", "delivery_code_points",
+        ))
+        if metadata is None:
+            metadata = current
+        part = chunk.get("content")
+        if (terminal or current != metadata or chunk.get("offset") != end
+                or chunk.get("offset_unit") != "unicode-code-points" or not isinstance(part, str) or not part):
+            raise ValueError("inconsistent resident chunk metadata or offset")
+        end += len(part)
+        terminal = end == metadata[4]
+        if (chunk.get("end_offset") != end or "next_offset" not in chunk
+                or chunk["next_offset"] != (None if terminal else end)):
+            raise ValueError("invalid resident continuation offset")
+        parts.append(part)
+    if not terminal or metadata is None:
+        raise ValueError("incomplete resident delivery")
+    digest, byte_count, delivery_digest, delivery_bytes, _ = metadata
+    frame = "".join(parts)
+    encoded = frame.encode("utf-8")
+    if len(encoded) != delivery_bytes or hashlib.sha256(encoded).hexdigest() != delivery_digest:
+        raise ValueError("resident delivery integrity mismatch")
+    begin = "<!-- THALIRIS CONTROLLER GUIDANCE BEGIN -->\n"
+    end_marker = f"\n<!-- THALIRIS CONTROLLER GUIDANCE END sha256={digest} utf8_bytes={byte_count} -->\n"
+    if not frame.startswith(begin) or not frame.endswith(end_marker):
+        raise ValueError("invalid resident frame")
+    body = frame[len(begin):-len(end_marker)].encode("utf-8")
+    if len(body) != byte_count or hashlib.sha256(body).hexdigest() != digest:
+        raise ValueError("resident body integrity mismatch")
+    return frame
+
+
 def guidance_delivery_fields(runner: str, acknowledged_sha256: str | None = None) -> dict[str, object]:
-    """Include a bounded first chunk unless its exact digest was acknowledged.
+    """Deliver resident guidance once within budget, with a bounded fallback.
 
     The digest is a rendering hint only. It grants no task, session, Host, or
     control authority, and no delivery state is persisted between invocations.
@@ -233,11 +285,13 @@ def guidance_delivery_fields(runner: str, acknowledged_sha256: str | None = None
         "controller_guidance_next_command": first["next_command"],
         "controller_guidance": first["content"],
     })
-    if not complete:
+    if complete:
+        verify_resident_chunks([fields])
+    else:
         fields["controller_guidance_delivery_instructions"] = (
             "INCOMPLETE: read all of controller_guidance and follow controller_guidance_next_command. "
             "Read each full content and follow next_command until next_offset is null. "
-            "Verify contiguous offsets, matching metadata, and the verbatim joined frame's digest, "
-            "lengths and BEGIN/END before digest reuse. Clipping or filtering invalidates receipt."
+            "Recover clipping or a changed render via controller-instructions --resident. "
+            "Never acknowledge a clipped or filtered copy."
         )
     return fields

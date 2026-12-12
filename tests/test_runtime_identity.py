@@ -95,6 +95,54 @@ def test_install_manifest_pins_package_and_reports_restart(tmp_path: Path, monke
     assert (home / runtime_identity.MANIFEST_NAME).read_bytes() == manifest
 
 
+def test_health_verifies_each_pin_once_and_rechecks_bytes_on_next_call(tmp_path, monkeypatch, pinned_test_thaliris):
+    exe, sha = pinned_test_thaliris
+    manifest = runtime_identity.manifest_bytes(exe)
+    pin = runtime_identity.manifest_identity(manifest)
+    (tmp_path / runtime_identity.MANIFEST_NAME).write_bytes(manifest)
+    (tmp_path / lifecycle.HOST_HOOK_SCRIPT_NAME).write_bytes(lifecycle.host_hook_script_bytes())
+    (tmp_path / host_preflight.NAME).write_bytes(host_preflight.script_bytes())
+    hooks = lifecycle.host_hook_spec(tmp_path, exe, sha, pin)
+    registration = tmp_path / "hooks.json"
+    registration.write_text(json.dumps(hooks), encoding="utf-8")
+    scans = []
+    scan = runtime_identity._files
+
+    def track(root):
+        scans.append(root)
+        return scan(root)
+
+    monkeypatch.setattr(runtime_identity, "_files", track)
+    assert lifecycle.host_hooks_health(tmp_path)["hooks_configured"] == "YES"
+    assert scans == [exe.parent.parent]
+    bad_hooks = lifecycle.host_hook_spec(tmp_path, exe, "0" * 64, pin)
+    bad_hooks["hooks"]["Stop"] = hooks["hooks"]["Stop"]
+    registration.write_text(json.dumps(bad_hooks), encoding="utf-8")
+    assert lifecycle.host_hooks_health(tmp_path)["hooks_configured"] == "NO"
+    assert len(scans) == 3
+    registration.write_text(json.dumps(hooks), encoding="utf-8")
+    package = exe.parent.parent / "Lib/site-packages/thaliris_codex/cli.py"
+    before = package.stat()
+    package.write_bytes(b"X" * before.st_size)
+    os.utime(package, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert lifecycle.host_hooks_health(tmp_path)["hooks_configured"] == "NO"
+    assert len(scans) == 4
+
+
+def test_manifest_does_not_omit_unreadable_subtrees(monkeypatch, pinned_test_thaliris):
+    exe, _ = pinned_test_thaliris
+    scandir = os.scandir
+
+    def deny(path):
+        if Path(path) == exe.parent.parent / "Lib":
+            raise PermissionError("unreadable subtree")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", deny)
+    with pytest.raises(PermissionError, match="unreadable subtree"):
+        runtime_identity.manifest_bytes(exe)
+
+
 def test_idempotent_host_install_does_not_request_another_restart(tmp_path: Path, monkeypatch, pinned_test_thaliris) -> None:
     home = tmp_path / "codex-home"
     monkeypatch.setenv("CODEX_HOME", str(home))

@@ -121,9 +121,9 @@ def test_audit_dangling_refs_are_rejected_and_shorthand_reuses_qualified_source(
     identity = ("--handoff-id", handoff, "--agent-id-hash", agent_hash)
     code, rejected = _run(root, task_id, capsys, *case["legacy_argv"], "--observation-json", json.dumps(case["reconstructed_body"]), *identity)
     assert code == 2 and rejected["code"] == case["code"]
-    code, rejected = _run(root, task_id, capsys, *case["legacy_argv"], "--observation-json", json.dumps(_observation("O" * 24)), *identity)
+    code, rejected = _run(root, task_id, capsys, *case["legacy_argv"], "--observation-json", json.dumps(_observation("O" * 24 + "!")), *identity)
     assert code == 2 and rejected["code"] == "CONTINUITY_INVALID"
-    assert "23 characters" in rejected["recovery"]
+    assert rejected["error"] == "invalid observation id"
 
     command = "task-observe --text 'Observed signal' --source-path 'checks/exact result.txt:5' --uncertainty 'Repeatability unknown'"
     entries = []

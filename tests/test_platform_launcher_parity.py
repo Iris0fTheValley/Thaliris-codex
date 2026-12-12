@@ -1,6 +1,8 @@
 """Actual independent Windows preflight, including the recovery verifier."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -82,3 +84,22 @@ def test_platform_rejects_runtime_drift_before_dispatch(tmp_path, drift):
         runtime_identity.validate_manifest(manifest, exe, runtime_identity.manifest_identity(manifest))
     with pytest.raises(ValueError, match="platform runtime preflight failed"):
         host_preflight.verify_runtime(exe, manifest)
+
+
+@pytest.mark.parametrize("unsafe", [b"import external\n", b"# invalid encoding \xff\n"])
+def test_single_pass_checks_pth_even_when_re_pinned(tmp_path, unsafe):
+    exe, interpreter = runtime(tmp_path)
+    _console_launcher(exe, interpreter, b"\n")
+    relative = "Lib/site-packages/extra.PTH"
+    pth = exe.parent.parent / relative
+    pth.write_bytes(b"# comment\n")
+    manifest = runtime_identity.manifest_bytes(exe)
+    host_preflight.verify_runtime(exe, manifest)
+    pth.write_bytes(unsafe)
+    with pytest.raises(ValueError, match=r"\.pth"):
+        runtime_identity.manifest_bytes(exe)
+    record = json.loads(manifest)
+    record["files"][relative] = hashlib.sha256(unsafe).hexdigest()
+    repinned = (json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    with pytest.raises(ValueError, match="platform runtime preflight failed"):
+        host_preflight.verify_runtime(exe, repinned)

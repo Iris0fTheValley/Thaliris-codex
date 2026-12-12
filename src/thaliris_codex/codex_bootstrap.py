@@ -427,7 +427,7 @@ def _controller_guidance_runner() -> str:
 
 
 def controller_guidance_fields(acknowledged_sha256: str | None = None) -> dict[str, object]:
-    """Return the bounded first guidance chunk or exact-digest deduplication metadata."""
+    """Deliver verified guidance, a bounded fallback or exact-digest deduplication metadata."""
     from . import controller_instructions
     return controller_instructions.guidance_delivery_fields(
         _controller_guidance_runner(), acknowledged_sha256

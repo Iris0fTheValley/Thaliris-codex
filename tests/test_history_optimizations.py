@@ -469,36 +469,42 @@ def test_resident_chunks_reassemble_exact_unicode_delivery(monkeypatch):
     assert rows[-1]["controller_guidance_utf8_bytes"] == len(guidance.resident("runner").encode())
     assert "THALIRIS CONTROLLER GUIDANCE END" in delivery
 
-    def complete(sequence):
-        expected_offset = 0
-        for item in sequence:
-            assert item["offset"] == expected_offset
-            assert item["controller_guidance_sha256"] == digest
-            assert item["controller_guidance_utf8_bytes"] == rows[0]["controller_guidance_utf8_bytes"]
-            assert item["delivery_sha256"] == rows[0]["delivery_sha256"]
-            assert item["delivery_utf8_bytes"] == rows[0]["delivery_utf8_bytes"]
-            assert item["delivery_code_points"] == rows[0]["delivery_code_points"]
-            expected_offset = item["end_offset"]
-        assert sequence[-1]["next_offset"] is None
-        stitched = "".join(item["content"] for item in sequence)
-        assert len(stitched) == rows[0]["delivery_code_points"]
-        assert len(stitched.encode()) == rows[0]["delivery_utf8_bytes"]
-        assert hashlib.sha256(stitched.encode()).hexdigest() == rows[0]["delivery_sha256"]
-
-    complete(rows)
-    with pytest.raises(AssertionError):
-        complete(rows[1:])
-    with pytest.raises(AssertionError):
-        complete([rows[1], rows[0], *rows[2:]])
-    with pytest.raises(AssertionError):
-        complete([rows[0], rows[-1]])
-    with pytest.raises(AssertionError):
-        complete([rows[0], *rows[2:]])
+    assert guidance.verify_resident_chunks(rows) == delivery
+    for invalid in ([], rows[1:], [rows[1], rows[0], *rows[2:]], [rows[0], rows[-1]],
+                    [rows[0], *rows[2:]], rows[:-1], rows + [rows[-1]]):
+        with pytest.raises(ValueError):
+            guidance.verify_resident_chunks(invalid)
 
     with pytest.raises(core.ThalirisError, match="digest differs"):
         guidance.resident_chunk("changed-runner", offset=7, limit=7, expected_sha256=digest)
     with pytest.raises(ValueError, match="continuation requires"):
         guidance.resident_chunk("runner", offset=7, limit=7)
+
+
+@pytest.mark.parametrize("damage", ["body", "frame", "clipped", "digest", "bytes", "offset"])
+def test_normal_delivery_rejects_corruption_before_emission(monkeypatch, damage):
+    original = guidance._resident_chunk_from_content
+
+    def damaged(*args, **kwargs):
+        row = original(*args, **kwargs)
+        frame = row["content"]
+        if damage in {"body", "frame"}:
+            # Even a recomputed outer digest cannot hide an altered body or boundary.
+            row["content"] = frame.replace("Controller", "ControllEr", 1) if damage == "body" else frame.replace("END", "ENd")
+            row["delivery_sha256"] = hashlib.sha256(row["content"].encode()).hexdigest()
+        elif damage == "clipped":
+            row["content"] = frame[:100] + frame[-200:]
+        elif damage == "digest":
+            row["delivery_sha256"] = "0" * 64
+        elif damage == "bytes":
+            row["delivery_utf8_bytes"] += 1
+        else:
+            row["end_offset"] -= 1
+        return row
+
+    monkeypatch.setattr(guidance, "_resident_chunk_from_content", damaged)
+    with pytest.raises(ValueError, match="resident"):
+        guidance.guidance_delivery_fields("runner")
 
 
 def test_chunk_cli_preserves_full_default_and_rejects_invalid_options(tmp_path, capsys):

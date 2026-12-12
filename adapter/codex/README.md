@@ -19,10 +19,14 @@ not inject that full routine into every fresh child. Exceptional recovery/Host m
 context use the pinned runner's `controller-instructions --section <name>` on demand.
 The bare command returns the procedure index, without the full Controller manual.
 `controller-instructions --resident` returns the complete normal guidance when a
-bootstrap response is interrupted or truncated. Complete guidance is enclosed by
-BEGIN/END markers. Bootstrap JSON serializes the compact workspace status before
-receipt metadata and the guidance body, leaving the diagnosis readable if the output
-is truncated. The missing END marker still means no digest can be acknowledged. A
+bootstrap response is interrupted or truncated. A normal response includes one
+verified BEGIN/END frame after status diagnostics. The adapter checks lengths,
+offsets and SHA-256 before emission. If output is clipped or filtered, recover
+even if END is visible. Use `controller-instructions --resident --offset 0 --limit 1024`
+for smaller slices. For `INCLUDED_INCOMPLETE`, follow `controller_guidance_next_command`
+and each subsequent `next_command` in order. See the
+[delivery procedure](../../docs/thaliris-controller.md#guidance-delivery-and-retrieval).
+Only after reading a complete copy, a
 same-context bootstrap for another workspace may pass
 `--controller-guidance-sha256 <digest>` to omit that duplicate. This acknowledgement
 is caller-provided, is not inferred from emitted stdout, and is not persisted. New
@@ -206,7 +210,9 @@ The input contains `requirements: [{id, workchain_ref}]` and
 `handoffs: [{id, parent_handoff_id, candidate, producer, requirement_refs}]`.
 For new work, Controller preselects the next top-level managed dispatch in that same
 registration operation (or after requirements are already registered):
-`"next_dispatch":{"role":"investigator","expected_agent_type":"thaliris-investigator","candidate":"C1","requirement_refs":["R1"]}`.
+`"next_dispatch":{"role":"investigator","candidate":"C1","requirement_refs":["R1"]}`.
+The role binding supplies an omitted `expected_agent_type`. Explicit profiles must
+match the semantic role and actual dispatch exactly.
 The existing task lock and authority protect this one selection. The Hook supplies the
 Controller's existing session association, for a standalone runner call or for one literal
 piped into exactly one runner call (`'<json>' | & '<runner>' ... --input -`; Bash needs
@@ -340,16 +346,17 @@ PowerShell inline commands conservatively refuse raw smart quotes U+2018–U+201
 use JSON Unicode escapes such as `\u2019`. POSIX literals retain these Unicode characters.
 Executable syntax outside the payload retains readonly/control-state checks. Existing
 direct JSON and correctly native-escaped argv remain supported.
-Readonly children need no payload file write; `--input FILE` also accepts an existing file. Its minimal body is
-`{"id":"O1","text":"local fact","source_refs":["S1"]}`. If S1 is not already registered, add
-`sources: [{"id":"S1","kind":"local","locator":"tests/result.txt","summary":"exact output"}]`.
-Source refs must be nonempty and resolve to sources. The adapter fills candidate, handoff and
-requirement refs from the selected binding; conflicting explicit fields are rejected.
-No Controller revision CAS is required. A child's `id` and the ids of its embedded `sources`
-(with `source_refs` to them) are prefixed with its handoff id (`HANDOFF_ID.O1`), so parallel
-children may all report `O1`; an already-qualified id is kept and the response lists the stored
-`appended` ids. The stored id is bounded to 64 characters, so local ids stay short. A Controller
-historical import keeps its chosen id. `task-status` is compact by default (routing header,
+Readonly children can pass JSON directly or use an existing `--input FILE`.
+For example, a bound native child can submit
+`{"text":"local fact","sources":[{"kind":"local","locator":"tests/result.txt","summary":"exact output"}]}`.
+Omitted `source_refs` cites all embedded sources. Explicit selections require IDs on
+each embedded source and retain the exact selection. All references must resolve
+and the selection must be nonempty. The adapter generates missing observation and
+source IDs, shortens long local IDs deterministically and scopes them by handoff
+(`HANDOFF_ID.O1`). Use the returned `appended` IDs. The selected binding supplies
+candidate, handoff and requirement refs. Conflicting explicit fields are rejected.
+No Controller revision CAS is required. Controller historical imports still require
+explicit IDs and source references. `task-status` is compact by default (routing header,
 counts and the Core open-evidence summary: totals always, a bounded item list paged with
 `--evidence-offset N`); `task-status --view full` returns the full Evidence Continuity page and
 `--since-revision N` adds a bounded, non-exact `Changes Since` review hint. `task-get` retrieves

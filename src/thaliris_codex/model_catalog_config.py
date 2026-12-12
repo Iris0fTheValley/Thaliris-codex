@@ -66,7 +66,7 @@ _MODEL_PROFILES = {
             "gpt-reserve", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
             "codex-auto-review",
         }),
-        "absent": frozenset({"gpt-5.5"}),
+        "absent": frozenset({"gpt-5.5", "gpt-6.3-astra"}),
     },
     "bundled": {
         "matched": frozenset({
@@ -76,7 +76,7 @@ _MODEL_PROFILES = {
             "gpt-daybreak-blue-latest", "gpt-daybreak-red-latest",
             "codex-auto-review",
         }),
-        "absent": frozenset({"gpt-5.5"}),
+        "absent": frozenset({"gpt-5.5", "gpt-6.3-astra"}),
     },
 }
 _KNOWN_TARGET_CONTEXT = {

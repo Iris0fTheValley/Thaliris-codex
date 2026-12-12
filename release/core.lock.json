@@ -1,5 +1,5 @@
 {
   "repository": "Iris0fTheValley/Thaliris",
-  "commit": "966ed861675c128e03ce8552892087e4a42036d0",
-  "reason": "Core 0.6.3 (fulfillment/recovery receipts and bounded surface snapshots)"
+  "commit": "7d9ae750853f2759ff07c7dd896c9e8abae111ce",
+  "reason": "Core 0.6.4 (checked task transactions and bounded routing spillover)"
 }

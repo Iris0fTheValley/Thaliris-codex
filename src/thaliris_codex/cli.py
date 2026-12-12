@@ -103,20 +103,20 @@ def _controller_evidence_output(root: Path, args: argparse.Namespace, out: dict)
 
 
 @contextlib.contextmanager
-def _inline_input(value: str | None, input_path: str | None):
-    """Yield the one input path for a Controller operation.
+def _inline_input(value: str | None, input_path: str | None, *, parsed: bool = False):
+    """Yield a validated object or a Core-compatible input path.
 
     ``--input`` is a file path (``-`` reads stdin). ``--json`` carries one inline
     JSON object, optionally in the ``utf8-base64:`` transport that the PreToolUse
     hook applies to a single-quoted literal so shell quoting cannot alter it.
-    The decoded object is handed to Core through a private temporary file, so
-    Core's decoding, validation and error contract stay the single path.
+    Path-only consumers get a private temporary file for inline input.
+    Transactional writes need a completed input before taking the task lock.
     """
     if (value is None) == (input_path is None):
         raise ThalirisError("INPUT_SOURCE_INVALID", "exactly one of --input or --json is required",
                             recovery="pass --input <file|-> or --json '<one JSON object>'")
     if input_path is not None:
-        yield input_path
+        yield core._read_input(input_path) if parsed else input_path
         return
     try:
         body = observation_transport.decode(value)
@@ -128,10 +128,57 @@ def _inline_input(value: str | None, input_path: str | None):
     if not isinstance(body, dict):
         raise ThalirisError("INPUT_NOT_OBJECT", "task input must be a JSON object",
                             recovery="wrap the payload in a JSON object")
+    if parsed:
+        core._check_json(body)
+        yield body
+        return
     with tempfile.TemporaryDirectory(prefix="thaliris-json-") as directory:
         path = Path(directory) / "input.json"
         path.write_bytes(json.dumps(body, ensure_ascii=False).encode("utf-8"))
         yield str(path)
+
+
+_LEDGER_WRITES = {"task-update", "task-judge", "task-check", "task-promote", "task-artifact", *project_identity.MUTATIONS}
+
+
+@contextlib.contextmanager
+def _ledger_input(args: argparse.Namespace):
+    # The Core release with task_transaction accepts parsed task writes.
+    # Identity has a separate byte limit and input validation contract.
+    parsed = hasattr(core, "task_transaction")
+    if args.command == "task-artifact":
+        yield None
+    elif args.command in project_identity.MUTATIONS:
+        yield identity._read_identity_input(args.input) if parsed else args.input
+    else:
+        with _inline_input(getattr(args, "json", None), args.input, parsed=parsed) as source:
+            yield source
+
+
+def _ledger_write(root: Path, args: argparse.Namespace) -> dict:
+    actor = codex_adapter.controller_actor(args.role)
+    revision = args.base_revision
+    with _ledger_input(args) as source, task_authority.checked_transaction(root):
+        if args.command == "task-update":
+            out = task_update(root, actor, revision, source)
+        elif args.command == "task-judge":
+            out = core.task_judge(root, actor, revision, source, compact_evidence=True,
+                                  override_reason=args.override_reason)
+        elif args.command == "task-check":
+            out = core.task_check(root, actor, revision, source, supersede=args.supersede)
+        elif args.command == "task-promote":
+            out = task_promote(root, actor, revision, source)
+        elif args.command == "task-artifact":
+            out = task_artifact(root, revision, args.id, args.path, args.summary,
+                                producer=codex_adapter.semantic_role(args.producer_role) if args.producer_role else None,
+                                registered_by=actor, evidence_refs=args.source_ref or None, supersedes=args.supersedes or None)
+        elif args.command in project_identity.MUTATIONS:
+            out = getattr(identity, args.command.replace("-", "_"))(root, actor, revision, source)
+        else:
+            raise ValueError("unknown ledger write")
+        if out.get("ok"):
+            task_authority.checkpoint(root)
+        return out
 
 
 def _write_utf8(text: str, *, newline: bool = True) -> None:
@@ -472,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     bootstrap_requested = _requested_command(argv) == "codex-bootstrap"
     args = None
     root = None
+    attach_evidence = False
     try:
         args = _parser().parse_args(argv)
         if args.command == "runtime-check":
@@ -540,10 +588,12 @@ def main(argv: list[str] | None = None) -> int:
         from . import host_transition
         if args.command not in {"codex-install", "codex-uninstall", "codex-maintenance-plan", "audit-hook", "version"} and host_transition.pending(codex_adapter._codex_home()):
             raise ValueError("HOST_TRANSITION_PENDING: replay the original standalone maintenance contract")
-        if args.command in {"task-update", "task-artifact", "task-close", "task-promote", "task-mode", "task-associate", "task-dispose-dependency", "task-evidence-register", "task-observe", "task-judge", "task-check", "task-verify", "document-maintain", *project_identity.MUTATIONS}:
-            # Close-out dispatches nothing: an unmet frozen execution
-            # constraint does not block it; every integrity check still runs.
-            task_authority.check(root, enforce_execution_constraint=args.command not in {"task-close", "task-dispose-dependency"})
+        # A refused foreign or transition-pending request must not trigger
+        # secondary ledger reads or live verification while rendering errors.
+        attach_evidence = True
+        # Ledger operations check authority under their own mutation lock.
+        if args.command == "document-maintain":
+            task_authority.check(root)
         if args.command == "audit-hook":
             stage = "receive"
             try:
@@ -672,20 +722,11 @@ def main(argv: list[str] | None = None) -> int:
             out = xhost.result(root, args.handoff)
         elif args.command == "task-associate": out = lifecycle.associate_task(root, str(core.selected_task(root)), lifecycle._identity_hash(args.session_id), args.expected_authority_sha256)
         elif args.command == "task-mode": out = task_authority.switch_mode(root, args.expected_authority_sha256, args.base_revision, args.mode, args.human_instruction)
-        elif args.command == "task-update":
-            with _inline_input(args.json, args.input) as source:
-                out = task_update(root, codex_adapter.controller_actor(args.role), args.base_revision, source)
+        elif args.command in _LEDGER_WRITES:
+            out = _ledger_write(root, args)
         elif args.command == "task-evidence-register":
             with _inline_input(args.json, args.input) as source:
                 out = codex_adapter.task_evidence_register(root, args.role, args.base_revision, source, args.controller_session_id_hash)
-        elif args.command == "task-judge":
-            with _inline_input(args.json, args.input) as source:
-                out = core.task_judge(root, codex_adapter.controller_actor(args.role), args.base_revision, source,
-                                      compact_evidence=True, override_reason=args.override_reason)
-        elif args.command == "task-check":
-            with _inline_input(args.json, args.input) as source:
-                out = core.task_check(root, codex_adapter.controller_actor(args.role), args.base_revision, source,
-                                      supersede=args.supersede)
         elif args.command == "task-verify":
             out = codex_adapter.task_verify(root, args.role, args.check, args.handoff_id, args.agent_id_hash,
                                             base_revision=args.base_revision,
@@ -723,19 +764,14 @@ def main(argv: list[str] | None = None) -> int:
             out = identity_basis.identity_suggest(root, actor, args.scope, "on" if args.on else "off" if args.off else "clear", session_key=_identity_session_key(root, args))
         elif args.command == "identity-get": out = identity.identity_get(root, version=args.version, items=args.item, amendment=args.amendment, challenge=args.challenge)
         elif args.command == "identity-trace": out = identity.identity_trace(root, args.ref, args.direction, args.depth)
-        elif args.command in project_identity.MUTATIONS: out = getattr(identity, args.command.replace("-", "_"))(root, codex_adapter.controller_actor(args.role), args.base_revision, args.input)
         elif args.command == "task-show": out = task_show(root)
         elif args.command == "task-status": out = _task_status(root, suppress_protocol_notice=args.suppress_protocol_notice, evidence_offset=args.evidence_offset, view=args.view, since_revision=args.since_revision)
         elif args.command == "task-get": out = task_get(root, args.id)
         elif args.command == "artifact-get": out = artifact_get(root, args.id)
-        elif args.command == "task-artifact": out = task_artifact(root, args.base_revision, args.id, args.path, args.summary, producer=(codex_adapter.semantic_role(args.producer_role) if getattr(args, "producer_role", None) else None), registered_by=codex_adapter.controller_actor(args.role), evidence_refs=args.source_ref or None, supersedes=args.supersedes or None)
         elif args.command == "task-close": out = codex_adapter.task_close(root, args.base_revision, override_reason=args.override_reason)
-        elif args.command == "task-promote": out = task_promote(root, codex_adapter.controller_actor(args.role), args.base_revision, args.input)
         elif args.command == "rollback": out = rollback(root, args.backup)
         elif args.command == "uninstall": out = codex_adapter.uninstall(root)
         else: out = {"ok": True, "version": __version__}
-        if out.get("ok") and args.command in {"task-update", "task-artifact", "task-promote", "task-judge", "task-check", *project_identity.MUTATIONS}:
-            task_authority.checkpoint(root)
         if args.command == "task-close" and out.get("ok"):
             line = project_identity.offer(root, _identity_session_key(root, args))
             if line:
@@ -764,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": False, "error": "HOOK_DISPATCH_FAILED"}, separators=(",", ":")))
             return 2
         result = error_envelope(exc)
-        if args is not None and root is not None:
+        if attach_evidence and args is not None and root is not None:
             result = _controller_evidence_output(root, args, result)
         if bootstrap_requested or (args is not None and args.command == "codex-bootstrap"):
             result["session_restart_required"] = False

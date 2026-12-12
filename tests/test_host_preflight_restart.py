@@ -58,6 +58,32 @@ def test_frozen_054_renderings_keep_installed_bytes_recognizable():
     assert "& $p;" not in host_preflight.entry_source()  # never a policy-gated script file
 
 
+def test_prior_scan_generation_is_owned_but_not_current(tmp_path, pinned_test_thaliris):
+    exe, sha = pinned_test_thaliris
+    manifest = runtime_identity.manifest_bytes(exe)
+    pin = runtime_identity.manifest_identity(manifest)
+    assert hashlib.sha256(host_preflight.entry_source(pre_scan=True).encode()).hexdigest() == (
+        "4ba4c792b267abc1770d06b45550ff55999e168e1f9b9160264910e41dda2dba")
+    old_runner = lifecycle.host_run_script_bytes(exe, pin, pre_scan=True)
+    assert lifecycle.installed_run_script_identity(old_runner) == (exe, pin)
+    assert lifecycle.installed_run_script_identity(old_runner + b"rem user change") is None
+    script = tmp_path / lifecycle.HOST_HOOK_SCRIPT_NAME
+    script.write_bytes(lifecycle.host_hook_script_bytes())
+    (tmp_path / host_preflight.NAME).write_bytes(host_preflight.script_bytes())
+    (tmp_path / runtime_identity.MANIFEST_NAME).write_bytes(manifest)
+    old = lifecycle._pinned_host_source(script, exe, sha, pin, "Stop", pre_scan=True)
+    old_hook = lifecycle.host_hook_script_bytes(pre_scan=True)
+    assert host_preflight.command_entry(pre_scan=True).encode() in old_hook
+    assert hashlib.sha256(old_hook).hexdigest() in old
+    prefix = 'powershell.exe -NoProfile -NonInteractive -Command "'
+    handler = {"type": "command", "timeout": 60,
+               "command": prefix + host_preflight.packed_literal_without_variables(old) + '"'}
+    assert lifecycle._host_hook_command_is_managed(handler, "Stop", tmp_path)
+    assert not lifecycle._host_hook_command_is_managed(handler, "Stop", tmp_path, require_current_pin=True)
+    handler["command"] = prefix + host_preflight.packed_literal_without_variables(old + ";echo changed") + '"'
+    assert not lifecycle._host_hook_command_is_managed(handler, "Stop", tmp_path)
+
+
 @pytest.mark.parametrize("path", [r"C:\Users\O'Brien\.codex", r"C:\h"])
 def test_plain_payload_round_trips_exactly(path):
     home = Path(path)
@@ -96,7 +122,7 @@ def _upgrade(tmp_path, exe, monkeypatch, generation):
     """Host loaded hooks for generation G0; disk now holds committed G1."""
     real = lifecycle.host_hook_script_bytes
     earlier = real() + b"rem earlier committed generation\r\n"
-    monkeypatch.setattr(lifecycle, "host_hook_script_bytes", lambda previous=False: earlier)
+    monkeypatch.setattr(lifecycle, "host_hook_script_bytes", lambda previous=False, *, pre_scan=False: earlier)
     stale_command, home = _windows_hook(tmp_path, exe, drift=False)
     monkeypatch.setattr(lifecycle, "host_hook_script_bytes", real)
     hook = home / lifecycle.HOST_HOOK_SCRIPT_NAME

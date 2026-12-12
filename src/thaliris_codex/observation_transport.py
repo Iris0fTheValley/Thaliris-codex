@@ -1,7 +1,7 @@
-"""Lossless inline task-observe data across native shell/argv boundaries.
+"""Lossless inline task data across native shell/argv boundaries.
 
 This is transport within the existing operation, never an authority source.
-Only literal observation operands are encoded; executable shell syntax stays visible.
+Only literal data operands are encoded; executable shell syntax stays visible.
 """
 from __future__ import annotations
 
@@ -104,11 +104,23 @@ def literal_object_argument(command: str, *, powershell: bool, option: str = OBS
     words = _literal_words(command, powershell, {option})
     if words is None:
         return None
-    options = [i for i, (word, _, _) in enumerate(words) if word == option]
-    if len(options) != 1 or options[0] + 1 >= len(words):
+    options = [i for i, (word, _, _) in enumerate(words) if word.partition("=")[0] == option]
+    if len(options) != 1:
         return None
-    value, start, end = words[options[0] + 1]
-    if command[start] != "'":
+    index = options[0]
+    word, start, end = words[index]
+    if command.startswith(option + "=", start):
+        value = word[len(option) + 1:]
+        start += len(option) + 1
+    elif command[start:end] == option and index + 1 < len(words):
+        value, start, end = words[index + 1]
+    else:
+        return None
+    if start >= end or command[start] != "'":
+        return None
+    # PowerShell has no POSIX-style concatenation of quoted segments. Only
+    # doubled apostrophes are escapes within its single-quoted literal.
+    if powershell and re.fullmatch(r"'(?:[^']|'')*'", command[start:end]) is None:
         return None
     try:
         body = json.loads(value)

@@ -786,6 +786,18 @@ def test_pending_generation_is_recognized_before_python_dispatch(tmp_path, pinne
     assert result.returncode != 0
     assert b"HOST_TRANSITION_PENDING" in result.stdout
     assert b"unexpected-dispatch" not in result.stdout
+    diagnostic = json.loads(result.stdout)
+    assert diagnostic["status"] == "HOST_TRANSITION_PENDING"
+    assert diagnostic["runtime_status"] == "MATCH"
+    assert diagnostic["transition_pending"] and diagnostic["execution_assurance"] == "UNKNOWN"
+    launcher.write_bytes(launcher.read_bytes() + b"rem changed\r\n")
+    result = subprocess.run([str(runner), "version"], capture_output=True, timeout=15)
+    assert result.returncode != 0
+    assert b"unexpected-dispatch" not in result.stdout
+    diagnostic = json.loads(result.stdout)
+    assert diagnostic["status"] == "HOST_TRANSITION_PENDING"
+    assert diagnostic["runtime_status"] == "UNKNOWN"
+    assert (home / host_transition.NAME).read_bytes() == b"pending generation evidence"
 
 
 def test_pending_generation_blocks_bootstrap_without_project_mutation(tmp_path, monkeypatch, installed):

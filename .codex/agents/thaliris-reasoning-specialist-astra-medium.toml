@@ -1,6 +1,6 @@
 name = "thaliris-reasoning-specialist-astra-medium"
 description = "Thaliris reasoning-specialist execution role"
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "medium"
 developer_instructions = """### Role Mission
 

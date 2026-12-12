@@ -847,7 +847,7 @@ def test_released_predecessor_profiles_still_upgrade_only_with_exact_bytes_and_f
 def test_adapter_and_core_versions_are_paired():
     import thaliris
     import thaliris_codex
-    assert thaliris_codex.__version__ == "0.6.2"
+    assert thaliris_codex.__version__ == "0.6.3"
     project = tomllib.loads((REPOSITORY / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"] == "0.6.2" and project["dependencies"] == ["thaliris>=0.6.3,<0.7"]
-    assert thaliris.__version__ == "0.6.3"
+    assert project["version"] == "0.6.3" and project["dependencies"] == ["thaliris>=0.6.4,<0.7"]
+    assert thaliris.__version__ == "0.6.4"

@@ -692,7 +692,7 @@ def _wait_policy_counts(body):
         ("default_interval", model_catalog_config._DEFAULT_INTERVAL))}
 
 
-def _capture_profiles(server, mock, project, profiles, *, patched):
+def _capture_profiles(server, mock, project, profiles, *, patched, source):
     matrix = {}
     bindings = {name[:-5]: binding for name, binding in roles.agent_profiles().items()}
     for index, name in enumerate([*profiles, "default", "explorer", "worker"]):
@@ -721,8 +721,9 @@ def _capture_profiles(server, mock, project, profiles, *, patched):
         if name in bindings:
             _expect((child.body.get("model"), (child.body.get("reasoning") or {}).get("effort")) == (model, effort),
                     f"{name} native model route differs from registration")
+        known_absent = child.body.get("model") in model_catalog_config._MODEL_PROFILES[source]["absent"]
         counts = _wait_policy_counts(child.body)
-        _expect((sum(counts.values()) == 0) == patched, f"{name} wait policy delivery differs from selected catalog: {counts}")
+        _expect((sum(counts.values()) == 0) == (patched or known_absent), f"{name} wait policy delivery differs from selected catalog: {counts}")
         matrix[name] = {"model": child.body.get("model"), "effort": (child.body.get("reasoning") or {}).get("effort"),
                         "wait_policy_counts": counts, "thread_id": child.thread_id,
                         "body_sha256": hashlib.sha256(json.dumps(child.body, sort_keys=True).encode()).hexdigest()}
@@ -734,6 +735,7 @@ def _capture_base_fallback(executable, scratch, project, mock, catalog, *, patch
     home = scratch / "fallback-home"
     home.mkdir()
     value = deepcopy(catalog)
+    # Exercise a legacy wait-policy template independently of current routing defaults.
     model = next(m for m in value["models"] if m["slug"] == "gpt-6.2-astra")
     marker = "THALIRIS_BASE_FIELD_ONLY"
     model["base_instructions"] += "\n" + marker
@@ -923,7 +925,7 @@ def run_verification(*, patched_catalog_enabled: bool = True, additional_profile
                 _expect(request.thread_id is not None, f"native {role} request omitted thread-id needed for lifecycle checks")
 
             _expect(all(request.body.get("model") in available for request in first_requests), "captured local request used a model outside the isolated patched catalog")
-            profile_matrix = _capture_profiles(server, mock, project, profiles, patched=patched_catalog_enabled)
+            profile_matrix = _capture_profiles(server, mock, project, profiles, patched=patched_catalog_enabled, source=source)
             base_routes = _capture_base_fallback(executable, scratch, project, mock, original_catalog,
                                                  patched=patched_catalog_enabled, source=source)
 

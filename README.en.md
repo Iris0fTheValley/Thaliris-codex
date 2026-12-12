@@ -18,7 +18,7 @@ Thaliris builds on the native Agent capabilities of Hosts such as Codex, DeepSee
 
 > **Status: Beta.** Real refactoring work has shown an implementer dispatching an investigation, a Controller starting an independent review, and counterevidence driving repairs. The sample is too small to establish a general quality or cost advantage. See [empirical observations](#empirical-observations).
 >
-> **Versions:** this Codex integration describes adapter 0.6.2 and Core 0.6.3. Version numbers describe source, not an installation on a given machine; updated files in a repository or on disk do not prove that a running Host has loaded the new version.
+> **Versions:** this Codex integration describes adapter 0.6.3 and Core 0.6.4. Version numbers describe source, not an installation on a given machine; updated files in a repository or on disk do not prove that a running Host has loaded the new version.
 
 ## Why more than context management
 
@@ -110,14 +110,16 @@ The Controller needs all of these capabilities; each one matters:
 
 Capabilities each role needs, and recommended models:
 
+Astra requires explicit user authorization for the current task, including when routing fills an omitted model. The Host or user selects the Controller model.
+
 | Role | Capabilities needed | GPT (Codex) |
 | --- | --- | --- |
-| Controller | All six above; integrates the original objective, acceptance criteria and evidence to decide product acceptance | gpt-6.2-sol (high or above); gpt-6.2-astra when the user explicitly selects it |
+| Controller | All six above; integrates the original objective, acceptance criteria and evidence to decide product acceptance | gpt-6.3-astra (high or above) |
 | Investigator | Gathers facts and sources broadly and accurately within the selected scope, stating covered and uncovered scope | gpt-6-luna (max) |
 | Implementer | Implements, verifies and repairs ordinary defects within an accepted direction until deterministic convergence | gpt-6-luna (max) |
-| Focused Implementer | Sustained reasoning over coupled invariants, absorbing runtime feedback until semantic convergence | gpt-6.2-sol (high); gpt-6.2-astra when the user explicitly selects it |
-| Reviewer | Independently challenges a converged candidate and seeks cross-boundary counterevidence without adopting the author's framing | gpt-6.2-sol (high) |
-| Reasoning Specialist | Challenges the problem framing, causal model and decision basis | gpt-6.2-sol (high); gpt-6.2-astra when the user explicitly selects it |
+| Focused Implementer | Sustained reasoning over coupled invariants, absorbing runtime feedback until semantic convergence | gpt-6.3-astra (high) |
+| Reviewer | Independently challenges a converged candidate and seeks cross-boundary counterevidence without adopting the author's framing | gpt-6.3-astra (high) |
+| Reasoning Specialist | Challenges the problem framing, causal model and decision basis | gpt-6.3-astra (high) |
 | Curator | Maintains selected durable knowledge and INDEX entries precisely from supplied material | gpt-6-luna (max) |
 | Verifier (Codex compatibility role) | Read-only check of acceptance evidence, modification boundaries and synchronization | gpt-6-luna (max) |
 
@@ -210,14 +212,14 @@ Removing Thaliris should not make the underlying development process incorrect.
 
 ## Native Codex integration
 
-Thaliris-codex connects shared semantics to Codex's native Agents, role profiles, Hooks and session lifecycle. Its package requirement is `thaliris>=0.6.3,<0.7`; CI and release builds select the exact Core commit in `release/core.lock.json`. Core provides task records, evidence, cross-Host child handoffs and the task authority API; the Codex Adapter handles native admission, routing, identity association and lifecycle observation. See the [integration protocol](adapter/codex/README.md).
+Thaliris-codex connects shared semantics to Codex's native Agents, role profiles, Hooks and session lifecycle. Its package requirement is `thaliris>=0.6.4,<0.7`; CI and release builds select the exact Core commit in `release/core.lock.json`. Core provides task records, evidence, cross-Host child handoffs and the task authority API; the Codex Adapter handles native admission, routing, identity association and lifecycle observation. See the [integration protocol](adapter/codex/README.md).
 
 Default model and effort routing for ordinary roles is shown below. During managed dispatch, the Adapter supplies omitted selection fields only for an exact registered Thaliris role and preserves explicit choices:
 
 | Role | Default model | Default effort |
 | --- | --- | --- |
 | Investigator, Implementer, Curator, Verifier | gpt-6-luna | max |
-| Reasoning Specialist, Focused Implementer, Reviewer | gpt-6.2-sol | high |
+| Reasoning Specialist, Focused Implementer, Reviewer | gpt-6.3-astra | high |
 
 A role is separate from its execution model. A Fresh Child is a new native role session created with a selective Handoff: Codex V2 uses fork_turns=none and V1 uses fork_context=false. It receives only the facts, constraints, sources and acceptance needed for its work, not the parent's conversation history. Relevant originals can still be reopened, and children stay within their selected scope rather than making architecture or product-acceptance decisions for the Controller.
 
@@ -230,5 +232,7 @@ Native child status is associated through the exact child identity, dispatch and
 For normal installation, update or status checks, make an explicit request in Codex and let the installed maintenance client use a trusted, exact release input. First installation, a missing updater or recovery uses system Python 3.11+ and thaliris-bootstrap.py. The [release lifecycle](docs/release-lifecycle.md) documents the exact command and its manifest/digest trust requirements. The local read-only status command is thaliris-release status.
 
 After Host integration is installed, the owning Controller runs codex-bootstrap once for a project with substantive file changes, including README changes, using the installed pinned runner and target repository. Bootstrap does not create a Git repository. Chat and read-only work do not need it. Core installation and project setup serve separate purposes, and source edits do not prove that Codex has loaded an update.
+
+Normally, `codex-bootstrap` returns the complete resident Controller instructions in one response. The adapter verifies hashes, lengths and frame boundaries before output. If output is clipped or filtered, use `controller-instructions --resident` even if END remains visible. See the [recovery procedure](docs/thaliris-controller.md#guidance-delivery-and-retrieval) for smaller slices.
 
 See the [release lifecycle](docs/release-lifecycle.md), [Host maintenance contract](docs/thaliris-host-maintenance.md), [task authority contract](docs/thaliris-task-authority.md) and [Adapter integration protocol](adapter/codex/README.md) for maintenance and source-development details.
