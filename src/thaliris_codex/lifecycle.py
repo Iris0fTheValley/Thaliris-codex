@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from functools import cache
 import hashlib
 import base64
@@ -1587,7 +1588,23 @@ def _associated_task(root: Path, payload: dict[str, Any]) -> str | None:
     return None
 
 
+_Splits = dict[tuple[str, str, bool], tuple[list[str] | None, list[str]]]
+_hook_splits: ContextVar[_Splits | None] = ContextVar("thaliris_hook_splits", default=None)
+
+
 def handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str | None = None) -> str:
+    # Only lexical results are reusable. Never retain command text between
+    # events or share authority, path or identity decisions between checks.
+    splits: _Splits = {}
+    token = _hook_splits.set(splits)
+    try:
+        return _handle_hook(root, event, payload, managed_hook_abi)
+    finally:
+        splits.clear()
+        _hook_splits.reset(token)
+
+
+def _handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str | None) -> str:
     # Literal observation text is data, even when it names apply_patch or a
     # protected path. Normalize before deny-only scans, then pass the same
     # command through every existing identity, authority and lifecycle check.
@@ -5667,6 +5684,22 @@ def _context_help_requested(payload: dict[str, Any]) -> bool:
 
 def _split_command_separators(command: str, separators: list[str] | None = None, *,
                               shell_dialect: str, write_scan: bool = False) -> list[str] | None:
+    splits = _hook_splits.get()
+    if splits is None:
+        return _scan_separators(command, separators, shell_dialect, write_scan)
+    key = (command, shell_dialect, write_scan)
+    if key not in splits:
+        matched: list[str] = []
+        parts = _scan_separators(command, matched, shell_dialect, write_scan)
+        splits[key] = (parts, matched)
+    parts, matched = splits[key]
+    if separators is not None:
+        separators.extend(matched)
+    return None if parts is None else parts.copy()
+
+
+def _scan_separators(command: str, separators: list[str] | None,
+                     shell_dialect: str, write_scan: bool) -> list[str] | None:
     """Split shell separators outside simple quotes; reject ambiguous syntax.
 
     ``separators``, when supplied, receives each matched separator in order.
@@ -5679,7 +5712,7 @@ def _split_command_separators(command: str, separators: list[str] | None = None,
     """
     # PowerShell treats both ASCII and smart quotes as delimiters. Its
     # strict path refuses smart quotes. Bash keeps the same bytes as data.
-    if shell_dialect == "powershell" and any("\u2018" <= char <= "\u201f" for char in command):
+    if shell_dialect == "powershell" and re.search(r"[\u2018-\u201f]", command):
         return None
     segments: list[str] = []
     quote: str | None = None

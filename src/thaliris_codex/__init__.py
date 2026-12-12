@@ -1,3 +1,3 @@
 """Codex Host adapter for the shared Thaliris Core."""
 
-__version__ = "0.6.7"
+__version__ = "0.6.8"

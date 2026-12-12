@@ -26,6 +26,40 @@ def _request(child, command, shell="powershell"):
             "tool_input": {"command": command, "shell": shell}}
 
 
+def test_hook_reuses_only_identical_lexical_scans_and_releases_on_error(tmp_path, monkeypatch):
+    scan = lifecycle._scan_separators
+    calls = []
+
+    def record(command, separators, dialect, write):
+        calls.append((command, dialect, write))
+        return scan(command, separators, dialect, write)
+
+    def dispatch(*args):
+        split = lifecycle._split_command_separators
+        for _ in range(2):
+            separators = ["prior"]
+            parts = split("one | two", separators, shell_dialect="bash")
+            assert parts == ["one", "two"] and separators == ["prior", "|"]
+            parts.clear()
+            assert split("‘quoted’", shell_dialect="powershell") is None
+            assert split("‘quoted’", shell_dialect="bash") == ["‘quoted’"]
+            assert split("echo > file", shell_dialect="bash") is None
+            assert split("echo > file", shell_dialect="bash", write_scan=True) == ["echo > file"]
+            partial = []
+            assert split("one; 'unfinished", partial, shell_dialect="bash") is None
+            assert partial == [";"]
+        raise RuntimeError("fixture")
+
+    monkeypatch.setattr(lifecycle, "_scan_separators", record)
+    monkeypatch.setattr(lifecycle, "_handle_hook", dispatch)
+    for _ in range(2):
+        calls.clear()
+        with pytest.raises(RuntimeError, match="fixture"):
+            lifecycle.handle_hook(tmp_path, "PreToolUse", {})
+        assert len(calls) == len(set(calls)) == 6
+        assert lifecycle._hook_splits.get() is None
+
+
 def _route(root, request):
     result = json.loads(lifecycle.handle_hook(root, "PreToolUse", request))["hookSpecificOutput"]
     assert result["permissionDecision"] == "allow", result

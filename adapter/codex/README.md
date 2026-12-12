@@ -249,6 +249,13 @@ global relevance. Unmarked handoffs remain compatible, but observation persisten
 missing provenance; return the fact and sources for exact association instead of storing
 unlinked evidence. See the [Native ownership and evidence acceptance plan](../../docs/delegated-ownership-native-acceptance.md).
 
+### Shell parsing during a hook
+
+Within one hook event, checks reuse the split of an identical command for the
+same shell dialect and scan mode. Each caller gets its own list. The hook
+discards the command text on return or error. Repository resolution, role
+binding, permissions and file checks still run independently.
+
 ### Verification-first wiring (Core 0.6.0)
 
 Mechanism may withhold; only a model may grant. The adapter declares, runs, records,
