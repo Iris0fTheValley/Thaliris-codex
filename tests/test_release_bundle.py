@@ -38,6 +38,9 @@ def test_gate_executor_is_the_built_adapter_and_core(bundle):
 
 
 def test_exact_bundle_runtime_reuse_core_binding_and_disposable_host(tmp_path, monkeypatch, bundle):
+    # Exercise preparation, planning and repair from an ordinary shell, even
+    # when the test runner itself inherited a bytecode guard.
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     directory, binding, wheels = bundle
     cache = tmp_path / "final physical runtime cache"
     selected = manager.prepare(cache, binding, wheels)
@@ -75,6 +78,7 @@ def test_exact_bundle_runtime_reuse_core_binding_and_disposable_host(tmp_path, m
         "--source-pin", selected["source_pin"], "--human-instruction", "Install these exact release artifacts in the disposable test Host."],
         home=home, project=tmp_path)
     assert planned["ok"], planned
+    assert runtime_identity.manifest_bytes(executable) == original
     contract = planned["maintenance_contract"]
     contract.update(candidate=selected, executor=selected)
     path = tmp_path / "approved-plan.json"

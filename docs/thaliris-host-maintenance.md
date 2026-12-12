@@ -10,8 +10,14 @@ Known children, readonly actors and fenced sessions remain denied. An actor with
 missing native identity remains UNKNOWN; the intent is shared-OS governance,
 not mechanical authentication of a human or positive Controller proof.
 
-Use the [normal packaged runtime setup](../README.en.md) to install both reviewed
-packages in a new dedicated Python 3.11+ environment. The installer creates it
+For routine updates, repairs and status checks, use the [installed updater](release-lifecycle.md#normal-agent-driven-maintenance).
+`thaliris-release` handles bytecode settings for its own process and the commands
+it launches. Leave shell settings and directory permissions alone.
+
+### Manual setup with pinned packages
+
+For direct maintenance with reviewed Core and Adapter packages, use a new
+dedicated Python 3.11+ environment. The installer creates it
 without ensurepip and uses the separate bootstrap's pip; setuptools and build
 tools never enter the runtime. System site packages stay disabled and no
 executable/path-extending `.pth` files are accepted.
@@ -46,9 +52,10 @@ the original interpreter survives and the copied launcher can still execute.
 Setup invokes the normal public `thaliris.exe runtime-check` from the final path
 and checks its actual interpreter, prefix and package origin. Selection repeats
 this side-effect-free smoke after byte/isolation/provenance checks and before
-maintenance contract generation or Host mutation. Child environments set
-`PYTHONDONTWRITEBYTECODE=1`; retain that setting in the shell used for planning and
-maintenance. Preparation, executor/candidate selection and installation use the
+maintenance contract generation or Host mutation. When calling the candidate
+executable directly, set `PYTHONDONTWRITEBYTECODE=1` before the first invocation
+in each shell. Otherwise imports can add cache files and invalidate the manifest.
+Preparation, executor/candidate selection and installation use the
 same final directory. Old owned manifests remain readable for diagnosis and
 ownership; a newly selected executor/candidate must have the setup location
 anchor and support `runtime-check`. Prior-generation verification preserves the
@@ -404,7 +411,12 @@ Codex home、已批准的不可变执行器和候选运行时身份，以及当�
 已知子角色、只读角色和被 fence 的身份仍被拒绝；缺少身份的 actor 仍为 UNKNOWN。
 这是共享操作系统上的治理声明，不是人类认证或 Controller 身份证明。
 
-先按 [README 正常安装](../README.md) 使用包内 runtime installer：创建不含
+日常更新、修复和状态检查请使用[已安装的维护客户端](release-lifecycle.md#normal-agent-driven-maintenance)。
+`thaliris-release` 会自动为自身及其启动的命令禁写字节码，无需修改环境变量或目录权限。
+
+### 手工维护指定的安装包
+
+需要直接选用经过核验的 Core 和 Adapter 包时，使用包内 runtime installer 创建不含
 ensurepip 的专用环境，通过独立 bootstrap 的 pip 安装已选择的包，pip、setuptools
 及构建工具留在 runtime 之外；无需手工删除包或修改 `.pth`，隔离检查仍无例外。
 省略 `--runtime` 时，setup 会发现当前 Codex Host 的 package family，通过
@@ -418,8 +430,9 @@ ensurepip 的专用环境，通过独立 bootstrap 的 pip 安装已选择的包
 manifest 不能批准 relocation，旧 interpreter 仍存在且复制后的 console 能启动时
 也必须拒绝。通过重定向检查后出现失败时保留候选，另选最终目录重新创建。
 setup 和维护选择使用普通最终路径 `thaliris.exe runtime-check` 验证实际 interpreter、
-prefix 与 package origin，并在生成维护 contract 前通过。子进程设置
-`PYTHONDONTWRITEBYTECODE=1`，执行 plan/维护的 shell 也须保留此设置。
+prefix 与 package origin，并在生成维护 contract 前通过。直接调用候选程序时，
+每个 shell 在首次调用前都要设置 `PYTHONDONTWRITEBYTECODE=1`，
+否则导入模块可能新增缓存文件，导致清单校验失败。
 准备、contract 的 executor/candidate 与最终安装绑定同一目录；旧授权 manifest
 仍可用于诊断与 ownership，新选择的 executor/candidate 必须有 setup 位置 anchor
 并支持 `runtime-check`。旧 generation 保留原有安全与准确文件校验，不赋予新的
