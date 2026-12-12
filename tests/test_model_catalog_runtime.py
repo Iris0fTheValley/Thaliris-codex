@@ -69,6 +69,33 @@ def test_catalog_probe_refuses_missing_or_incomplete_developer_template(runtime_
             runtime_module._catalog_instruction_text(developers, template)
 
 
+@pytest.mark.parametrize("has_base", [False, True])
+def test_base_probe_preserves_original_and_labels_template_only_fixture(runtime_module, has_base):
+    config = runtime_module.model_catalog_config
+    policy = "\n".join((config._MULTILINE_PREVIOUS, config.TARGET, config._NEXT))
+    model = {"slug": "gpt-6.2-astra", "model_messages": {"instructions_template": "template\n" + policy}}
+    if has_base:
+        model["base_instructions"] = "base\n" + policy
+    catalog = {"models": [model, {"slug": "gpt-6.3-astra",
+                                  "model_messages": {"instructions_template": "unchanged"}}]}
+    before = json.dumps(catalog)
+    fixture, slug, origin = runtime_module._base_probe_catalog(catalog, "marker")
+    assert json.dumps(catalog) == before
+    assert slug == "gpt-6.2-astra"
+    assert origin == ("base_instructions" if has_base else "synthetic_from_instructions_template")
+    assert fixture["models"][1] == catalog["models"][1]
+    assert fixture["models"][0]["model_messages"] is None
+    assert fixture["models"][0]["base_instructions"] == ("base\n" if has_base else "template\n") + policy + "\nmarker"
+    patched, result = config.patch_catalog(json.dumps(fixture).encode(), source="online")
+    assert result["patched_base_instructions"] == 1
+    assert config.TARGET not in json.loads(patched)["models"][0]["base_instructions"]
+
+
+def test_base_probe_rejects_missing_instructions(runtime_module):
+    with pytest.raises(runtime_module.VerificationError, match="base instructions or a template"):
+        runtime_module._base_probe_catalog({"models": [{"slug": "gpt-6.2-astra"}]}, "marker")
+
+
 def test_installed_codex_emits_patched_catalog_and_role_instructions_to_mock_responses(runtime_module):
     if os.environ.get("THALIRIS_RUN_CODEX_RUNTIME_TESTS") != "1":
         pytest.skip("installed runtime acceptance is opt-in; set THALIRIS_RUN_CODEX_RUNTIME_TESTS=1; unexecuted runtime remains UNKNOWN")

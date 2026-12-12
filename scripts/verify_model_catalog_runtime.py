@@ -730,16 +730,31 @@ def _capture_profiles(server, mock, project, profiles, *, patched, source):
     return matrix
 
 
+def _base_probe_catalog(catalog, marker):
+    """Build a separate base-only fixture. Never add a field to the actual catalog."""
+    value = deepcopy(catalog)
+    # Exercise a legacy wait-policy template independently of current routing defaults.
+    model = next((m for m in value["models"] if m["slug"] == "gpt-6.2-astra"), None)
+    _expect(model is not None, "base fallback probe requires gpt-6.2-astra in the selected catalog")
+    base = model.get("base_instructions")
+    origin = "base_instructions"
+    if base is None:
+        # Template-only exports can exercise native base delivery, but cannot
+        # establish that the original catalog supplied base instructions.
+        base = (model.get("model_messages") or {}).get("instructions_template")
+        origin = "synthetic_from_instructions_template"
+    _expect(isinstance(base, str), "base fallback probe requires base instructions or a template")
+    model["base_instructions"] = base + "\n" + marker
+    model["model_messages"] = None
+    return value, model["slug"], origin
+
+
 def _capture_base_fallback(executable, scratch, project, mock, catalog, *, patched, source):
     """Remove the optional template in a scratch catalog to distinguish the base route."""
     home = scratch / "fallback-home"
     home.mkdir()
-    value = deepcopy(catalog)
-    # Exercise a legacy wait-policy template independently of current routing defaults.
-    model = next(m for m in value["models"] if m["slug"] == "gpt-6.2-astra")
     marker = "THALIRIS_BASE_FIELD_ONLY"
-    model["base_instructions"] += "\n" + marker
-    model["model_messages"] = None
+    value, slug, origin = _base_probe_catalog(catalog, marker)
     path = home / model_catalog_config.NAME
     raw = json.dumps(value).encode()
     if patched:
@@ -757,7 +772,7 @@ def _capture_base_fallback(executable, scratch, project, mock, catalog, *, patch
     try:
         server = AppServer(executable, home, project, env)
         for case, override in (("fallback", None), ("explicit", "THALIRIS_EXPLICIT_BASE: Keep the 60 seconds question deadline.")):
-            params = {"model": model["slug"], "modelProvider": "mock_provider", "cwd": str(project),
+            params = {"model": slug, "modelProvider": "mock_provider", "cwd": str(project),
                       "sandbox": "read-only", "approvalPolicy": "never", "developerInstructions": ROOT_DEVELOPER_SENTINEL}
             if override:
                 params["baseInstructions"] = override
@@ -772,6 +787,7 @@ def _capture_base_fallback(executable, scratch, project, mock, catalog, *, patch
             counts = _wait_policy_counts(body)
             _expect((sum(counts.values()) == 0) == (patched or override is not None), f"{case} unexpected policy: {counts}")
             records[case] = {"wait_policy_counts": counts, "explicit_developer": True, "selected_base": True,
+                             "base_fixture_origin": origin,
                              "body_sha256": hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()}
         return records
     finally:
