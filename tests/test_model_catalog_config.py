@@ -121,6 +121,60 @@ def test_observed_online_10_models_have_source_specific_roster():
     assert result["template_statuses"] == {"EXACT_MATCH": 9, "KNOWN_ABSENT": 1}
 
 
+@pytest.fixture
+def online_astra63(monkeypatch):
+    instructions = "# Instructions\n\n## Intermediate commentary\n\nExample of target-free commentary.\n"
+    monkeypatch.setitem(catalog._PINNED_ABSENT["online"], "gpt-6.3-astra", catalog.digest(instructions.encode()))
+    return {
+        "slug": "gpt-6.3-astra", "visibility": "list", "base_instructions": instructions,
+        "model_messages": {"instructions_template": instructions, "variables": {"keep": "exact"}},
+    }
+
+
+def test_pinned_online_model_is_preserved_byte_for_byte(online_astra63):
+    raw = upstream()
+    patched, _ = catalog.patch_catalog(raw, source="online")
+    model_bytes = json.dumps(online_astra63, indent=2).encode()
+    patched_with_new, result = catalog.patch_catalog(raw[:-2] + b", " + model_bytes + raw[-2:], source="online")
+    assert patched_with_new == patched[:-2] + b", " + model_bytes + patched[-2:]
+    assert result["template_statuses"] == {"EXACT_MATCH": 1, "KNOWN_ABSENT": 1}
+    assert result["patched_templates"] == 1 and result["patched_base_instructions"] == 0
+
+
+@pytest.mark.parametrize("case,source,expected", [
+    ("unchanged", "bundled", "TARGET_ABSENT_UNEXPECTED"),
+    ("other-slug", "online", "TARGET_ABSENT_UNEXPECTED"),
+    ("changed-template", "online", "KNOWN_ABSENT_MODEL_CHANGED"),
+    ("changed-base", "online", "KNOWN_ABSENT_MODEL_CHANGED"),
+    ("legacy-target", "online", "KNOWN_ABSENT_MODEL_CHANGED"),
+    ("missing-field", "online", "KNOWN_ABSENT_MODEL_CHANGED"),
+])
+def test_pinned_online_model_rejects_source_identity_or_instruction_drift(online_astra63, case, source, expected):
+    if case == "other-slug":
+        online_astra63["slug"] = "future-model"
+    elif case == "changed-template":
+        online_astra63["model_messages"]["instructions_template"] += "changed\n"
+    elif case == "changed-base":
+        online_astra63["base_instructions"] += "changed\n"
+    elif case == "legacy-target":
+        online_astra63["base_instructions"] += catalog.TARGET + "\n"
+    elif case == "missing-field":
+        del online_astra63["base_instructions"]
+    value = json.loads(upstream())
+    value["models"].append(online_astra63)
+    patched, result = catalog.patch_catalog(json.dumps(value).encode(), source=source)
+    assert patched is None and result["status"] == expected
+
+
+def test_pinned_online_template_digest_is_bound_to_catalog_reuse(monkeypatch, online_astra63):
+    evidence = {"cli_sha256": "a" * 64}
+    online = catalog.reuse_contract("online", evidence)
+    bundled = catalog.reuse_contract("bundled", evidence)
+    monkeypatch.setitem(catalog._PINNED_ABSENT["online"], online_astra63["slug"], "b" * 64)
+    assert catalog.reuse_contract("online", evidence) != online
+    assert catalog.reuse_contract("bundled", evidence) == bundled
+
+
 def test_version_source_and_schema_variations_fail_closed():
     raw = observed_catalog("online")
     patched, result = catalog.patch_catalog(raw, cli_version="codex-cli 0.162.0-alpha.17.2")

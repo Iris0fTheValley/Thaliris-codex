@@ -79,6 +79,13 @@ _MODEL_PROFILES = {
         "absent": frozenset({"gpt-5.5"}),
     },
 }
+# The fresh online Astra 6.3 export supplies the same target-free text in both
+# instruction fields. Pin that text before allowing the model through unchanged.
+_PINNED_ABSENT = {
+    "online": {
+        "gpt-6.3-astra": "6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655",
+    },
+}
 _KNOWN_TARGET_CONTEXT = {
     "gpt-6.2-sol": (_MULTILINE_PREVIOUS, _NEXT),
     "gpt-6.2-astra": (_MULTILINE_PREVIOUS, _NEXT),
@@ -116,6 +123,7 @@ def reuse_contract(source: str, evidence: dict) -> dict | None:
                       "implementation": implementation}
     profile = _MODEL_PROFILES[source]
     roster = {key: sorted(value) for key, value in profile.items()}
+    roster["pinned_absent"] = _PINNED_ABSENT.get(source, {})
     return {"format": "thaliris-catalog-reuse-v1", "cli_sha256": cli_sha,
             "transformation_sha256": digest(json.dumps(transformation, sort_keys=True).encode()),
             "roster_sha256": digest(json.dumps(roster, sort_keys=True).encode())}
@@ -239,8 +247,8 @@ def patch_catalog(raw: bytes, *, cli_version: str | None = None,
     The source-specific model roster and adjacent target lines form the
     compatibility contract. CLI version strings are recorded as provenance,
     but the catalog itself determines whether the capability is present. New
-    models are accepted only with one exact full-line target; present known
-    models must retain their observed target context.
+    models are accepted only with one exact full-line target. Present known
+    models must retain their observed target context or pinned target-free text.
     """
     try:
         catalog = json.loads(raw)
@@ -258,6 +266,7 @@ def patch_catalog(raw: bytes, *, cli_version: str | None = None,
         return None, status("CATALOG_PROFILE_UNKNOWN", cli_version=cli_version, source=source)
     known_absent = profile["absent"] if profile else frozenset()
     known_matched = profile["matched"] if profile else frozenset()
+    pinned_absent = _PINNED_ABSENT.get(source, {})
     seen_slugs: set[str] = set()
     template_statuses = {"EXACT_MATCH": 0, "KNOWN_ABSENT": 0}
     edits = {}
@@ -284,21 +293,27 @@ def patch_catalog(raw: bytes, *, cli_version: str | None = None,
             fields.append((("base_instructions",), model["base_instructions"]))
         if not fields:
             return None, status("MODEL_TEMPLATE_UNSUPPORTED", model_slug=slug)
+        absent_digest = pinned_absent.get(slug)
+        is_absent = slug in known_absent or absent_digest is not None
+        if absent_digest is not None and len(fields) != 2:
+            return None, status("KNOWN_ABSENT_MODEL_CHANGED", model_slug=slug)
         for path, value in fields:
             is_template = len(path) == 2
             spans, error = _instruction_spans(
                 value, known_context=_KNOWN_TARGET_CONTEXT[slug] if slug in known_matched else None,
-                known_absent=slug in known_absent, require_target=is_template or template is None,
+                known_absent=is_absent, require_target=is_template or template is None,
             )
             if error:
                 return None, status(error, model_slug=slug, field=".".join(path))
+            if absent_digest is not None and digest(value.encode("utf-8", errors="surrogatepass")) != absent_digest:
+                return None, status("KNOWN_ABSENT_MODEL_CHANGED", model_slug=slug, field=".".join(path))
             if spans:
                 edits[("models", index, *path)] = spans
                 if not is_template:
                     base_count += 1
         if template is not None:
-            template_statuses["KNOWN_ABSENT" if slug in known_absent else "EXACT_MATCH"] += 1
-            count += int(slug not in known_absent)
+            template_statuses["KNOWN_ABSENT" if is_absent else "EXACT_MATCH"] += 1
+            count += int(not is_absent)
     if not edits:
         return None, status("NO_COMPATIBLE_TARGETS")
     try:
