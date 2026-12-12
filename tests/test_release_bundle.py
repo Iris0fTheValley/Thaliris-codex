@@ -87,6 +87,8 @@ def test_exact_bundle_runtime_reuse_core_binding_and_disposable_host(tmp_path, m
         "status": "TRUSTED", "trusted_count": len(lifecycle.HOOK_EVENTS), "enabled_count": len(lifecycle.HOOK_EVENTS), "changed": False})
     installed = codex_adapter.codex_install(maintenance_contract=path)
     assert installed["ok"], installed
+    assert installed["install_status"] == "RESTART_CODEX_ONCE"
+    assert installed["session_restart_required"] is True
     receipt = json.loads((home / host_maintenance.RECEIPT_NAME).read_bytes())
     assert receipt["release_binding"] == binding
     assert (home / runtime_identity.MANIFEST_NAME).read_bytes() == original
@@ -149,6 +151,10 @@ assert len(dispatches) == 1
     retry.write_bytes(identity.canonical(updated["maintenance_contract"]))
     repaired = codex_adapter.codex_install(maintenance_contract=retry)
     assert repaired["ok"], repaired
+    assert repaired["files"] == []
+    assert repaired["install_status"] == "HOST_INTEGRATION_UNCHANGED"
+    assert repaired["session_restart_required"] is False
+    assert repaired["host_setup_requires_session_start"] is False
     assert runtime_identity.manifest_bytes(executable) == original
     diagnostic = manager.status(home, cache, binding, tmp_path)
     assert diagnostic["loaded_host"] == "UNKNOWN"

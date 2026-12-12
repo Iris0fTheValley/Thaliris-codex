@@ -148,6 +148,22 @@ binding capability. The earlier version-1 and version-2 readers reject that
 format. Legacy receipts remain readable, while an unrecognized release-binding
 field in a legacy receipt is not promoted to release ownership.
 
+### Restart decisions
+
+Use the completed install result to decide whether this operation added a
+restart request. A successful `HOST_INTEGRATION_UNCHANGED` adds none. It
+cannot clear a previous `RESTART_CODEX_ONCE`. The same version can still
+repair changed files, so use the actual result even on a retry. For
+`INSTALL_INCOMPLETE`, follow the reported recovery action before activation.
+
+Batch compatible runtime changes before installing. Documentation and test
+changes alone need no Host installation. When a restart is due, save work
+and wait for a confirmed idle window across the Host. A single turn's
+`task_complete` can be followed immediately by another `task_started` in a
+continuous goal. Never schedule a shutdown from that event or a fixed delay.
+If activity is uncertain, keep the restart pending. After relaunch, check
+the new process and the pinned runner separately.
+
 Status keeps runtime identity, available-release skew, project facts, pending
 transition state, live Host loading and restart completion as separate facts.
 Loaded Host identity and restart completion remain `UNKNOWN` because disk
