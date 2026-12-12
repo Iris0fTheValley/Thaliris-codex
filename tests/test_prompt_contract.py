@@ -97,6 +97,26 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
     assert prompt("implementer") in adapter.render_role_packs()
 
 
+def test_design_reaches_the_executor_without_a_separate_profile_policy():
+    resident = codex_bootstrap.controller_guidance()
+    assert "Test user paths from relevant design docs" in resident
+    assert "Route bulk discovery to Investigator" in resident
+    routing = controller_instructions.render(section="routing")
+    assert "independent cold reads" in routing and "warm prefix" in routing
+    assert "Missing design docs alone require no new file" in routing
+    missions = set()
+    for name, (model, effort, role) in roles.agent_profiles().items():
+        native = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
+        text = native["developer_instructions"]
+        assert "--root <assigned project> task-observe" in text
+        if role == "focused-implementer":
+            missions.add(text)
+    assert len(missions) == 1
+    mission = missions.pop()
+    assert "separable bulk discovery" in mission
+    assert "main interaction, narrow layout and error recovery" in mission
+
+
 def test_reviewer_is_not_repo_writing():
     assert not roles.repo_write_allowed("reviewer")
 

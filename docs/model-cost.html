@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>模型成本估算 · Thaliris</title>
+<style>
+  :root {
+    --ink: #102e2d; --muted: #516965; --line: #d3deda; --green: #006b5d;
+    --cold: #186595; --warm: #23a28b; --out: #e79940; --extra: #8856b7;
+    font: 16px/1.6 system-ui, "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink); background: #f3f6f3; accent-color: var(--green);
+  }
+  * {box-sizing: border-box}
+  body {margin: 0}
+  main {max-width: 960px; margin: auto; padding: 42px 24px}
+  header, .heading, .row-title, .values, .modes {display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px}
+  header {margin-bottom: 24px}
+  small {letter-spacing: .14em; color: var(--green); font-weight: 700}
+  h1, h2, p {margin: 0}
+  h1 {font-size: clamp(1.65rem, 4vw, 2.2rem); line-height: 1.3; margin-top: 6px}
+  h2 {font-size: 1.1rem}
+  p, .values, footer, details, label {font-size: .9rem; color: var(--muted)}
+  .modes {background: #e1ebe6; padding: 4px; border-radius: 12px; gap: 2px}
+  button, input, select {font: inherit; color: inherit}
+  button {border: 0; cursor: pointer; padding: 9px 16px; border-radius: 9px; background: transparent; font-size: .92rem}
+  button:hover {background: #d1e2dc}
+  button[aria-pressed=true] {color: white; background: var(--green)}
+  :focus-visible {outline: 3px solid #be6200; outline-offset: 3px}
+  section {background: white; border: 1px solid var(--line); border-radius: 18px; padding: 24px 30px; margin-bottom: 16px}
+  .fields {display: grid; gap: 16px 26px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 18px 0}
+  label {display: block; min-width: 0}
+  input, select {display: block; width: 100%; height: 42px; margin: 5px 0 0; padding: 0 10px; color: var(--ink); font-size: 1rem; background: white; border: 1px solid #a1b4ad; border-radius: 7px}
+  input[type=range] {padding: 0; cursor: pointer}
+  output {float: right; color: var(--green); font-weight: 700}
+  #mix {border-top: 1px dashed var(--line); padding-top: 16px}
+  #mix .fields {grid-template-columns: 1fr 1fr 1.3fr}
+  .heading p {font-size: .85rem}
+  .result {padding: 16px 0; border-bottom: 1px solid var(--line)}
+  .result:last-child {border: 0}
+  .row-title {font-weight: 650; font-size: 1rem}
+  strong {font-size: 1.28rem; line-height: 1.3}
+  .bar {display: flex; height: 12px; margin: 9px 0; border-radius: 3px; overflow: hidden; background: #eef2f1}
+  .values {justify-content: start; gap: 3px 24px; font-size: .86rem}
+  .values span::before {content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px}
+  .bar i:nth-child(1), .values span:nth-child(1)::before {background: var(--cold)}
+  .bar i:nth-child(2), .values span:nth-child(2)::before {background: var(--warm)}
+  .bar i:nth-child(3), .values span:nth-child(3)::before {background: var(--out)}
+  .bar i:nth-child(4), .values span:nth-child(4)::before {background: var(--extra)}
+  #insight {padding: 14px 16px; background: #e7f4ef; color: #10594f; border-radius: 8px}
+  [role=alert] {color: #a13313}
+  details {padding: 4px 0 12px}
+  summary {cursor: pointer; font-weight: 600; color: var(--ink)}
+  table {width: 100%; text-align: right; border-collapse: collapse; margin: 12px 0}
+  th, td {padding: 6px 2px; border-bottom: 1px solid var(--line)}
+  th:first-child {text-align: left}
+  a {color: var(--green); text-underline-offset: 3px}
+  @media (max-width: 650px) {
+    main {padding: 24px 14px}
+    section {padding: 18px 15px}
+    .modes {width: 100%; margin-top: 6px}
+    button {flex: 1; padding: 9px 0}
+    .fields, #mix .fields {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px}
+    .fields label:last-child {grid-column: 1 / -1}
+    input[type=range] {height: 30px}
+    .values {gap: 2px 12px}
+    .row-title {font-size: .94rem}
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><small>THALIRIS / CODEX STANDARD</small><h1>模型成本估算</h1></div>
+    <div class="modes" role="group" aria-label="用量场景">
+      <button data-mode="cold" aria-pressed="true">冷读</button>
+      <button data-mode="warm" aria-pressed="false">持续开发</button>
+      <button data-mode="mix" aria-pressed="false">混合交接</button>
+    </div>
+  </header>
+  <section aria-label="用量设置">
+    <p id="scenario"></p>
+    <div class="fields">
+      <label>总输入 tokens<input id="input" type="number" value="100000" min="0" max="1000000000000" required></label>
+      <label>总输出 tokens<input id="output" type="number" value="5000" min="0" max="1000000000000" required></label>
+      <label>输入缓存命中率 <output for="hit"></output><input id="hit" type="range" value="0"></label>
+    </div>
+    <div id="mix" hidden>
+      <div class="fields">
+        <label>原模型<select id="first"></select></label>
+        <label>接手模型<select id="next"></select></label>
+        <label>接手工作占比 <output for="share"></output><input id="share" type="range" min="1" max="100" value="70"></label>
+        <label>新增上下文 tokens<input id="extra" type="number" value="8000" min="0" max="1000000000000" required></label>
+        <label>接手缓存命中率 <output for="reuse"></output><input id="reuse" type="range" value="0"></label>
+      </div>
+      <p>按接手占比拆分原有输入和输出。原模型沿用上方命中率，接手模型独立计算缓存。交接时额外读入的上下文全部按接手模型的未缓存费率计费。</p>
+    </div>
+    <p id="error" role="alert" hidden>请为每项 token 用量填写 0 至 1 万亿之间的整数。</p>
+  </section>
+  <section id="results" aria-labelledby="heading">
+    <div class="heading"><h2 id="heading">预计消耗 · credits</h2><p>相同工作量，最长条为本次最高消耗</p></div>
+    <div id="rows"></div>
+    <p id="insight" role="status"></p>
+  </section>
+  <noscript>请启用 JavaScript 进行本地计算。</noscript>
+  <details>
+    <summary>查看费率与计算方法</summary>
+    <table>
+      <caption>每百万 tokens 的标准 credits</caption>
+      <thead><tr><th>模型</th><th>未缓存</th><th>已缓存</th><th>输出</th></tr></thead>
+      <tbody id="rates"></tbody>
+    </table>
+    <p>总输入已包含缓存命中的部分。将未缓存输入、已缓存输入、输出分别乘以对应费率，求和后除以 1,000,000。混合交接另加新增上下文的消耗。各项最多显示六位小数，合计使用未舍入的数值。</p>
+  </details>
+  <footer>
+    标准模式费率见 <a href="https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual" target="_blank" rel="noopener noreferrer">Codex 个人版</a> 和 <a href="https://help.openai.com/en/articles/11481834-chatgpt-rate-card-business-enterpriseedu-credit-based-pricing" target="_blank" rel="noopener noreferrer">工作区计费表</a>（2026-12-12）。仅供比较，非实际账单，不含套餐额度、加速模式或 API 计费。实际用量还取决于重试、工具返回和其他代理的工作量。所有计算均在本地完成。
+  </footer>
+</main>
+<script>
+  const models = [
+    {name: 'GPT-6 Luna', rates: [2.5, 0.25, 12.5]},
+    {name: 'GPT-6.2 Sol', rates: [50, 2.5, 250]},
+    {name: 'GPT-6.3 Astra', rates: [200, 10, 1000]}
+  ];
+  const scenarios = {
+    cold: '首次读入代码，默认缓存命中率为 0%。可调节命中率，查看部分复用时的消耗。',
+    warm: '连续多轮开发，默认复用 90% 的输入。请填入各轮累计用量，按实际命中率调整。',
+    mix: '将部分工作交给另一个模型，看看节省的 credits 能否覆盖重新读取上下文的成本。'
+  };
+  const get = id => document.getElementById(id);
+  for (const {name, rates} of models) {
+    for (const id of ['first', 'next']) get(id).add(new Option(name));
+    get('rates').insertAdjacentHTML('beforeend',
+      `<tr><th scope="row">${name}</th>${rates.map(rate => `<td>${rate}</td>`).join('')}</tr>`);
+  }
+  get('first').selectedIndex = 2;
+  const labels = ['未缓存', '已缓存', '输出', '新增上下文'];
+  const formatter = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 6});
+  const fmt = n => n > 0 && n < 0.000001 ? '＜0.000001' : formatter.format(n);
+
+  function estimate({name, rates}, input, output, hit) {
+    const cached = input * hit;
+    const parts = [input - cached, cached, output].map((n, i) => n * rates[i] / 1e6);
+    return {name, parts, total: parts.reduce((a, b) => a + b, 0)};
+  }
+
+  function render() {
+    const mixing = !get('mix').hidden;
+    for (const label of document.querySelectorAll('output')) {
+      label.value = get(label.htmlFor[0]).value + '%';
+    }
+    const valid = ['input', 'output', ...(mixing ? ['extra'] : [])].every(id => get(id).validity.valid);
+    get('error').hidden = valid;
+    get('results').hidden = !valid;
+    if (!valid) return;
+
+    const input = get('input').valueAsNumber;
+    const output = get('output').valueAsNumber;
+    const hit = get('hit').valueAsNumber / 100;
+    const rows = models.map(model => estimate(model, input, output, hit));
+    if (mixing) {
+      const index = get('first').selectedIndex;
+      const first = models[index];
+      const next = models[get('next').selectedIndex];
+      const share = get('share').valueAsNumber / 100;
+      const a = estimate(first, input * (1 - share), output * (1 - share), hit);
+      const b = estimate(next, input * share, output * share, get('reuse').valueAsNumber / 100);
+      const extra = get('extra').valueAsNumber * next.rates[0] / 1e6;
+      const total = a.total + b.total + extra;
+      const parts = a.parts.map((cost, i) => cost + b.parts[i]);
+      rows.push({name: `${first.name} → ${next.name}`, parts: [...parts, extra], total});
+      const delta = total - rows[index].total;
+      const change = Math.abs(delta) < 1e-12 ? '消耗相同' : `${delta < 0 ? '节省' : '多用'} ${fmt(Math.abs(delta))} credits`;
+      get('insight').textContent = `与全程使用 ${first.name} 相比，交接后${change}。原模型消耗 ${fmt(a.total)}，接手模型消耗 ${fmt(b.total + extra)}（含新增上下文）。`;
+    } else if (!input) {
+      get('insight').textContent = '总输入为零，缓存命中率不影响结果。';
+    } else {
+      const savings = models.map(model => input * (model.rates[0] - model.rates[1]) * hit / 1e6);
+      get('insight').textContent = hit
+        ? `相比全部冷读，Luna 节省 ${fmt(savings[0])}，Sol 节省 ${fmt(savings[1])}，Astra 节省 ${fmt(savings[2])} credits。缓存只降低输入成本。`
+        : '同等用量下，冷读时 Sol 的消耗是 Luna 的 20 倍，Astra 是 Luna 的 80 倍。提高缓存命中率，查看复用输入后的差异。';
+    }
+    const peak = Math.max(...rows.map(row => row.total));
+    get('rows').innerHTML = rows.map(({name, parts, total}) => `
+      <div class="result">
+        <div class="row-title">${name}<strong>${fmt(total)}</strong></div>
+        <div class="bar" aria-hidden="true">${parts.map(n => `<i style="width:${peak ? n / peak * 100 : 0}%"></i>`).join('')}</div>
+        <div class="values">${parts.map((n, i) => `<span>${labels[i]} ${fmt(n)}</span>`).join('')}</div>
+      </div>`).join('');
+  }
+
+  const buttons = document.querySelectorAll('[data-mode]');
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      for (const item of buttons) item.setAttribute('aria-pressed', item === button);
+      const mode = button.dataset.mode;
+      get('scenario').textContent = scenarios[mode];
+      get('mix').hidden = mode !== 'mix';
+      if (mode !== 'mix') get('hit').value = mode === 'cold' ? 0 : 90;
+      render();
+    });
+  }
+  document.addEventListener('input', render);
+  buttons[0].click();
+</script>
+</body>
+</html>

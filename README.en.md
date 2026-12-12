@@ -2,6 +2,8 @@
 
 [简体中文](README.md)
 
+**[Start in Codex](#quick-start)** · [Model costs](docs/model-cost.html) · [Installation and recovery](docs/release-lifecycle.md)
+
 **Attention is the most expensive resource.**
 
 Thaliris is a **cognitive orchestration layer** for AI coding agents. It does not shorten context; it addresses three problems in long-running work:
@@ -117,7 +119,7 @@ Astra requires explicit user authorization for the current task, including when 
 | Controller | All six above; integrates the original objective, acceptance criteria and evidence to decide product acceptance | gpt-6.3-astra (high or above) |
 | Investigator | Gathers facts and sources broadly and accurately within the selected scope, stating covered and uncovered scope | gpt-6-luna (max) |
 | Implementer | Implements, verifies and repairs ordinary defects within an accepted direction until deterministic convergence | gpt-6-luna (max) |
-| Focused Implementer | Sustained reasoning over coupled invariants, absorbing runtime feedback until semantic convergence | gpt-6.3-astra (high) |
+| Focused Implementer | Owns coupled debugging. Substantive frontend work requires task authorization and at least the listed configuration | gpt-6.3-astra (high) |
 | Reviewer | Independently challenges a converged candidate and seeks cross-boundary counterevidence without adopting the author's framing | gpt-6.3-astra (high) |
 | Reasoning Specialist | Challenges the problem framing, causal model and decision basis | gpt-6.3-astra (high) |
 | Curator | Maintains selected durable knowledge and INDEX entries precisely from supplied material | gpt-6-luna (max) |
@@ -171,17 +173,15 @@ This demonstrates the behavior Thaliris is designed to test: **local success is 
 
 ## Quick start
 
-Python 3.11 or newer is required. Git is optional for Core use; installing from the Git URL below also requires Git.
+Ask Codex to check the local Thaliris installation and report the version, hook trust and any required restart. For first installation or recovery, use [Installation and project setup](#installation-and-project-setup). No sample task is required.
 
-~~~bash
-uv tool install git+https://github.com/Iris0fTheValley/Thaliris
-cd your-repository
-thaliris-core --root . init
-TASK_ID=$(thaliris-core --root . task-start "example task" | python -c 'import json,sys; print(json.load(sys.stdin)["task_id"])')
-thaliris-core --root . --task-id "$TASK_ID" task-status
-~~~
+Open your project and describe a real change and its expected result. For example, “Use the existing design guide. Keep focus while I rename a role, and verify typing on a narrow screen. Astra is authorized for this task.” Check the reported interaction and remaining gaps. Read-only questions need no project setup.
 
-Each task has its own Task ID, which is passed explicitly to later operations. Installing Core alone does not enable multi-agent work. For native integration, follow the [Codex](https://github.com/Iris0fTheValley/Thaliris-codex/blob/main/README.md), [DSH](https://github.com/Iris0fTheValley/Thaliris-dsh/blob/main/README.md) or [Claude Code](https://github.com/Iris0fTheValley/Thaliris-claude/blob/main/README.en.md) guide.
+### Model choice
+
+Keep large independent cold reads on Luna. Keep deterministic edits there too. For coupled debugging or substantive UI work, keep the edit and test loop with Focused Implementer on authorized 6.3 Astra high or higher. Preserve explicit constraints. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to compare cold, cached and handoff costs. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
+
+### Project files
 
 An initialized repository contains:
 

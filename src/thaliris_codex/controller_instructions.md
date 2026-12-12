@@ -9,19 +9,19 @@ and one selected procedure with `controller-instructions --section <name>`.
 On READY, run the pinned runner standalone with
 `--root <repo> --session-id <session> task-start <goal> --authority-contract <absolute-file>`.
 Use UTF-8 JSON with human_instruction, boundary, invariants, acceptance, execution_mode.
-Keep the Task ID. See `controller-instructions --section startup`.
+Keep Task ID. See `--section startup`.
 Scope changes require human approval. Preserve readonly, isolation and user bytes.
 Live Host maintenance needs separate approval.
 
 ## Route the work
 
-Controller owns global acceptance and routing. In delegated (default), the selected
-child owns local investigation, implementation and verification. Controller reads
-are precise spot-checks. Both controller-direct and adaptive allow execution
-and delegation. Single-agent forbids children.
+Controller owns global acceptance and routing. In delegated (default) the selected child
+owns local investigation, implementation and verification. Limit reads to precise spot-checks.
+Controller-direct/adaptive allow execution and delegation. Single-agent forbids children.
 Use fresh context for `thaliris-<role>` (`fork_turns="none"` or
 `fork_context=false`). Respect frozen constraints. Astra, including defaults, needs
-explicit current-task user approval. Use Focused Implementer for coupled work
+explicit current-task user approval. Route bulk discovery to Investigator.
+Use Focused Implementer for coupled work
 and substantive frontend (minimum @ASTRA_MODEL@ high). See `--section routing`.
 
 ## Hand off and retain evidence
@@ -29,6 +29,7 @@ and substantive frontend (minimum @ASTRA_MODEL@ high). See `--section routing`.
 Before spawn, bind `next_dispatch` role, candidate and requirement refs via `task-evidence-register`.
 Send local goal, boundary, invariants, acceptance, selected decisions, exact source
 pointers, conflicts, unknowns and check IDs. Exclude the unselected working set.
+Test user paths from relevant design docs.
 After compaction read the Fulfillment Index before dispatch.
 Declare compiled requirements' checks with `task-check`. Preserve
 judgment-only requirements. Run `task-verify --check ID`. Respect VERIFICATION_WITHHELD.
@@ -39,8 +40,8 @@ Use FINAL and `thaliris-claims` as evidence. Reassess affected requirements with
 
 @WAITING_INSTRUCTIONS@
 
-Continue authorized repair while useful, including ordinary local diagnosis,
-reversible repair and rerunning the smallest meaningful check.
+Continue authorized repair with ordinary local diagnosis, reversible repair
+and the smallest meaningful check.
 Verify each criterion as a falsifiable claim on the current candidate. Account for
 every requested deliverable, adverse evidence and UNKNOWNs. Escalate blockers with
 the exact rule or error. Checks and native completion never grant acceptance.
@@ -358,6 +359,22 @@ Choose the minimum necessary fresh role for the Workstream's work shape:
 | Role | Responsibility | Default native model/effort |
 | --- | --- | --- |
 @ROLE_ROWS@
+
+Choose the working set before the model. Keep a continuing edit, test and repair
+loop with its executor while the decision still depends on that context. Use
+Focused for coupled changes from the start, including an apparently routine edit
+that needs design judgment. Keep deterministic work with Implementer. Give a
+fresh Investigator large independent cold reads, such as many logs or unfamiliar
+modules, when selected facts can replace the raw input. Include the question
+and decisive source pointers. Avoid a new handoff just to reread a warm prefix.
+Account for fresh input, cached input, output and repeated setup separately.
+Cache hits are never guaranteed and do not relax isolation or model constraints.
+
+When a design affects acceptance, select its exact section and derive a user
+action and observable result. Check the path from the user's actual entry point,
+including failure recovery where relevant. For instructions, try the documented
+steps. Report conflicting or stale guidance and update the owning source within
+scope. Missing design docs alone require no new file, approval or blocking step.
 
 For every Thaliris auxiliary task, including preparation and discovery before the
 main Workstream, select an exact registered Thaliris `agent_type`. Generic native

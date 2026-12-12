@@ -2,6 +2,8 @@
 
 [English](README.en.md)
 
+**[在 Codex 中开始](#快速开始)** · [模型成本试算](docs/model-cost.html) · [安装与恢复](docs/release-lifecycle.md)
+
 **注意力才是最贵的资源。**
 
 Thaliris 是一个面向 AI 编程 Agent 的**认知编排层**。它不负责把上下文压短，它要解决的是长程工作里的三个问题：
@@ -117,7 +119,7 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | Controller | 上述六项；整合原始目标、验收标准与证据，判定产品验收 | gpt-6.3-astra（high 或以上） |
 | Investigator | 在选定范围内广泛、准确地收集事实与来源，说明已覆盖与未覆盖范围 | gpt-6-luna（max） |
 | Implementer | 在已确定的方向内实现、验证并修复普通缺陷，直到确定性收敛 | gpt-6-luna（max） |
-| Focused Implementer | 对耦合的不变量持续推理，吸收运行反馈直到语义收敛 | gpt-6.3-astra（high） |
+| Focused Implementer | 持续联调耦合问题。实质前端工作须获本任务授权并使用右列或更高配置 | gpt-6.3-astra（high） |
 | Reviewer | 独立挑战已收敛的候选，跨边界寻找反证，不被作者的框架带偏 | gpt-6.3-astra（high） |
 | Reasoning Specialist | 质疑问题框架、因果模型和决策依据 | gpt-6.3-astra（high） |
 | Curator | 依据选定材料精确整理长期知识与 INDEX | gpt-6-luna（max） |
@@ -171,17 +173,15 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 ## 快速开始
 
-需要 Python 3.11+。Git 可选；使用下方 Git URL 安装需要 Git。
+在 Codex 里说「检查本机 Thaliris，告诉我版本、Hook 信任状态和是否需要重启」。首次安装或恢复见[安装与项目设置](#安装与项目设置)。无需先创建示例任务。
 
-```bash
-uv tool install git+https://github.com/Iris0fTheValley/Thaliris
-cd your-repository
-thaliris-core --root . init
-TASK_ID=$(thaliris-core --root . task-start "example task" | python -c 'import json,sys; print(json.load(sys.stdin)["task_id"])')
-thaliris-core --root . --task-id "$TASK_ID" task-status
-```
+打开项目，说清要改什么、怎样算成功。例如「按已有设计文档修复角色改名时焦点丢失，验证窄屏连续输入。本任务允许使用 Astra。」交付时检查实际操作结果和未验证项。只读咨询无需初始化。
 
-每个任务有独立的 Task ID，后续操作显式传入 `--task-id`。只安装 Core 不会启用多代理；需要原生集成时，按 [Codex](https://github.com/Iris0fTheValley/Thaliris-codex/blob/main/README.md)、[DSH](https://github.com/Iris0fTheValley/Thaliris-dsh) 或 [Claude Code](https://github.com/Iris0fTheValley/Thaliris-claude/blob/main/README.md) 指南安装。
+### 怎样选模型
+
+批量读取陌生代码、日志和明确的机械修改交给 Luna。需要反复联调或做实质前端设计时，获授权的 Focused Implementer 用 6.3 Astra high 或更高档位持续跟进。保留明确的模型限制。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可对比冷读、缓存和交接开销。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
+
+### 项目文件
 
 初始化后的仓库：
 

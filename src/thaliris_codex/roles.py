@@ -146,8 +146,8 @@ _SHARED_BOUNDARIES = (
 )
 
 _SHARED_OUTPUT = (
-    "Record decision-changing facts and sources using task-observe. The adapter binds provenance and requirement refs. "
-    "Return unbound observations and exact sources in FINAL.",
+    "Use --root <assigned project> task-observe for decision-changing facts and sources. "
+    "The adapter binds provenance and requirement refs. Return unbound evidence and sources in FINAL.",
     "Run each declared task-verify --role <your role> --check <id> and fix in-scope defects if your role writes. "
     "A green check grants nothing. For owned long commands use the pinned runner's execution-wait --tool-source.",
     "FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and "
@@ -163,14 +163,6 @@ _SHARED_OUTPUT = (
 _EXECUTOR_MISSION = (
     "Reopen decisive originals and a working check. Render from canonical sources. Fix ordinary in-scope "
     "failures, including shell/cwd errors, and rerun the smallest meaningful check without approval.",
-)
-
-_FOCUSED_SOL_INSTRUCTIONS = (
-    "Offload broad peripheral call-site, rollout/log or residual-reference collection if it removes an independent working set."
-)
-
-_FOCUSED_ASTRA_INSTRUCTIONS = (
-    "Examine reasoning-coupled evidence directly. Delegate only a large, separable, low-reasoning-density collection."
 )
 
 _ROLE_MISSIONS = {
@@ -201,6 +193,8 @@ _ROLE_MISSIONS = {
     "focused-implementer": (
         "Own coupled reasoning, implementation and runtime feedback. Reopen decisive sources and checks. "
         "Verify critical compatibility and render core semantics docs from canonical sources.",
+        "Keep the feedback loop local. Delegate only separable bulk discovery. For UI, test the selected "
+        "design's main interaction, narrow layout and error recovery in the rendered product. Report gaps.",
         "Fix ordinary in-scope defects and rerun the smallest meaningful check without approval. Finish at semantic convergence "
         "when evidence supports hard invariants and remaining work cannot change direction, architecture, scope, "
         "contract or acceptance. Report exact diff, evidence limits, remaining work and escalation boundary.",
@@ -224,10 +218,8 @@ _ROLE_MISSIONS = {
 _SCANNER_PARENTS = frozenset({"implementer", "focused-implementer", "reviewer"})
 
 
-def _instructions(role: str, *, focused_style: str = _FOCUSED_SOL_INSTRUCTIONS) -> str:
+def _instructions(role: str) -> str:
     mission = _ROLE_MISSIONS[role]
-    if role == "focused-implementer":
-        mission += (focused_style,)
     boundaries = _SHARED_BOUNDARIES
     if role in _SCANNER_PARENTS:
         boundaries += (_SCANNER_BOUNDARY, _WAITING_INSTRUCTIONS)
@@ -246,15 +238,16 @@ def _instructions(role: str, *, focused_style: str = _FOCUSED_SOL_INSTRUCTIONS) 
 
 
 def profile_instructions(role: str, profile_name: str) -> str:
-    """Select the role prompt and the matching Focused profile's working style."""
+    """Effort variants share one mission, including when an explicit model wins."""
     spec = get_role(role)
     if spec is None:
         raise ValueError(f"unknown role: {role}")
-    if role != "focused-implementer" or profile_name == "thaliris-focused-implementer":
-        return spec.instructions
-    if profile_name in {"thaliris-focused-implementer-astra-medium", "thaliris-focused-implementer-xhigh"}:
-        return _instructions(role, focused_style=_FOCUSED_ASTRA_INSTRUCTIONS)
-    raise ValueError(f"unknown focused profile: {profile_name}")
+    if role == "focused-implementer" and profile_name not in {
+        "thaliris-focused-implementer", "thaliris-focused-implementer-astra-medium",
+        "thaliris-focused-implementer-xhigh",
+    }:
+        raise ValueError(f"unknown focused profile: {profile_name}")
+    return spec.instructions
 
 
 def demand_role_procedures() -> str:
