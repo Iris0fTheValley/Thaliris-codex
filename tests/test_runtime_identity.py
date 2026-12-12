@@ -13,6 +13,43 @@ import pytest
 from thaliris_codex import codex_adapter, lifecycle, runtime_identity, host_preflight
 
 
+def test_bare_command_miss_avoids_hashes_and_never_caches_identity(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    launcher = tmp_path.resolve() / "Get-Content"
+    monkeypatch.setenv(lifecycle.THALIRIS_EXECUTABLE_ENV, str(launcher))
+    monkeypatch.setenv(lifecycle.THALIRIS_EXECUTABLE_SHA256_ENV, hashlib.sha256(b"exact").hexdigest())
+    with monkeypatch.context() as patched:
+        def unexpected():
+            pytest.fail("a missing bare name cannot resolve to a pinned file")
+
+        patched.setattr(lifecycle, "_trusted_thaliris_executable", unexpected)
+        patched.setattr(lifecycle, "_trusted_installed_runner", unexpected)
+        assert lifecycle._context_arguments("Get-Content report.txt") is None
+        assert lifecycle._context_arguments("thaliris status") == "status"
+        assert lifecycle._context_arguments("Get-Content codex-install --maintenance-contract plan",
+                                            validate_selected_maintenance=False) is not None
+    launcher.write_bytes(b"exact")
+    assert lifecycle._context_arguments("Get-Content status") == "status"
+    launcher.write_bytes(b"changed")
+    assert lifecycle._context_arguments("Get-Content status") is None
+
+
+def test_uncertain_bare_command_still_checks_both_pins(monkeypatch):
+    checks = []
+    original = os.stat
+
+    def uncertain(path, *args, **kwargs):
+        if path == "local-cmd":
+            raise PermissionError
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", uncertain)
+    monkeypatch.setattr(lifecycle, "_trusted_thaliris_executable", lambda: checks.append("exe"))
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: checks.append("runner"))
+    assert not lifecycle._matches_pinned_command("local-cmd")
+    assert checks == ["exe", "runner"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="CPython POSIX venv layout")
 def test_internal_lib64_alias_is_exactly_pinned_and_drift_is_rejected(tmp_path):
     root = tmp_path / "runtime"

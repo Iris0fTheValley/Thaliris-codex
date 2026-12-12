@@ -70,6 +70,12 @@ identical segments once per write-scan mode. The hook clears these results
 on exit, including errors. Repository selection, binary identity and permissions
 are still checked independently. No persistent cache or cleanup is needed.
 
+From 0.6.11, a simple bare name missing from the current directory cannot
+match either exact local launcher path. The classifier skips hashing launchers
+for that comparison only. An existing name, explicit path or inconclusive
+lookup still takes the full checks. Each comparison observes the filesystem
+again. Direct command syntax and separate maintenance contracts are unchanged.
+
 Preparation, executor/candidate selection and installation use the
 same final directory. Old owned manifests remain readable for diagnosis and
 ownership; a newly selected executor/candidate must have the setup location
@@ -456,6 +462,10 @@ prefix 与 package origin，并在生成维护 contract 前通过。0.6.7 起，
 0.6.10 在单次钩子调用内复用相同命令的解析结果。命令前缀按 Shell 方言区分，
 写入识别按扫描模式区分。正常返回和异常退出都会清空结果。仓库定位、程序身份
 和权限仍独立检查，无需维护磁盘缓存。
+
+从 0.6.11 起，如果当前目录明确缺少与简单命令名同名的文件，就能排除它是本地
+固定启动器的可能，省去此次比对的哈希计算。同名文件存在、命令带路径或查询结果
+不确定时仍执行完整检查。每次比对都重新查看文件系统，直接命令和维护合约规则不变。
 
 准备、contract 的 executor/candidate 与最终安装绑定同一目录；旧授权 manifest
 仍可用于诊断与 ownership，新选择的 executor/candidate 必须有 setup 位置 anchor

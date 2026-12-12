@@ -1043,6 +1043,29 @@ def managed_executable_health() -> dict[str, str]:
     }
 
 
+def _matches_pinned_command(executable: str) -> bool:
+    # Both exact comparisons below require a strict local resolution. A bare
+    # name missing from cwd cannot match either pin. Never probe arbitrary
+    # paths before trust checks, or reuse absence across commands.
+    if re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", executable):
+        try:
+            os.stat(executable)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            pass  # Uncertain filesystem state still takes the full checks.
+    for resolve_pin in (_trusted_thaliris_executable, _trusted_installed_runner):
+        trusted = resolve_pin()
+        if trusted is None:
+            continue
+        try:
+            if Path(executable).resolve(strict=True) == trusted:
+                return True
+        except (OSError, RuntimeError):
+            continue
+    return False
+
+
 def _context_arguments(command: str, *, validate_selected_maintenance: bool = True) -> str | None:
     """Extract arguments only from direct or exactly installed trusted routes."""
     command = command.lstrip()
@@ -1061,20 +1084,7 @@ def _context_arguments(command: str, *, validate_selected_maintenance: bool = Tr
     executable = token[1:-1] if len(token) >= 2 and token[0] == token[-1] and token[0] in {'\"', "'"} else token
     lowered = executable.lower()
     canonical = lowered in {"thaliris", "thaliris.exe", "thaliris.cmd"} and not any(char in executable for char in "\\/")
-    pinned = False
-    trusted = _trusted_thaliris_executable()
-    if trusted is not None:
-        try:
-            pinned = Path(executable).resolve(strict=True) == trusted
-        except (OSError, RuntimeError):
-            pinned = False
-    if not pinned:
-        runner = _trusted_installed_runner()
-        if runner is not None:
-            try:
-                pinned = Path(executable).resolve(strict=True) == runner
-            except (OSError, RuntimeError):
-                pinned = False
+    pinned = _matches_pinned_command(executable)
     if not (canonical or pinned):
         # A standalone immutable maintenance executor is selected by actual
         # human intent, independently of this workspace and its old runtime.

@@ -188,7 +188,7 @@ is inferred from an apparently unused cache record.
 
 ## Build, gates and trust
 
-Codex adapter 0.6.10 requires Core 0.6.4 or newer within the 0.6 line. CI and
+Codex adapter 0.6.11 requires Core 0.6.4 or newer within the 0.6 line. CI and
 release builds take the exact Core commit from `release/core.lock.json`; that
 reviewed pairing identifies the ledger and adapter protocols exercised by the
 gates. A manual CI `core_ref` runs a compatibility experiment and leaves the
