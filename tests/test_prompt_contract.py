@@ -109,6 +109,7 @@ def test_design_reaches_the_executor_without_a_separate_profile_policy():
         native = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
         text = native["developer_instructions"]
         assert "--root <assigned project> task-observe" in text
+        assert "separate tool call" in text and "no shell variables" in text
         if role == "focused-implementer":
             missions.add(text)
     assert len(missions) == 1

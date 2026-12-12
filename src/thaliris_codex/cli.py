@@ -368,6 +368,11 @@ def _parser() -> argparse.ArgumentParser:
         if name == "task-evidence-register":
             q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
         if name == "task-judge":
+            q.description = (
+                "Use registered observation_refs for this candidate and requirement. "
+                "A supports count is not an observation ID. If none exist, verify the finding "
+                "and record your own task-observe before judging with the returned revision."
+            )
             q.add_argument("--override-reason", help="recorded reason for judging satisfied while a declared check is not green")
         if name == "task-check":
             q.add_argument("--supersede", action="store_true",
@@ -375,7 +380,8 @@ def _parser() -> argparse.ArgumentParser:
         if name == "document-maintain":
             q.add_argument("--task-id", help="exact task selection supplied by the native handoff")
             q.add_argument("--handoff-id")
-    q = sub.add_parser("task-observe", help="append selected handoff evidence, or Controller local facts with payload base_revision CAS")
+    q = sub.add_parser("task-observe", help="append selected handoff evidence, or Controller local facts with payload base_revision CAS",
+                       description=lifecycle.EVIDENCE_INVOCATION)
     q.add_argument("--role", choices=codex_adapter.role_choices(), help="optional when native producer identity is supplied by the Hook")
     q.add_argument("--task-id", help="exact task selection supplied by the native handoff")
     q.add_argument("--handoff-id")
@@ -405,7 +411,8 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--predecessor", action="store_true", help="select the linked predecessor snapshot")
     q.add_argument("--task-id", help=argparse.SUPPRESS)
     q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
-    q = sub.add_parser("task-verify", help="run one declared check and record its result (Controller, or a bound child as its handoff producer)")
+    q = sub.add_parser("task-verify", help="run one declared check and record its result (Controller, or a bound child as its handoff producer)",
+                       description=lifecycle.EVIDENCE_INVOCATION)
     q.add_argument("--role", choices=codex_adapter.role_choices(), help="optional when native producer identity is supplied by the Hook")
     q.add_argument("--check", required=True, help="declared check id")
     q.add_argument("--base-revision", type=int, help="optional strict revision CAS, enforced before the run and at the append")
@@ -557,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("XHOST_TASK_SELECTION_REQUIRED")
         if args.command in {"task-observe", "task-verify"} and selected is None and args.role is None:
             raise ThalirisError("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN", "native evidence task and producer are unknown",
-                                recovery="run the standalone command in the bound native handoff or owning Controller session",
+                                recovery=lifecycle.EVIDENCE_INVOCATION,
                                 details={"identity": "UNKNOWN"})
         if args.command in {"task-update", "task-artifact", "task-close", "task-promote", "task-mode", "task-associate", "task-dispose-dependency", "task-recover-authority", "task-recover-state", "task-evidence-register", "task-observe", "task-judge", "task-check", "task-verify", "document-maintain", *project_identity.MUTATIONS, *lifecycle.RECOVERY_CONTROLLER_OPERATIONS} and selected is None:
             raise ValueError("explicit --task-id or associated --session-id required for managed control")

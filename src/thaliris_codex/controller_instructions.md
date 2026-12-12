@@ -529,7 +529,11 @@ Controller commands use `--role controller --base-revision N` with `--input FILE
 stdin) or one inline `--json '<object>'` (task-update, task-evidence-register, task-judge, task-check; the
 Hook transports a single-quoted literal like `--observation-json`). `task-judge` takes one
 judgment object or an atomic ordered batch `{"judgments":[...]}` that commits in one revision;
-record several judgments with one call. Every state write returns the new `revision`, the
+record several judgments with one call. Each judgment needs nonempty `observation_refs`
+for its candidate and requirement. A supporting FINAL claim can increment the support
+count without creating an observation. If no relevant observation exists, verify the
+finding and record a Controller observation with its source before judging.
+Every state write returns the new `revision`, the
 appended ids and a compact `evidence` summary (open totals plus a bounded item list paged by
 `next_offset`); use that revision as the next `--base-revision`. A managed spawn that registers an
 evidence association also advances the revision once.
@@ -557,6 +561,11 @@ managed root. Candidate values supplied as requirements remain visible as unclas
 Read or validate selected local sources in a separate read-only tool call, then issue one
 direct installed-runner invocation for the observation. A terminal newline is supported;
 do not wrap the invocation in variables, scripts or compound shell statements.
+The same rule applies to `task-verify`. If identity is unknown, separate the
+evidence call from any preceding reads and use literal runner and project paths.
+Adding a task ID and role cannot establish the producer. If the call was already
+standalone, return the unbound evidence and source in FINAL. The Controller can
+verify the finding independently and record its own observation.
 A native child may submit
 `{"text":"local fact","sources":[{"kind":"local","locator":"tests/result.txt","summary":"exact output"}]}`.
 The adapter generates missing observation and embedded source IDs, shortens long local

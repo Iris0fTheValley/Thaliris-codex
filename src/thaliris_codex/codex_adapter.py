@@ -2816,7 +2816,7 @@ def _evidence_actor(root: Path, task: dict, ledger: dict, role: str | None, hand
                                         details={"supplied_role": actor, "bound_role": child["role"]})
             return child["role"], child
     raise core.ThalirisError("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN", f"{purpose} requires exact live native handoff producer",
-                            recovery="run the standalone command in the bound native handoff or owning Controller session",
+                            recovery=lifecycle.EVIDENCE_INVOCATION,
                             details={"identity": "UNKNOWN"})
 
 

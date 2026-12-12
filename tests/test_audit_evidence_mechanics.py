@@ -89,10 +89,18 @@ def test_missing_binding_and_explicit_role_conflict_do_not_observe_or_run(eviden
     revision = _revision(root)
     text = ("task-observe", "--text", "Unverified fact", "--source-path", "tests/result.log")
     for argv in [text, ("task-verify", "--check", "C1")]:
-        code, unknown = _run(root, task_id, capsys, *argv)
-        assert code == 2 and unknown["code"] == "THALIRIS_EVIDENCE_IDENTITY_UNKNOWN"
-        assert unknown["details"]["identity"] == "UNKNOWN"
-        assert "evidence" not in unknown
+        # In a compound shell statement the native hook cannot supply identity.
+        # Adding task ID and role manually must not turn this into a valid append.
+        for args in (argv, ("--task-id", task_id, *argv),
+                     ("--task-id", task_id, *argv, "--role", "implementer")):
+            capsys.readouterr()
+            assert cli.main(["--root", str(root), *args]) == 2
+            failure = json.loads(capsys.readouterr().out)
+            assert failure["code"] == "THALIRIS_EVIDENCE_IDENTITY_UNKNOWN"
+            assert "separate tool call" in failure["recovery"] and "FINAL" in failure["recovery"]
+            assert failure["details"]["identity"] == "UNKNOWN"
+            assert "evidence" not in failure
+        assert _revision(root) == revision
         for wrong in ("reviewer", "controller"):
             code, conflict = _run(root, task_id, capsys, *argv, "--role", wrong, "--handoff-id", handoff, "--agent-id-hash", agent_hash)
             assert code == 2 and conflict["code"] == "THALIRIS_EVIDENCE_PRODUCER_CONFLICT"

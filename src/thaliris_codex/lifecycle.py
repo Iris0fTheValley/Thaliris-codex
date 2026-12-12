@@ -176,6 +176,12 @@ _CHILD_CONTEXT_MUTATIONS = frozenset({
 # write no repository file of the child's choosing, so a readonly role keeps
 # them: an observation, and the result of a Controller-declared check.
 _CHILD_LEDGER_APPENDS = frozenset({"task-observe", "task-verify"})
+EVIDENCE_INVOCATION = (
+    "Run the pinned runner as a standalone command in the bound native handoff or owning Controller session. "
+    "Use literal runner and --root paths in a separate tool call, without shell variables or other commands. "
+    "Task ID and role alone cannot bind a producer. If already standalone, return the unbound "
+    "evidence and its source in FINAL instead of guessing identity flags."
+)
 # Close-out and read operations that stay available when a frozen execution
 # constraint is unsatisfied or unknown: none dispatches native work under it.
 _CONSTRAINT_EXEMPT_OPERATIONS = frozenset({
