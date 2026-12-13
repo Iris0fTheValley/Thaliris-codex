@@ -59,6 +59,8 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
     assert "Default native model/effort" not in resident
     assert "Default native model/effort" in controller_instructions.render(section="routing")
     assert roles.ASTRA_DEFAULT_MODEL in resident
+    assert "Controller-direct delegates auxiliary roles only" in resident
+    assert "Single-agent forbids children" in resident
     concepts(resident, ("Astra including defaults", "explicit current-task user approval", "frozen constraints"),
              ("readonly", "isolation", "live Host maintenance", "separate approval"),
              ("task-evidence-register", "task-judge", "execution risk", "never grant acceptance"))

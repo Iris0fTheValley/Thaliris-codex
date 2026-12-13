@@ -2638,6 +2638,11 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         ledger = lifecycle._load_lifecycle(path, task_id)
         _check_independent_append_revision(root, state, ledger, base_revision,
             independent=anchor is not None and set(payload) == {"next_dispatch"} and cancel is None)
+        if selection is not None:
+            owner = require_controller_owner(root, task_id, controller_session_id_hash, "dispatch selection")
+            denial = lifecycle.controller_dispatch_denial(anchor["contract"]["execution_mode"], selection["role"])
+            if denial:
+                raise ValueError(f"{denial} No changes saved. To register requirements alone, send only requirements.")
         cancelled = None
         if cancel is not None:
             # Only the exact owning Controller withdraws its own selection.
@@ -2665,7 +2670,6 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             if cancelled is not None:
                 response["cancelled_next_dispatch"] = {key: cancelled[key] for key in ("role", "expected_agent_type", "candidate", "requirement_refs")}
             return response
-        owner = require_controller_owner(root, task_id, controller_session_id_hash, "dispatch selection")
         lifecycle._reconcile_consumed_reservations(ledger)
         reservations = lifecycle._pending_reservations(ledger)
         if ledger.get("next_evidence_dispatch") is not None or reservations:

@@ -17,12 +17,14 @@ Live Host maintenance needs separate approval.
 
 Controller owns global acceptance and routing. In delegated (default) the selected child
 owns local investigation, implementation and verification. Use precise spot-checks.
-Controller-direct/adaptive allow execution and delegation. Single-agent forbids children.
+Controller-direct delegates auxiliary roles only. Adaptive allows all roles.
+Single-agent forbids children.
 Use fresh context for `thaliris-<role>` (`fork_turns="none"` or
 `fork_context=false`). Respect frozen constraints. Astra, including defaults, needs
-explicit current-task user approval. Route bulk discovery to Investigator.
-Use Focused Implementer for coupled work
-and substantive frontend (minimum gpt-6.3-astra high). See `--section routing`.
+explicit current-task user approval.
+Route bulk discovery to Investigator if allowed. Delegate coupled work
+or substantive UI only to Focused Implementer
+(min gpt-6.3-astra high). `--section routing`.
 
 ## Hand off and retain evidence
 
@@ -608,7 +610,10 @@ Hook supplies the existing Controller session association mechanically; persiste
 authority remains required. The optional
 `next_dispatch` selects exact semantic role and native profile, logical candidate,
 opaque requirement refs and optional Curator `durable_paths`; it does not select model
-or effort. Omit `expected_agent_type` for the semantic role's registered default native
+or effort. In single-agent mode omit `next_dispatch`. In controller-direct mode
+implement locally and select only auxiliary roles. If the mode excludes a role,
+registration saves nothing, including any bundled requirements or cancellation.
+Omit `expected_agent_type` for the semantic role's registered default native
 profile. An explicit profile must match the role and the actual dispatch exactly. The current
 task authority protects this single selection. During the existing reservation, the
 exact owning Controller's matching top-level spawn consumes it once and registers the

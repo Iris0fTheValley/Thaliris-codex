@@ -6,7 +6,7 @@ import shlex
 import pytest
 
 from thaliris import core, recovery
-from thaliris_codex import cli, codex_adapter, lifecycle, observation_transport, roles
+from thaliris_codex import cli, codex_adapter, lifecycle, observation_transport, roles, task_authority
 from tests.test_evidence_continuity_adapter import (
     evidence_task, _event, _observation, _opaque_request, _protected_evidence_bytes,
     _register_requirement, _selected_message, _spawn,
@@ -96,6 +96,41 @@ def test_invalid_explicit_ids_refs_and_bindings_stay_atomic(evidence_task):
         codex_adapter.task_observe(root, None, handoff, lifecycle._identity_hash("wrong"), observation_json=json.dumps(body))
     assert _protected_evidence_bytes(root, task_id) == before
     assert recovery.inbox_pending(root, task_id) == pending
+
+
+@pytest.mark.parametrize("mode,role,denial", [
+    ("single-agent", "reviewer", "THALIRIS_SINGLE_AGENT_TASK"),
+    ("controller-direct", "implementer", "THALIRIS_CONTROLLER_DIRECT_TASK"),
+    ("controller-direct", "focused-implementer", "THALIRIS_CONTROLLER_DIRECT_TASK"),
+    ("controller-direct", "investigator", None),
+    ("adaptive", "implementer", None),
+])
+def test_dispatch_mode_matches_spawn_before_writing(evidence_task, mode, role, denial):
+    root, task_id = evidence_task
+    revision = task_authority.switch_mode(root, task_authority.digest(task_authority.path(root)),
+        core._load_state(root)["revision"], mode, f"User selected {mode}")["revision"]
+    owner = lifecycle._identity_hash("evidence-controller-session")
+    source = root / "selection.json"
+    source.write_text(json.dumps({"requirements": [{"id": "R1", "workchain_ref": "local"}],
+        "next_dispatch": {"role": role, "candidate": "C4", "requirement_refs": ["R1"]}}), encoding="utf-8")
+    before = _protected_evidence_bytes(root, task_id)
+    if denial:
+        with pytest.raises(ValueError, match=denial):
+            codex_adapter.task_evidence_register(root, "controller", revision, str(source), owner)
+        assert _protected_evidence_bytes(root, task_id) == before
+        assert denial in lifecycle.handle_hook(root, "PreToolUse", _opaque_request(role))
+    else:
+        result = codex_adapter.task_evidence_register(root, "controller", revision, str(source), owner)
+        assert result["next_dispatch"]["role"] == role
+        if mode == "controller-direct":
+            before = _protected_evidence_bytes(root, task_id)
+            source.write_text(json.dumps({"cancel_next_dispatch": {"reason": "replace selection"},
+                "next_dispatch": {"role": "implementer", "candidate": "C4", "requirement_refs": ["R1"]}}),
+                encoding="utf-8")
+            with pytest.raises(ValueError, match="No changes saved"):
+                codex_adapter.task_evidence_register(root, "controller", result["revision"], str(source), owner)
+            assert _protected_evidence_bytes(root, task_id) == before
+        assert "deny" not in lifecycle.handle_hook(root, "PreToolUse", _opaque_request(role))
 
 
 def test_default_profile_registration_retains_owner_revision_and_exact_spawn(evidence_task, capsys):

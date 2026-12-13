@@ -3165,6 +3165,15 @@ def _managed_spawn_role(payload: dict[str, Any]) -> str | None:
     return _native_agent_roles().get(native_agent_type) if native_agent_type is not None else None
 
 
+def controller_dispatch_denial(mode: str, role: str | None) -> str | None:
+    """Use the same execution responsibility at selection and at native spawn."""
+    if mode == "single-agent":
+        return "THALIRIS_SINGLE_AGENT_TASK: the human instruction selected no children."
+    if mode == "controller-direct" and role in {"implementer", "focused-implementer"}:
+        return "THALIRIS_CONTROLLER_DIRECT_TASK: implementation belongs to the Controller; only auxiliary roles apply."
+    return None
+
+
 def _managed_spawn_requested(payload: dict[str, Any]) -> bool:
     """A named Thaliris profile requests managed binding, even if malformed.
 
@@ -7692,11 +7701,9 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             return _permission_deny("THALIRIS_FRESH_ROLE_SESSION_REQUIRED: continue work with a new named-role spawn_agent(fork_turns=\"none\") handoff.")
         if normalized == "spawn_agent":
             if anchor is not None:
-                mode = anchor["contract"]["execution_mode"]
-                if mode == "single-agent":
-                    return _permission_deny("THALIRIS_SINGLE_AGENT_TASK: the human instruction selected no children.")
-                if mode == "controller-direct" and _managed_spawn_role(payload) in {"implementer", "focused-implementer"}:
-                    return _permission_deny("THALIRIS_CONTROLLER_DIRECT_TASK: implementation belongs to the Controller; only auxiliary roles apply.")
+                denial = controller_dispatch_denial(anchor["contract"]["execution_mode"], _managed_spawn_role(payload))
+                if denial:
+                    return _permission_deny(denial)
             tool_input = _delegation_input(payload)
             if not _managed_spawn_requested(payload):
                 if anchor is not None and anchor["contract"].get("execution_constraint") == "luna-only":
