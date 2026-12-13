@@ -71,6 +71,9 @@ jobs:
       - name: Install Windows test workers
         if: runner.os == 'Windows'
         run: python -m pip install 'pytest-xdist>=3.6,<4'
+      - name: Restart checkpoint lifecycle
+        if: runner.os == 'Windows' && matrix.python == '3.11'
+        run: ./tests/test_restart_skill.ps1
       - name: Python suite
         run: python -m pytest tests ${{ runner.os == 'Windows' && '-n 2 --dist worksteal' || '' }} --junitxml=results/tests.xml
         env:

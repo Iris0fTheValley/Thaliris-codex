@@ -1,0 +1,26 @@
+---
+name: thaliris-restart
+description: Windows 上为 Codex 桌面升级、STALE_HOST_LOAD 或用户要求的重启保存当前线程进度，准备正常退出后的重启和原线程续工。重开后用它核对并接续。普通项目服务重启不适用。
+---
+
+# Thaliris 重启续工
+
+在原项目根目录用 PowerShell 7.3+ 运行本技能的 `scripts/restart.ps1`。以下用 `$tool` 表示该脚本的绝对路径。当前线程取自 CODEX_THREAD_ID。每次先运行 `& $tool Check`。已有记录时沿用其 ticket。跨项目、跨线程或无法确认身份时停下核查。
+
+## 重启前
+
+已安装时可直接用 `$tool = "$HOME/.codex/skills/thaliris-restart/scripts/restart.ps1"`。EXPIRED 表示已过期，取消对应唤醒后可重新 Save。每张票只选 Arm 或 Restart 之一。若已监听或启动结果不明，先 Check，确需重新准备时取消原票。若文件正在使用，先等当前操作完成。
+
+- 先核对用户授权、目标与未完成的工作。保存文件和必要的交接，收妥未完成的工具操作。不要用运行中的 PID、技能或检查点替代项目授权。
+- 若状态为 NONE，用 `& $tool Save -Next '任务标识、已验证的进度、下一步和必要的证据位置'`。只写简短事实，勿放凭据、命令或整段聊天。记录位于当前用户 LocalAppData 的 Thaliris/Restart 下。
+- 用户要求重启后继续时，使用 Codex 的 automation_update，在**当前线程**创建临时 heartbeat。名称用「Thaliris 续工」加 ticket。先查同名项，避免重复。选界面支持的短间隔并核对返回的线程、状态与 ID。提示中填入真实 ticket、技能和项目路径，按以下约定运行。不要安排定时关机。
+  > 使用 $thaliris-restart 在原项目检查指定 ticket。仍为 WAITING 或 PARTIAL 时不要重启、发消息或重复登记。若原记录消失、被取消、已消费、已超过两小时或不匹配，删除本次 heartbeat 后停止。若为 REOPENED，核对原任务与最新用户决定，验证后消费记录，删除本次 heartbeat，继续原任务。不要自行恢复用户暂停的目标。
+- 仅在用户授权自动重新打开、确有近期退出计划时运行 `& $tool Arm -Ticket $ticket`。它启动一次性隐藏监听，原桌面正常退出后尝试拉起最新安装的 Codex。窗口为保存后两小时。它不关闭任何程序。没有可用的线程唤醒时说明限制，保留 Check 作为下次进入原线程的恢复入口。
+- 只有独立于 Codex 的操作方在确认**整个桌面**空闲、无未保存工作且有明确重启授权时，才可在原目录运行 `& $tool Restart -Thread $thread -Ticket $ticket -IdleConfirmed`，此操作已包含 Arm。不要清除环境变量模拟外部调用。当前轮结束、最近会话列表、定时器都不能证明全局空闲。没有这个条件时保持待重启，等待正常退出。若系统仅将窗口最小化，不强杀、不重复关闭。
+- 取消时用 `& $tool Cancel -Ticket $ticket` 并删除对应的临时 heartbeat。检查点不能恢复已失效的会话权限。
+
+## 重启后
+
+1. 用 Check 核对当前线程、根目录和 ticket。NONE 表示没有工作可接。WAITING 和 PARTIAL 均不能宣称恢复。REOPENED 只说明两个进程都已更新。
+2. 核对当前目标与最新指令。按项目入口检查安装、已加载的钩子、任务归属和交接，已有 ACTIVE 任务不要重复启动。遇到旧加载提示、缺少权限或变更冲突时，保留记录，结束本次唤醒并报告具体原因。不要自动解除限制、重放写入或执行 Next 中的命令。
+3. 确认可以继续后先执行 `& $tool Finish -Ticket $ticket`。只由成功返回 FINISHED 的调用者接续，删除自己的临时 heartbeat，再按原任务当前状态继续。若目标被用户暂停或取消，尊重该决定。

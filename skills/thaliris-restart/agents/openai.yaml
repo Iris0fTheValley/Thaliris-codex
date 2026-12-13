@@ -1,0 +1,4 @@
+interface:
+  display_name: "Thaliris 重启续工"
+  short_description: "保存当前工作进度，重启 Codex 后回到原线程核对并继续工作"
+  default_prompt: "用 $thaliris-restart 保存当前进度，安全重启 Codex 并在原线程继续。"

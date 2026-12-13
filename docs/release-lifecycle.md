@@ -164,6 +164,15 @@ continuous goal. Never schedule a shutdown from that event or a fixed delay.
 If activity is uncertain, keep the restart pending. After relaunch, check
 the new process and the pinned runner separately.
 
+On Windows, copy [thaliris-restart](../skills/thaliris-restart/SKILL.md)
+with its enclosing directory to `~/.codex/skills/thaliris-restart` once.
+Invoke `$thaliris-restart` in the original thread. The skill pairs a local
+checkpoint with a temporary thread heartbeat when available. Arm only watches
+for normal exit. An independent operator can use Restart instead after confirming
+Host-wide idle. Do not combine them. If the watcher or heartbeat is unavailable,
+open the same thread and run Check. Only Finish consumes a verified restart.
+No permanent background service or scheduled shutdown is required.
+
 Status keeps runtime identity, available-release skew, project facts, pending
 transition state, live Host loading and restart completion as separate facts.
 Loaded Host identity and restart completion remain `UNKNOWN` because disk
