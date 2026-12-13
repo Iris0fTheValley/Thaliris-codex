@@ -5594,6 +5594,14 @@ def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
     if material is None or _context_operation(payload) is not None:
         return None
     command = material if isinstance(material, str) else " ".join(material)
+    # A direct evidence help request has no producer. Do not reinterpret it
+    # as a hidden write just because the operation classifier omits help.
+    if isinstance(material, str) and command.rstrip().endswith(("-h", "--help")):
+        tool = payload.get("tool_name") or payload.get("tool")
+        if isinstance(tool, str) and _tool_basename(tool) in _OBSERVED_EXECUTION_TOOL_NAMES:
+            index, _ = _context_invocation(payload, evidence_help_only=True)
+            if index is not None:
+                return None
     dialect = _maintenance_shell_dialect(payload)
     segments = _split_command_separators(command, shell_dialect=dialect) if isinstance(material, str) else None
     for segment in segments or _COMMAND_SEPARATOR.split(command):
@@ -5617,12 +5625,12 @@ def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
 
 
 def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenance: bool = True,
-                        _piped: bool = True) -> tuple[int | None, list[str]]:
+                        _piped: bool = True, evidence_help_only: bool = False) -> tuple[int | None, list[str]]:
     """Return the operation index and original tokens from one checked invocation."""
     command = _bash_command(payload)
     if command is None:
         return None, []
-    if _piped:
+    if _piped and not evidence_help_only:
         command = _effective_runner_command(payload, command)
     # A shell-tool template commonly ends in a newline. It terminates the
     # same standalone call; only separators between actual command bytes
@@ -5649,7 +5657,7 @@ def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenanc
     # without invoking the selected command. Keep help probes out of the
     # Controller operation classifier so `task-abandon --help` is never
     # treated as a state mutation.
-    if any(token.strip("\"'") in {"-h", "--help"} for token in tokens):
+    if not evidence_help_only and any(token.strip("\"'") in {"-h", "--help"} for token in tokens):
         return None, []
     index = 0
     while index < len(tokens):
@@ -5661,6 +5669,10 @@ def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenanc
             index += 1 if "=" in token else 2
             continue
         if token not in _CONTEXT_OPERATIONS:
+            return None, []
+        if evidence_help_only and not (
+            tokens[index] in _CHILD_LEDGER_APPENDS and tokens[index + 1:] in (["-h"], ["--help"])
+        ):
             return None, []
         return index, tokens
     return None, []

@@ -239,6 +239,43 @@ def test_bound_child_can_report_to_recorded_parent_with_readonly_flag(active):
     assert "READONLY_ACTOR" in lifecycle.handle_hook(active, "PreToolUse", {**spawn(child), "readonly": True})
 
 
+@pytest.mark.parametrize("operation", ["task-observe", "task-verify"])
+def test_role_can_read_standalone_evidence_help_without_identity_injection(active, monkeypatch, operation):
+    child = {**start(active, role="verifier"), "readonly": True}
+    runner = active / "runner with spaces" / "thaliris-run.cmd"
+    runner.parent.mkdir()
+    runner.touch()
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: runner)
+    before = core._load_state(active)
+    for dialect, prefix, flag in (
+        ("powershell", f"& '{runner}' --root '{active}' ", "--help"),
+        ("bash", "thaliris ", "-h"),
+    ):
+        command = f"{prefix}{operation} {flag}"
+        for ending in ("", "\r\n"):
+            call = {**child, "tool_name": "exec_command",
+                    "tool_input": {"cmd": command + ending, "shell": dialect}}
+            assert lifecycle.handle_hook(active, "PreToolUse", call) == ""
+            assert "FENCED_ACTOR" in lifecycle.handle_hook(active, "PreToolUse", {**call, "fenced": True})
+    assert core._load_state(active) == before
+
+
+def test_evidence_help_cannot_hide_other_actions(active):
+    child = start(active, role="implementer")
+    for command in (
+        "git status; thaliris task-observe --help",
+        "thaliris task-verify --help; thaliris task-observe --input data.json",
+        "thaliris task-observe --help > output.txt",
+        "thaliris task-verify --help | cat",
+        "thaliris task-observe --text '--help'",
+        "thaliris task-verify --check C1 --help",
+        "thaliris task-observe --help $(Get-Date)",
+        "thaliris task-verify --help\nGet-Date",
+    ):
+        decision = lifecycle.handle_hook(active, "PreToolUse", shell(command, child))
+        assert '"deny"' in decision and "updatedInput" not in decision, command
+
+
 def test_verification_defaults_follow_exact_hook_producer(active):
     task_id = core.selected_task(active)
     command = "thaliris task-verify --check C1"

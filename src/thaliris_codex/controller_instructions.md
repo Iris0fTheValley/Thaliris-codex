@@ -561,7 +561,9 @@ managed root. Candidate values supplied as requirements remain visible as unclas
 Read or validate selected local sources in a separate read-only tool call, then issue one
 direct installed-runner invocation for the observation. A terminal newline is supported;
 do not wrap the invocation in variables, scripts or compound shell statements.
-The same rule applies to `task-verify`. If identity is unknown, separate the
+The same rule applies to `task-verify`. A child can read `task-observe --help` or
+`task-verify --help` with the same standalone runner. Use one help command per call.
+Help needs no producer identity and records no evidence. If identity is unknown, separate the
 evidence call from any preceding reads and use literal runner and project paths.
 Adding a task ID and role cannot establish the producer. If the call was already
 standalone, return the unbound evidence and source in FINAL. The Controller can
