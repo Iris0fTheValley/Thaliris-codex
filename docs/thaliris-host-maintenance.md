@@ -127,6 +127,19 @@ prior authorized receipt. A retired profile is deleted only when its exact old
 bytes still match that receipt. An edited retired profile blocks upgrade before
 writes; uninstall preserves edited profiles. Unrelated profiles are preserved.
 
+### Selecting the maintenance CLI
+
+Catalog export, capability checks and hook trust maintenance use
+`THALIRIS_CODEX_EXECUTABLE`, or PATH when unset. If a Windows process inherited
+a missing Store executable, the adapter can read the [repaired user setting](release-lifecycle.md#restart-decisions).
+It accepts only a newer Codex package in the same library and architecture,
+with a matching [Windows package path](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getpackagepathbyfullname)
+and an existing CLI. A custom or still available pin keeps precedence. Selection
+changes no environment values, installation permissions or native event identity.
+
+The official app-server can normalize CRLF to LF when it writes hook trust
+through `config/batchWrite`. Repeating an unchanged install avoids this write.
+
 ### Native multi-agent mode hint compatibility
 
 This narrow compatibility edit is decided by capability, never by a version
@@ -514,6 +527,16 @@ contract 保留证据并停止。trust 未完成会明确报告，用户配置�
 已加载的旧 Hook 不会因磁盘源码更新而获得新协议。若它阻止正常维护，实际用户可在
 终端调用已批准的独立 CLI，仍须通过准确维护意图和 legacy bytes 批准及全部验证；
 这不赋予自动 actor 绕过旧 Hook 的权限。之后按要求重启并重新观察加载结果。
+
+### 维护时使用的 CLI
+
+模型目录、能力检测和钩子信任维护共用 `THALIRIS_CODEX_EXECUTABLE`，未设置时使用 PATH。
+如果进程继承的 Store 程序已经消失，适配器会核对[已修复的用户设置](release-lifecycle.md#restart-decisions)。
+仅当新版本与旧版本的安装库和架构相同、Windows 返回的应用包路径一致且程序存在时才采用新值。
+仍可用的固定版本和自定义选择保持优先。这个过程不写入环境变量，不改变维护权限或原生事件的身份判断。
+
+官方 app-server 通过 `config/batchWrite` 写入钩子信任设置时，可能把 CRLF 改成 LF。
+配置未变化时重复安装无需重写这项设置。
 
 ### 原生 multi-agent mode hint 兼容
 

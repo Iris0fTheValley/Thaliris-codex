@@ -202,7 +202,8 @@ class CodexAppServer:
 
 
 def _app_server_client(codex_home: Path) -> CodexAppServer:
-    return CodexAppServer(codex_home)
+    from .config_capability import resolve_executable
+    return CodexAppServer(codex_home, executable=resolve_executable())
 
 
 def _native_lifecycle_client(codex_home: Path) -> CodexAppServer:

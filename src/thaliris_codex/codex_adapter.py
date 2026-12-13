@@ -1202,7 +1202,8 @@ def _host_wait_mode_cached(runner: str) -> dict[str, object]:
 
 def host_wait_mode(executable: str | None = None, *, wait_schema: object = None,
                    runtime_observations: object = None) -> dict[str, object]:
-    provenance = _host_wait_mode_cached(executable or os.environ.get("THALIRIS_CODEX_EXECUTABLE") or "codex")
+    from .config_capability import resolve_executable
+    provenance = _host_wait_mode_cached(executable or resolve_executable() or "codex")
     return {**provenance, **native_wait_capability.classify(wait_schema, runtime_observations)}
 
 

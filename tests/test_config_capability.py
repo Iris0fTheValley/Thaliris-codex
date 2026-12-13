@@ -460,6 +460,49 @@ def test_executable_resolution_matches_adapter_override(tmp_path, monkeypatch):
     assert probe.resolve_executable() == "path-codex"
 
 
+def test_store_upgrade_requires_repaired_pin_and_matching_package(tmp_path, monkeypatch):
+    old = r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1209.9.0_x64__2p2nqsd0c76g0\app\resources\codex.exe"
+    new = old.replace(".9.0_", ".10.0_")
+    stale, actual = tmp_path / "old", tmp_path / "new"
+    actual.touch()
+    monkeypatch.setattr(probe, "Path", lambda name: stale if name == old else actual)
+    monkeypatch.setattr(probe, "_registered_package", lambda package: True)
+    for pin in (None, old, "codex.exe", new.replace("C:", "D:"), new.replace("x64", "arm64"),
+                new.replace(".10.0_", ".8.0_"), new.replace("2p2nqsd0c76g0", "other"),
+                new.replace("codex.exe", "other.exe")):
+        monkeypatch.setattr(probe, "_user_cli_pin", lambda: pin)
+        assert probe._repaired_store_cli(old) is None
+    monkeypatch.setattr(probe, "_user_cli_pin", lambda: new)
+    assert probe._repaired_store_cli(old) == new
+    assert probe._repaired_store_cli("custom.exe") is None
+    stale.touch()
+    assert probe._repaired_store_cli(old) is None
+    stale.unlink()
+    actual.unlink()
+    assert probe._repaired_store_cli(old) is None
+    actual.touch()
+    monkeypatch.setattr(probe, "_registered_package", lambda package: False)
+    assert probe._repaired_store_cli(old) is None
+
+    def unavailable():
+        raise PermissionError("user registry unavailable")
+    monkeypatch.setattr(probe, "_user_cli_pin", unavailable)
+    assert probe._repaired_store_cli(old) is None
+
+
+def test_catalog_and_maintenance_share_selection_not_native_reader(tmp_path, monkeypatch):
+    from thaliris_codex import codex_adapter, codex_app_server, model_catalog_config
+    monkeypatch.setattr(probe, "resolve_executable", lambda: "selected-cli")
+    monkeypatch.setattr(codex_app_server, "CodexAppServer", lambda home, *, executable: executable)
+    monkeypatch.setattr(codex_adapter, "_host_wait_mode_cached", lambda path: {"version": path})
+    monkeypatch.setenv("CODEX_CLI_PATH", "native-reader")
+    assert model_catalog_config._executable() == "selected-cli"
+    assert codex_app_server._app_server_client(tmp_path) == "selected-cli"
+    assert codex_adapter.host_wait_mode()["version"] == "selected-cli"
+    assert codex_adapter.host_wait_mode("explicit")["version"] == "explicit"
+    assert codex_app_server._native_lifecycle_client(tmp_path) == "native-reader"
+
+
 def test_behavioural_rejection_never_follows_from_wording_alone():
     # Corroboration only: a named unrelated location blocks attribution, while
     # the leaf, its untagged parent or no location at all does not.

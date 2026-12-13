@@ -20,7 +20,7 @@ import hashlib
 import inspect
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import secrets
 import shutil
@@ -41,12 +41,65 @@ LAUNCHER_SUFFIXES = frozenset({".cmd", ".bat", ".ps1", ".sh", ".py", ".js"})
 _CACHEABLE = frozenset({"SUPPORTED", "INCOMPATIBLE"})
 
 
+_STORE_CLI = re.compile(
+    r"([a-z]:\\(?:Program Files\\)?WindowsApps)\\OpenAI\.Codex_"
+    r"(\d{1,5}(?:\.\d{1,5}){3})_(x64|arm64|x86)__2p2nqsd0c76g0\\app\\resources\\codex\.exe",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _user_cli_pin() -> str | None:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+        value, kind = winreg.QueryValueEx(key, "THALIRIS_CODEX_EXECUTABLE")
+        return value if kind == winreg.REG_SZ else None
+
+
+def _registered_package(package: PureWindowsPath) -> bool:
+    import ctypes
+    lookup = ctypes.WinDLL("kernel32").GetPackagePathByFullName
+    lookup.argtypes = (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p)
+    lookup.restype = ctypes.c_long
+    length = ctypes.c_uint32(len(str(package)) + 1)
+    buffer = ctypes.create_unicode_buffer(length.value)
+    return lookup(package.name, ctypes.byref(length), buffer) == 0 and PureWindowsPath(buffer.value) == package
+
+
+def _repaired_store_cli(configured: str) -> str | None:
+    """Follow an already repaired user pin only for a missing older Store package."""
+    previous = _STORE_CLI.fullmatch(configured)
+    if not previous:
+        return None
+    try:
+        Path(configured).stat()
+        return None
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    try:
+        selected = _user_cli_pin() or ""
+        current = _STORE_CLI.fullmatch(selected)
+        if (not current or current[1].lower() != previous[1].lower()
+                or current[3].lower() != previous[3].lower()
+                or tuple(map(int, current[2].split("."))) <= tuple(map(int, previous[2].split(".")))):
+            return None
+        if _registered_package(PureWindowsPath(selected).parents[2]) and Path(selected).is_file():
+            return selected
+    except (OSError, ValueError, AttributeError, ImportError):
+        pass
+    return None
+
+
 def resolve_executable() -> str | None:
-    """Select the Codex CLI exactly as the adapter's provenance path does."""
+    """Use one CLI for maintenance, catalog provenance and capability probes."""
     configured = os.environ.get("THALIRIS_CODEX_EXECUTABLE")
-    if configured:
-        return shutil.which(configured) or configured
-    return shutil.which("codex")
+    if not configured:
+        return shutil.which("codex")
+    found = shutil.which(configured)
+    if not found and os.name == "nt":
+        found = _repaired_store_cli(configured)
+    return found or configured
 
 
 def _shim_sibling(path: Path) -> bool:
