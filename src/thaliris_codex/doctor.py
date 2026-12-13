@@ -11,70 +11,38 @@ import tomllib
 from thaliris.models import ContextConfig
 from thaliris.core import entries, milestone_check, _load_state
 from .codex_adapter import _effective_root_instruction_path, _managed_span
-from .lifecycle import CODEX_ADAPTER_PROTOCOL_VERSION, child_identity_corroboration, hooks_health, is_managed_handler, managed_hook_spec_hash
+from .lifecycle import CODEX_ADAPTER_PROTOCOL_VERSION, RuntimeEvidence, runtime_evidence, hooks_health, is_managed_handler, managed_hook_spec_hash
 
 UNKNOWN = "UNKNOWN"
 
 
-def _runtime_hook_evidence(root: Path) -> tuple[bool, bool, bool, bool]:
-    """Read only private runtime markers emitted by the hook adapter."""
-    pre = post = spawn = stale = False
+def lifecycle_documents(root: Path):
+    """Yield raw ledgers with the exact-stamp observation before any migration."""
     expected = managed_hook_spec_hash()
-    for path in (root / ".context" / "audit").glob("*/runtime.json"):
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        if not isinstance(value, dict):
-            continue
-        if value.get("managed_hook_spec_hash") != expected:
-            stale = True
-            continue
-        events = value.get("events_observed")
-        if isinstance(events, dict):
-            pre = pre or events.get("PreToolUse") is True
-            post = post or events.get("PostToolUse") is True
-        tools = value.get("tools_observed")
-        if isinstance(tools, list):
-            spawn = spawn or "spawn_agent" in tools
-    return pre, post, spawn, stale
-
-
-def _controller_boundary_evidence(root: Path) -> dict[str, str]:
-    """Report only observed root-guard events from private runtime markers."""
-    guard = blocked = child = False
-    expected = managed_hook_spec_hash()
-    for path in (root / ".context" / "audit").glob("*/runtime.json"):
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        if not isinstance(value, dict):
-            continue
-        if value.get("managed_hook_spec_hash") != expected:
-            continue
-        counters = value.get("controller_guard")
-        if isinstance(counters, dict):
-            guard = True
-            try:
-                blocked = blocked or int(counters.get("blocked", 0) or 0) > 0
-            except (TypeError, ValueError):
-                pass
     for path in (root / ".context" / "audit" / "lifecycle").glob("*.json"):
         try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError):
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             continue
-        if isinstance(value, dict) and value.get("managed_hook_spec_hash") == expected and value.get("adapter_protocol_version") == CODEX_ADAPTER_PROTOCOL_VERSION:
-            child = child or any(isinstance(item, dict) and isinstance(item.get("started"), int) for item in value.get("children", []))
+        if not isinstance(row, dict):
+            continue
+        children = row.get("children")
+        started = (row.get("managed_hook_spec_hash") == expected
+                   and row.get("adapter_protocol_version") == CODEX_ADAPTER_PROTOCOL_VERSION
+                   and isinstance(children, list)
+                   and any(isinstance(item, dict) and isinstance(item.get("started"), int) for item in children))
+        yield row, started
+
+
+def _controller_boundary_evidence(evidence: RuntimeEvidence, child: bool) -> dict[str, str]:
     return {
-        "root_action_guard": "YES" if guard else UNKNOWN,
-        "blocked_root_action": "YES" if blocked else UNKNOWN,
+        "root_action_guard": "YES" if evidence.guard else UNKNOWN,
+        "blocked_root_action": "YES" if evidence.blocked else UNKNOWN,
         "child_lifecycle_observed": "YES" if child else UNKNOWN,
     }
 
 
-def _context_isolation(root: Path) -> dict[str, object]:
+def _context_isolation(root: Path, evidence: RuntimeEvidence) -> dict[str, object]:
     """Report policy wiring separately from native runtime attestation.
 
     A repository hook proves that the policy is installed, not that the
@@ -107,7 +75,6 @@ def _context_isolation(root: Path) -> dict[str, object]:
                         post = "YES"
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         policy = pre = post = UNKNOWN
-    pre_observed, post_observed, spawn_observed, stale = _runtime_hook_evidence(root)
     return {
         "configured": {
             "policy_present": policy,
@@ -116,13 +83,13 @@ def _context_isolation(root: Path) -> dict[str, object]:
             "managed_hook_spec_hash": managed_hook_spec_hash(),
         },
         "observed": {
-            "pre_dispatch_hook_supported": "YES" if pre_observed else UNKNOWN,
-            "spawn_payload_supported": "YES" if spawn_observed else UNKNOWN,
+            "pre_dispatch_hook_supported": "YES" if evidence.pre else UNKNOWN,
+            "spawn_payload_supported": "YES" if evidence.spawn else UNKNOWN,
             "input_rewrite_supported": UNKNOWN,
             "pre_dispatch_enforcement": UNKNOWN,
-            "post_dispatch_observation": "YES" if post_observed else UNKNOWN,
-            "current_hook_hash_observed": "YES" if (pre_observed or post_observed) else ("STALE" if stale else UNKNOWN),
-            "pretool_child_identity_corroborated": child_identity_corroboration(root),
+            "post_dispatch_observation": "YES" if evidence.post else UNKNOWN,
+            "current_hook_hash_observed": "YES" if (evidence.pre or evidence.post) else ("STALE" if evidence.stale_hash else UNKNOWN),
+            "pretool_child_identity_corroborated": "YES" if evidence.child_match else UNKNOWN,
             "hook_trust_runtime_status": UNKNOWN,
         },
     }
@@ -211,7 +178,7 @@ def _version(command: str) -> str:
     except (OSError, subprocess.SubprocessError): return UNKNOWN
 
 
-def report(root: Path) -> dict[str, object]:
+def report(root: Path, *, evidence: RuntimeEvidence | None = None, child_started: bool | None = None) -> dict[str, object]:
     raw, codex_configured = _codex_config()
     try:
         ContextConfig.load(root); context_config = "YES"
@@ -275,6 +242,9 @@ def report(root: Path) -> dict[str, object]:
         "task_state_valid": task_state_valid,
         "role_routing_ready": routing_ready,
     }
-    lifecycle = hooks_health(root)
-    isolation = _context_isolation(root)
-    return {"ok": True, "codex": {"version": _version("codex"), "model_configured": model, "reasoning_configured": reasoning, "configured": "YES" if codex_configured else "NO"}, "subagents": {"status": UNKNOWN}, "lifecycle_hooks": lifecycle, "context_isolation": isolation, "controller_boundary": {"observed": _controller_boundary_evidence(root)}, "host_capability": _host_capability(root, hooks=lifecycle, lifecycle={"start": False, "stop": False}, events=set()), "context": {"config": context_config, "agents": agents_state, "memory": memory_state, "milestones": milestone_state, "task_state": task, "ready_for_routing": routing_ready, "routing": routing}, "fallbacks": {"rg": "YES" if shutil.which("rg") else "NO", "git": "YES" if shutil.which("git") else "NO"}}
+    evidence = evidence or runtime_evidence(root)
+    if child_started is None:
+        child_started = any(started for _, started in lifecycle_documents(root))
+    lifecycle = hooks_health(root, evidence=evidence)
+    isolation = _context_isolation(root, evidence)
+    return {"ok": True, "codex": {"version": _version("codex"), "model_configured": model, "reasoning_configured": reasoning, "configured": "YES" if codex_configured else "NO"}, "subagents": {"status": UNKNOWN}, "lifecycle_hooks": lifecycle, "context_isolation": isolation, "controller_boundary": {"observed": _controller_boundary_evidence(evidence, child_started)}, "host_capability": _host_capability(root, hooks=lifecycle, lifecycle={"start": False, "stop": False}, events=set()), "context": {"config": context_config, "agents": agents_state, "memory": memory_state, "milestones": milestone_state, "task_state": task, "ready_for_routing": routing_ready, "routing": routing}, "fallbacks": {"rg": "YES" if shutil.which("rg") else "NO", "git": "YES" if shutil.which("git") else "NO"}}

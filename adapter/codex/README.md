@@ -803,6 +803,15 @@ missing items, or `UNKNOWN` when no schema is observable. It is never a runtime
 refusal. When a live hook payload lacks a key the adapter needs, the existing
 fail-closed handling is unchanged and the session's audit records a bounded
 `host_hook_shape: UNKNOWN` entry that names the event and the keys.
+Each `doctor` call reads each runtime marker and lifecycle ledger once. It
+compares child identities within a single record and keeps protocol compatibility
+separate from exact hook-stamp observations. A malformed timestamp excludes
+only that sample from chronological results. A malformed counter makes its
+aggregate `UNKNOWN` while other counters remain available. For the same resolved
+executable, the diagnostic reuses the embedded schema digest when reporting
+cached capabilities and still excludes launcher shims. Installation probes and
+authority checks do not use this diagnostic snapshot.
+
 The [hook-shape compatibility record](../../docs/codex-host-compatibility-20261114.md)
 lists the builds observed so far. They are evidence, not requirements.
 Native wait capabilities are separate from these configuration probes. A selected

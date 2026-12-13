@@ -170,13 +170,21 @@ def _version_line(executable: str) -> str:
     return line
 
 
-def cached_capabilities() -> dict[str, dict]:
+def cached_capabilities(*, hook_report: dict | None = None) -> dict[str, dict]:
     """Report recorded evidence for the resolved binary without running a probe.
 
     Reporting and doctor only: no install or live config write consults this.
     """
     executable = resolve_executable()
-    binary = cache_identity(executable) if executable else None
+    # Only the diagnostic caller has already mapped the binary. Keep the
+    # launcher exclusion and never reuse this observation for a config write.
+    if hook_report and executable and hook_report.get("executable") == executable:
+        path = Path(executable)
+        digest = hook_report.get("executable_sha256")
+        binary = (digest if isinstance(digest, str) and digest != "UNKNOWN"
+                  and path.suffix.lower() not in LAUNCHER_SUFFIXES and not _shim_sibling(path) else None)
+    else:
+        binary = cache_identity(executable) if executable else None
     contract = _probe_contract()
     report = {}
     for field in sorted(FIELDS):

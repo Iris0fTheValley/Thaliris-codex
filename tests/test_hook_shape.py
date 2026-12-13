@@ -233,6 +233,96 @@ def _project(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def test_doctor_reads_runtime_once_and_never_joins_identities_across_sessions(
+        tmp_path, managed_role_profile_home, fixture_host, monkeypatch):
+    root = _project(tmp_path / "repo")
+    stamp = dict(managed_hook_spec_hash=lifecycle.managed_hook_spec_hash(),
+                 adapter_protocol_version=lifecycle.CODEX_ADAPTER_PROTOCOL_VERSION)
+    rows = [
+        dict(stamp, events_observed={"PreToolUse": True}, subagent_start_agent_id_hashes=["child"],
+             orchestration_metrics={"wait_agent_calls": 2}, controller_guard={"blocked": 1}),
+        dict(stamp, tools_observed=["spawn_agent"], pretool_child_agent_id_hashes=["child"]),
+        dict(stamp, managed_hook_spec_hash="old", events_observed={"PostToolUse": True},
+             orchestration_metrics={"wait_agent_calls": 300}),
+        "not a record",
+    ]
+    paths = []
+    for i, row in enumerate(rows):
+        path = root / ".context" / "audit" / str(i) / "runtime.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(row), encoding="utf-8")
+        paths.append(path)
+    # Raw boundary evidence and compatible lifecycle interpretation have
+    # separate stamp requirements, but must see the same bytes.
+    ledger = paths[0].parent.parent / "lifecycle" / "sample.json"
+    ledger.parent.mkdir(exist_ok=True)
+    ledger.write_text(json.dumps(dict(stamp, version=lifecycle.LIFECYCLE_STATE_VERSION,
+                                      children=[{"started": 1}])), encoding="utf-8")
+    paths.append(ledger)
+    reads = []
+    original = Path.read_text
+
+    def counted(path, *args, **kwargs):
+        if path in paths:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    report = codex_adapter.doctor(root)
+    assert report["cost_regression"]["wait_calls"] == 2
+    observed = report["context_isolation"]["observed"]
+    assert observed["pre_dispatch_hook_supported"] == observed["spawn_payload_supported"] == "YES"
+    assert observed["post_dispatch_observation"] == observed["pretool_child_identity_corroborated"] == "UNKNOWN"
+    assert report["controller_boundary"]["observed"]["blocked_root_action"] == "YES"
+    assert report["controller_boundary"]["observed"]["child_lifecycle_observed"] == "YES"
+    assert sorted(reads) == sorted(paths)
+    paths[0].write_text(json.dumps(dict(stamp, subagent_start_agent_id_hashes=["child"],
+                                      pretool_child_agent_id_hashes=["child"])), encoding="utf-8")
+    assert lifecycle.hooks_health(root)["pretool_child_identity_corroborated"] == "YES"
+    assert codex_adapter.doctor(root)["cost_regression"]["wait_calls"] == 0
+
+
+def test_doctor_one_binary_mapping_per_report_and_shim_stays_unknown(
+        tmp_path, managed_role_profile_home, fixture_host, monkeypatch):
+    root = _project(tmp_path / "repo")
+    mappings = []
+    original = hook_shape.embedded_identity
+
+    def mapped(executable):
+        mappings.append(executable)
+        return original(executable)
+
+    monkeypatch.setattr(hook_shape, "embedded_identity", mapped)
+    monkeypatch.setattr(lifecycle, "_host_binary_stamp", lambda: pytest.fail("no runtime gaps"))
+    report = codex_adapter.doctor(root)["host_hook_shape"]
+    digest = hashlib.sha256(fixture_host.read_bytes()).hexdigest()
+    assert report["executable_sha256"] == digest
+    assert all(value["cli_sha256"] == digest for value in report["config_capability"].values())
+    assert len(mappings) == 1
+    fixture_host.with_suffix(".shim").touch()
+    report = codex_adapter.doctor(root)["host_hook_shape"]
+    assert all(value["cli_sha256"] == "UNKNOWN" for value in report["config_capability"].values())
+    assert len(mappings) == 2
+
+
+def test_doctor_keeps_valid_evidence_beside_bad_counters(tmp_path, managed_role_profile_home, fixture_host):
+    root = _project(tmp_path / "repo")
+    path = root / ".context" / "audit" / "partial" / "runtime.json"
+    path.parent.mkdir(parents=True)
+    row = dict(managed_hook_spec_hash=lifecycle.managed_hook_spec_hash(),
+               adapter_protocol_version=lifecycle.CODEX_ADAPTER_PROTOCOL_VERSION,
+               execution_observations=[{"observed_at_ns": "?", "outcome": "bad"},
+                                       {"observed_at_ns": 1, "outcome": "good", "tool": "read"},
+                                       {"observed_at_ns": 1, "outcome": "tie", "tool": "read"}],
+               orchestration_metrics={"wait_agent_calls": None, "list_agents_calls": 3})
+    path.write_text(json.dumps(row), encoding="utf-8")
+    report = codex_adapter.doctor(root)
+    assert report["verification_attestation"]["observed_outcome"] == "good"
+    assert report["lifecycle_reconciliation"]["tool_response_schemas"]["read"]["outcome"] == "tie"
+    assert report["cost_regression"]["list_agents_calls"] == 3
+    assert report["cost_regression"]["wait_calls"] == "UNKNOWN"
+
+
 def _runtime_gaps(root: Path) -> list:
     gaps = []
     for path in (root / ".context" / "audit").glob("*/runtime.json"):

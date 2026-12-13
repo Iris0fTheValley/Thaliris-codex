@@ -1220,7 +1220,7 @@ def host_hook_shape(codex_home: Path | None = None, *, observed_tool_names: obje
                   "runtime_refusal": "NEVER"}
     report["runtime_payload_gaps"] = list(runtime_gaps or ())[:16]
     try:
-        report["config_capability"] = config_capability.cached_capabilities()
+        report["config_capability"] = config_capability.cached_capabilities(hook_report=report)
     except (OSError, ValueError, TypeError):
         report["config_capability"] = "UNKNOWN"
     return report
@@ -3164,9 +3164,9 @@ def audit_hook(root: Path, event: str, payload: object, managed_hook_abi: str | 
 
 
 def doctor(root: Path) -> dict[str, object]:
-    from .doctor import report
+    from .doctor import lifecycle_documents, report
     root = core._repo_root(root)
-    result = report(root)
+    result = {}
     home = _codex_home()
     result["host_hook_trust"] = host_hook_trust_state(home)
     manifest = home / runtime_identity.MANIFEST_NAME
@@ -3225,15 +3225,18 @@ def doctor(root: Path) -> dict[str, object]:
     }
     result["durable_index_integrity"] = core.durable_index_check(root)
     result["managed_task_state"] = lifecycle.managed_task_state(root)[0]
-    observations: list[tuple[int, int, dict[str, object]]] = []
+    latest = None
+    by_tool = {}
+    invalid_metrics = set()
     events: set[str] = set()
     pretool_tools: set[str] = set()
     host_tool_names: set[str] = set()
     hook_shape_gaps: list[dict[str, object]] = []
     unattributed_gaps: list[dict[str, object]] = []
     stale_gaps = 0
-    gap_binary = lifecycle._host_binary_stamp()
-    gap_binary = None if gap_binary == "UNKNOWN" else gap_binary
+    # Raw binary attribution is only needed for recorded gaps. Keep its
+    # distinct semantics for launchers and binaries without readable schemas.
+    gap_stamp = lru_cache(maxsize=1)(lifecycle._host_binary_stamp)
     compatible_profile_observed = False
     orchestration = {
         "wait_calls": 0,
@@ -3245,13 +3248,9 @@ def doctor(root: Path) -> dict[str, object]:
             if binding.orchestration_metric is not None
         },
     }
-    expected = lifecycle.managed_hook_spec_hash()
-    for path in (root / ".context" / "audit").glob("*/runtime.json"):
-        try:
-            runtime = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        current = isinstance(runtime, dict) and runtime.get("managed_hook_spec_hash") == expected and runtime.get("adapter_protocol_version") == lifecycle.CODEX_ADAPTER_PROTOCOL_VERSION
+
+    def observe(runtime: dict, current: bool) -> None:
+        nonlocal stale_gaps, compatible_profile_observed, latest
         samples = runtime.get("execution_observations") if current else None
         if current and isinstance(runtime.get("events_observed"), dict):
             events.update(name for name, observed in runtime["events_observed"].items() if observed is True)
@@ -3261,16 +3260,17 @@ def doctor(root: Path) -> dict[str, object]:
             host_tool_names.update(tool for tool in runtime["tool_names_observed"] if isinstance(tool, str))
         if current and isinstance(runtime.get("collaboration_tool_names_observed"), list):
             host_tool_names.update(tool for tool in runtime["collaboration_tool_names_observed"] if isinstance(tool, str))
-        if isinstance(runtime, dict) and isinstance(runtime.get("host_hook_shape"), list):
+        if isinstance(runtime.get("host_hook_shape"), list):
             for gap in runtime["host_hook_shape"]:
                 if not isinstance(gap, dict) or gap in hook_shape_gaps:
                     continue
                 # Only gaps stamped with the currently resolved Host binary are
                 # current; others came from another (or an unidentified) binary.
-                if gap_binary is not None and gap.get("host_binary_sha256") == gap_binary:
+                gap_binary = gap_stamp()
+                if gap_binary != "UNKNOWN" and gap.get("host_binary_sha256") == gap_binary:
                     if len(hook_shape_gaps) < 16:
                         hook_shape_gaps.append(gap)
-                elif gap_binary is None and gap.get("host_binary_sha256") in (None, "UNKNOWN"):
+                elif gap_binary == "UNKNOWN" and gap.get("host_binary_sha256") in (None, "UNKNOWN"):
                     # Neither side can name a binary (a .cmd launcher, or no Host
                     # found): list the gap instead of hiding it as "not current".
                     marked = {**gap, "attribution": "UNATTRIBUTED"}
@@ -3284,31 +3284,47 @@ def doctor(root: Path) -> dict[str, object]:
                 for value in runtime["subagent_start_agent_types"]
             )
         if isinstance(samples, list):
-            observations.extend((int(item.get("observed_at_ns", runtime.get("observed_at_ns", 0))), int(runtime.get("observation_sequence", 0)), item) for item in samples if isinstance(item, dict))
+            for item in samples:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    order = (int(item.get("observed_at_ns", runtime.get("observed_at_ns", 0))),
+                             int(runtime.get("observation_sequence", 0)))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                # Preserve the former max and stable-sort tie rules respectively.
+                if latest is None or order > latest[0]:
+                    latest = (order, item)
+                tool = item.get("tool")
+                if isinstance(tool, str) and (tool not in by_tool or order >= by_tool[tool][0]):
+                    by_tool[tool] = (order, item)
         metrics = runtime.get("orchestration_metrics") if current else None
         if isinstance(metrics, dict):
-            orchestration["wait_calls"] += int(metrics.get("wait_agent_calls", 0))
-            orchestration["wait_timeouts"] += int(metrics.get("wait_timeouts", 0))
-            orchestration["list_agents_calls"] += int(metrics.get("list_agents_calls", 0))
-    latest = max(observations, default=None, key=lambda item: (item[0], item[1]))
-    latest_item = latest[2] if latest is not None else None
-    tool_schemas: dict[str, dict[str, object]] = {}
-    for _, _, item in sorted(observations, key=lambda entry: (entry[0], entry[1])):
-        if isinstance(item.get("tool"), str):
-            tool_schemas[item["tool"]] = item
-    health = lifecycle.hooks_health(root)
+            for key, source in (("wait_calls", "wait_agent_calls"), ("wait_timeouts", "wait_timeouts"),
+                                ("list_agents_calls", "list_agents_calls")):
+                try:
+                    orchestration[key] += int(metrics.get(source, 0))
+                except (TypeError, ValueError, OverflowError):
+                    invalid_metrics.add(key)
+
+    evidence = lifecycle.runtime_evidence(root, observe)
+    latest_item = latest[1] if latest is not None else None
+    tool_schemas = {tool: sample for tool, (_, sample) in by_tool.items()}
     lifecycle_start = lifecycle_stop = lifecycle_reconciled = lifecycle_bound = False
     identity_sources: set[str] = set()
     routing_counts = {field: {status: 0 for status in ("MATCH", "MISMATCH", "INVALID", "UNKNOWN")}
                       for field in ("model", "reasoningEffort")}
-    for path in (root / ".context" / "audit" / "lifecycle").glob("*.json"):
+    child_started = False
+    for raw, started in lifecycle_documents(root):
+        child_started |= started
         try:
-            lifecycle_state = lifecycle._read_lifecycle_document(path)
-        except (OSError, ValueError, json.JSONDecodeError):
+            lifecycle_state = lifecycle.migrate_lifecycle_state(raw)
+        except ValueError:
             continue
         if not lifecycle.lifecycle_stamp_compatible(lifecycle_state):
             continue
-        for observation in lifecycle_state.get("native_routing_observations", []):
+        routing_rows = lifecycle_state.get("native_routing_observations")
+        for observation in routing_rows if isinstance(routing_rows, list) else ():
             routing = observation.get("routing") if isinstance(observation, dict) else None
             if isinstance(routing, dict):
                 for field, counts in routing_counts.items():
@@ -3316,7 +3332,10 @@ def doctor(root: Path) -> dict[str, object]:
                     status = fact.get("status") if isinstance(fact, dict) else None
                     if isinstance(status, str) and status in counts:
                         counts[status] += 1
-        for child in lifecycle_state.get("children", []):
+        children = lifecycle_state.get("children")
+        if not isinstance(children, list):
+            continue
+        for child in children:
             if isinstance(child, dict):
                 bound = (child.get("managed") is True and child.get("handoff_bound") is True
                     and isinstance(child.get("handoff_id"), str))
@@ -3333,6 +3352,8 @@ def doctor(root: Path) -> dict[str, object]:
                 metric = binding.orchestration_metric if binding is not None else None
                 if metric is not None:
                     orchestration[metric] += 1
+    result = {**report(root, evidence=evidence, child_started=child_started), **result}
+    health = result["lifecycle_hooks"]
     result["verification_attestation"] = {
         "host_hook_registration_present": health["hooks_configured"],
         # Stored observations are intentionally useful diagnostics, but they
@@ -3421,5 +3442,6 @@ def doctor(root: Path) -> dict[str, object]:
         "ROOT_ACTIVATIONS_WITHOUT_NEW_INFORMATION": "UNAVAILABLE",
         "ROOT_MODEL_ACTIVATIONS_PER_CHILD": "UNAVAILABLE",
         **orchestration,
+        **{key: "UNKNOWN" for key in invalid_metrics},
     }
     return result

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import cache
 import hashlib
 import base64
@@ -1463,50 +1464,84 @@ def legacy_project_hook_registration_present(root: Path) -> str:
     return "NO"
 
 
-def hooks_health(root: Path) -> dict[str, str]:
+@dataclass
+class RuntimeEvidence:
+    """One diagnostic invocation. Never retain records or join child IDs across sessions."""
+    current: bool = False
+    stale: bool = False
+    stale_hash: bool = False
+    child_match: bool = False
+    pre: bool = False
+    post: bool = False
+    spawn: bool = False
+    guard: bool = False
+    blocked: bool = False
+
+
+def runtime_evidence(root: Path, visit: Callable[[dict, bool], None] | None = None) -> RuntimeEvidence:
+    facts = RuntimeEvidence()
+    expected = managed_hook_spec_hash()
+    for path in (root / ".context" / "audit").glob("*/runtime.json"):
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(row, dict):
+            facts.stale = True
+            continue
+        # Registration health requires both stamps. The individual hook
+        # observations historically require only the matching hook spec.
+        matches = row.get("managed_hook_spec_hash") == expected
+        current = matches and row.get("adapter_protocol_version") == CODEX_ADAPTER_PROTOCOL_VERSION
+        facts.current |= current
+        facts.stale |= not current
+        if visit is not None:
+            visit(row, current)
+        if not matches:
+            facts.stale_hash = True
+            continue
+        events = row.get("events_observed")
+        if isinstance(events, dict):
+            facts.pre |= events.get("PreToolUse") is True
+            facts.post |= events.get("PostToolUse") is True
+        tools = row.get("tools_observed")
+        if isinstance(tools, list):
+            facts.spawn |= "spawn_agent" in tools
+        counters = row.get("controller_guard")
+        if isinstance(counters, dict):
+            facts.guard = True
+            try:
+                facts.blocked |= int(counters.get("blocked", 0) or 0) > 0
+            except (TypeError, ValueError, OverflowError):
+                pass
+        starts = row.get("subagent_start_agent_id_hashes")
+        pretools = row.get("pretool_child_agent_id_hashes")
+        if not facts.child_match and isinstance(starts, list) and isinstance(pretools, list):
+            ids = {item for item in starts if isinstance(item, str)}
+            facts.child_match = any(isinstance(item, str) and item in ids for item in pretools)
+    return facts
+
+
+def hooks_health(root: Path, *, evidence: RuntimeEvidence | None = None) -> dict[str, str]:
     """Report the effective user Host hook registration and local legacy residue."""
     host = host_hooks_health(_host_home_path())
     configured = host["hooks_configured"]
-    observed = _observed_health(root)
+    observed = evidence or runtime_evidence(root)
     status = "UNAVAILABLE" if configured == "NO" else (
-        "HEALTHY" if configured == "YES" and observed["runtime_observed"] == "YES" else "UNKNOWN"
+        "HEALTHY" if configured == "YES" and observed.current else "UNKNOWN"
     )
     return {
         "status": status,
         "hooks_configured": configured,
         "installed_hook_spec": "CURRENT" if configured == "YES" else ("UNAVAILABLE" if configured == "NO" else "UNKNOWN"),
-        "runtime_observed": observed["runtime_observed"],
-        "current_hook_hash_observed": observed["current_hook_hash_observed"],
-        "pretool_child_identity_corroborated": child_identity_corroboration(root),
+        "runtime_observed": "YES" if observed.current else "UNKNOWN",
+        "current_hook_hash_observed": "YES" if observed.current else ("STALE" if observed.stale else "UNKNOWN"),
+        "pretool_child_identity_corroborated": "YES" if observed.child_match else "UNKNOWN",
         "hook_trust_runtime_status": "UNKNOWN",
         "legacy_managed_handler_cleanup": "MANUAL_CLEANUP_REQUIRED" if host["host_hook_manual_action_required"] == "YES" else "NO",
         "legacy_project_hook_registration_present": legacy_project_hook_registration_present(root),
         **managed_executable_health(),
     }
-
-
-def _observed_health(root: Path) -> dict[str, str]:
-    base = root / ".context" / "audit"
-    observed = "UNKNOWN"
-    current_hash = "UNKNOWN"
-    if not base.is_dir():
-        return {"runtime_observed": observed, "current_hook_hash_observed": current_hash}
-    expected = managed_hook_spec_hash()
-    runtime_files = []
-    stale = False
-    for path in base.glob("*/runtime.json"):
-        try:
-            runtime = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        if isinstance(runtime, dict) and runtime.get("managed_hook_spec_hash") == expected and runtime.get("adapter_protocol_version") == CODEX_ADAPTER_PROTOCOL_VERSION:
-            runtime_files.append(path)
-        else:
-            stale = True
-    if runtime_files:
-        observed = "YES"
-    current_hash = "YES" if runtime_files else ("STALE" if stale else "UNKNOWN")
-    return {"runtime_observed": observed, "current_hook_hash_observed": current_hash}
 
 
 def _association_path(root: Path, identity: str, kind: str = "session") -> Path:
@@ -4910,26 +4945,6 @@ def _bounded_append(state: dict[str, Any], key: str, value: str | None) -> None:
     values = state.setdefault(key, [])
     if isinstance(values, list) and value not in values and len(values) < 16:
         values.append(value)
-
-
-def child_identity_corroboration(root: Path) -> str:
-    """Return YES only for an in-record SubagentStart/PreTool identity match."""
-    expected = managed_hook_spec_hash()
-    for path in (root / ".context" / "audit").glob("*/runtime.json"):
-        try:
-            state = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        if not isinstance(state, dict) or state.get("managed_hook_spec_hash") != expected:
-            continue
-        starts = state.get("subagent_start_agent_id_hashes")
-        pretools = state.get("pretool_child_agent_id_hashes")
-        if isinstance(starts, list) and isinstance(pretools, list):
-            start_hashes = {item for item in starts if isinstance(item, str)}
-            pretool_hashes = {item for item in pretools if isinstance(item, str)}
-            if start_hashes & pretool_hashes:
-                return "YES"
-    return "UNKNOWN"
 
 
 def _bash_command(payload: dict[str, Any]) -> str | None:
