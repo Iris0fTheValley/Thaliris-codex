@@ -1,17 +1,17 @@
 #requires -Version 7.3
 [CmdletBinding()]
 param(
-    [Parameter(Position=0)][ValidateSet('Save','Check','Arm','Watch','Restart','Finish','Cancel')]
+    [Parameter(Position=0)][ValidateSet('Save','Check','Arm','Watch','Restart','Finish','Cancel','RepairCli')]
     [string]$Action = 'Check',
     [string]$Thread = $env:CODEX_THREAD_ID,
     [string]$Next,
     [string]$Ticket,
-    [switch]$IdleConfirmed
+    [switch]$IdleConfirmed,
+    [switch]$Apply
 )
 $ErrorActionPreference = 'Stop'
 
-function Get-DesktopPair {
-    $pkg = Get-AppxPackage -Name OpenAI.Codex
+function Get-DesktopPair($pkg = (Get-AppxPackage -Name OpenAI.Codex)) {
     if (!$pkg -or $pkg.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { throw 'Desktop package unavailable' }
     $app = Join-Path $pkg.InstallLocation 'app/ChatGPT.exe'
     $cli = Join-Path $pkg.InstallLocation 'app/resources/codex.exe'
@@ -88,11 +88,60 @@ function Open-IfPending($Row) {
     Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -WindowStyle Hidden
 }
 
+function Get-UserCliPin {
+    $key = Get-Item -LiteralPath 'HKCU:\Environment'
+    $name = 'THALIRIS_CODEX_EXECUTABLE'
+    if ($name -in $key.GetValueNames() -and $key.GetValueKind($name) -eq 'String') {
+        return $key.GetValue($name)
+    }
+}
+
+function Set-UserCliPin($Path) {
+    [Environment]::SetEnvironmentVariable('THALIRIS_CODEX_EXECUTABLE', $Path, 'User')
+}
+
+function Repair-DesktopCli {
+    $old = Get-UserCliPin
+    if (!$old) { return @{status='PRESERVED'} }
+    $pkg = Get-AppxPackage -Name OpenAI.Codex
+    if (@($pkg).Count -ne 1 -or $pkg.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0' -or
+        $pkg.SignatureKind -ne 'Store' -or $pkg.IsDevelopmentMode -or $pkg.Status -ne 'Ok') {
+        throw 'No unique healthy Store desktop package'
+    }
+    $cli = Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
+    if ($old -eq $cli) { return @{status='CURRENT'; processMatches=($env:THALIRIS_CODEX_EXECUTABLE -eq $cli)} }
+    # Match only a previous version in this exact package family, architecture and library.
+    $prefix = [regex]::Escape((Join-Path (Split-Path $pkg.InstallLocation) 'OpenAI.Codex_'))
+    $suffix = [regex]::Escape("_$($pkg.Architecture)__2p2nqsd0c76g0\app\resources\codex.exe")
+    if ($old -notmatch ('^' + $prefix + '(\d+\.\d+\.\d+\.\d+)' + $suffix + '\z') -or
+        [version]$Matches[1] -ge [version]$pkg.Version) { return @{status='PRESERVED'} }
+    try {
+        $null = Get-Item -LiteralPath $old -Force -ErrorAction Stop
+        return @{status='PRESERVED'}
+    } catch [System.Management.Automation.ItemNotFoundException] {}
+    $null = Get-DesktopPair $pkg
+    $plan = @{status='STALE'; previous=$old; current=$cli; processMatches=($env:THALIRIS_CODEX_EXECUTABLE -eq $cli)}
+    if (!$Apply) { return $plan }
+    $plan.backup = Join-Path $base "cli-$([guid]::NewGuid()).json"
+    [IO.File]::WriteAllText($plan.backup, ($plan | ConvertTo-Json))
+    if ((Get-UserCliPin) -cne $old) { throw 'CLI selection changed during repair' }
+    Set-UserCliPin $cli
+    if ((Get-UserCliPin) -cne $cli) { throw 'CLI selection write not confirmed' }
+    $plan.status = 'REPAIRED'
+    return $plan
+}
+
 function Invoke-RestartStep {
     if ($Thread -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' -or
         ($env:CODEX_THREAD_ID -and $Thread -ne $env:CODEX_THREAD_ID)) { throw 'Select the current Codex thread' }
     $root = (Get-Item -LiteralPath .).FullName
     $base = Get-RestartDirectory
+    if ($Action -eq 'RepairCli') {
+        if (!$Apply) { return Repair-DesktopCli }
+        [void][IO.Directory]::CreateDirectory($base)
+        $file = Join-Path $base 'desktop-cli'
+        return Invoke-Locked { Repair-DesktopCli }
+    }
     $file = Join-Path $base "$Thread.json"
     [void][IO.Directory]::CreateDirectory($base)
     # Watch acknowledges startup while its caller still owns the transaction.

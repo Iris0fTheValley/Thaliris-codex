@@ -1,11 +1,19 @@
 ---
 name: thaliris-restart
-description: Windows 上为 Codex 桌面升级、STALE_HOST_LOAD 或用户要求的重启保存当前线程进度，准备正常退出后的重启和原线程续工。重开后用它核对并接续。普通项目服务重启不适用。
+description: Windows 上保存 Codex 桌面重启进度并在原线程续工。桌面升级后若出现 CLI_IDENTITY_UNOBSERVABLE 或旧版 CLI 路径失效，用它核对并修复。普通项目服务重启不适用。
 ---
 
 # Thaliris 重启续工
 
 在原项目根目录用 PowerShell 7.3+ 运行本技能的 `scripts/restart.ps1`。以下用 `$tool` 表示该脚本的绝对路径。当前线程取自 CODEX_THREAD_ID。每次先运行 `& $tool Check`。已有记录时沿用其 ticket。跨项目、跨线程或无法确认身份时停下核查。
+
+## 桌面升级后检查 CLI
+
+重开桌面或看到 CLI_IDENTITY_UNOBSERVABLE 时，即使没有续工记录，也可以用 `& $tool RepairCli` 只读核对。CURRENT 表示用户设置已指向当前应用包。PRESERVED 表示保留原选择，不要改用 PATH 猜测。
+
+若返回 STALE，且用户已授权本机维护，由 Controller 执行 `& $tool RepairCli -Apply`。它仅更新用户级 THALIRIS_CODEX_EXECUTABLE，要求旧文件已消失、同一应用库的同架构 Store 包版本更高、实际桌面和 app-server 匹配。REPAIRED 返回备份路径。回退前比对用户值仍等于备份的 current，确认旧文件可用后才恢复 previous。
+
+processMatches 为 false 时，当前进程仍未使用新路径。已启动的父进程不会自动继承新值。核对用户设置后，在新进程中验证固定启动器的目录状态。需要时使用固定启动器的 `codex-model-catalog-refresh`。修复路径不会消费重启记录或证明目录已更新，目录过期不阻断普通工作。
 
 ## 重启前
 

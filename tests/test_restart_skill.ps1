@@ -69,6 +69,52 @@ try {
     Wait-ForExitAndReopen $row $fake
     Expect $fake.launches 1
     Expect (Step Check).status NONE
+    # Test only fake user settings. No registry writes or actual desktop restart.
+    $pkg = @{InstallLocation=(Join-Path $temp 'OpenAI.Codex_26.1209.5187.0_x64__2p2nqsd0c76g0')
+        Architecture='X64'; Version='26.1209.5187.0'; Status='Ok'; SignatureKind='Store'
+        PackageFamilyName='OpenAI.Codex_2p2nqsd0c76g0'; IsDevelopmentMode=$false}
+    $current = Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
+    $old = $current.Replace('5187.0_x64','2770.0_x64')
+    $settings = @{pin=$old; writes=0}
+    function Get-AppxPackage { $pkg }
+    function Get-UserCliPin { $settings.pin }
+    function Set-UserCliPin($Path) { $settings.pin=$Path; $settings.writes++ }
+    function Get-DesktopPair($pkg) {
+        if ($settings.conflict) { $settings.pin='custom' }
+        if ($settings.offline) { throw 'No unique desktop' }
+        return $pair
+    }
+    Expect (Step RepairCli).status STALE
+    Expect $settings.writes 0
+    $Apply = $true
+    foreach ($candidate in @($null, 'codex', (Join-Path $temp 'codex.exe'), $old.Replace('_x64','_arm64'),
+        $old.Replace('2770.0_x64','6000.0_x64'), $old.Replace('2p2nqsd0c76g0','foreign'))) {
+        $settings.pin=$candidate
+        Expect (Step RepairCli).status PRESERVED
+    }
+    $settings.pin=$old
+    [void][IO.Directory]::CreateDirectory((Split-Path $old))
+    [IO.File]::WriteAllText($old,'retained')
+    Expect (Step RepairCli).status PRESERVED
+    $settings.pin=$old.Replace('2770.0_x64','2771.0_x64')
+    $pkg.SignatureKind='Developer'
+    Reject { Step RepairCli } 'Store desktop'
+    $pkg.SignatureKind='Store'
+    $settings.offline=$true
+    Reject { Step RepairCli } 'No unique desktop'
+    $settings.offline=$false
+    $settings.conflict=$true
+    Reject { Step RepairCli } 'selection changed'
+    Expect $settings.pin custom
+    Expect $settings.writes 0
+    $settings.conflict=$false
+    $settings.pin=$old.Replace('2770.0_x64','2771.0_x64')
+    $result=Step RepairCli
+    Expect $result.status REPAIRED
+    Expect (Get-Content -Raw -LiteralPath $result.backup | ConvertFrom-Json).previous $result.previous
+    Expect $settings.pin $current
+    Expect (Step RepairCli).status CURRENT
+    Expect $settings.writes 1
     'restart checkpoint tests passed'
 } finally {
     if ([IO.Path]::GetDirectoryName($temp) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and

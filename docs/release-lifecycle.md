@@ -173,6 +173,15 @@ Host-wide idle. Do not combine them. If the watcher or heartbeat is unavailable,
 open the same thread and run Check. Only Finish consumes a verified restart.
 No permanent background service or scheduled shutdown is required.
 
+After a Store update, a versioned `THALIRIS_CODEX_EXECUTABLE` may point to a removed
+desktop package even while another CLI on PATH works. In the restart skill, run
+`& $tool RepairCli` to inspect the user setting without a restart ticket. Only
+an authorized Controller should apply a STALE plan with `& $tool RepairCli -Apply`.
+This backs up the previous value and updates only a missing older executable in
+the same Store family, library and architecture after matching the running desktop
+and app-server. Existing processes retain their environment. Recheck catalog
+freshness separately with the pinned runner in a process using the repaired value.
+
 Status keeps runtime identity, available-release skew, project facts, pending
 transition state, live Host loading and restart completion as separate facts.
 Loaded Host identity and restart completion remain `UNKNOWN` because disk
