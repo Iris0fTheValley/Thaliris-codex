@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import threading
+import tomllib
 
 import pytest
 
@@ -79,6 +80,22 @@ def test_audit_missing_payload_ids_and_omit_role_on_bound_operations(evidence_ta
     # Adapter-only invocation may omit role when the entire native binding is exact.
     code, result = _run(root, task_id, capsys, "task-observe", "--text", "Another fact", "--source-path", "checks/result.log:18", *identity)
     assert code == 0 and core.task_get(root, result["appended"][0])["object"]["source_refs"] == entry["source_refs"]
+
+
+def test_readonly_reviewer_can_use_the_rendered_evidence_example(evidence_task, capsys):
+    root, _ = evidence_task
+    _register_requirement(root)
+    child, handoff, agent = _bound(root, "reviewer", "profile-reader")
+    profile = Path(".codex/agents/thaliris-reviewer.toml")
+    prompt = tomllib.loads(profile.read_text(encoding="utf-8"))["developer_instructions"]
+    example = prompt.split("--root <assigned project> ", 1)[1].split(" (or ", 1)[0]
+    command = example.replace("'fact'", "'Observed change'").replace("'file:line'", "'src/main.py:7'")
+    code, result = _run_hook(root, child, capsys, command)
+    assert code == 0, result
+    row = core.task_get(root, result["appended"][0])["object"]
+    assert row["handoff_id"] == handoff and row["native_actor"] == agent
+    assert row["text"] == "Observed change" and row["requirement_refs"] == ["R1"]
+    assert core.task_get(root, row["source_refs"][0])["object"]["locator"] == "src/main.py:7"
 
 
 def test_missing_binding_and_explicit_role_conflict_do_not_observe_or_run(evidence_task, capsys):

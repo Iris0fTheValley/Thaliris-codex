@@ -729,6 +729,8 @@ for _profile_set in _PROMPT_SLIMMING_PREDECESSOR_PROFILE_HASHES.values():
             _KNOWN_GENERATED_AGENT_PROFILE_HASHES.get(_profile_name, frozenset()) | frozenset({_profile_hash})
         )
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"4cc40f67f0e8a56fd68967262d94e8e71ad33d7f81647e1347b3efa39b615705"})
+# Exact docs/thaliris-role-packs.md from b05cf97b2e46ac52f3557839905dee3d565e4d87.
+_KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"75098918f18c4c639b3b6cd50d3ae13037b463919b7114e74f4a13d0c5defa59"})
 
 
 # Exact tracked bytes from 13cc11a547b89bc05f9ad08281a0ced54a4aa882.

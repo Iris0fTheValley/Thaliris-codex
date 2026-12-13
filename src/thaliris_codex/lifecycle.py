@@ -6846,6 +6846,11 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
     operation, context_targets = _context_call(payload)
     hidden = _compound_identity_operation(payload) if operation is None else None
     if hidden is not None:
+        if hidden in _CHILD_LEDGER_APPENDS:
+            return _permission_deny(
+                f"THALIRIS_ROLE_SESSION_CONTROL_STATE_MUTATION: run {hidden} alone in a separate tool call. "
+                f"Use the literal pinned runner and --root path, no shell variables. For help, pass only {hidden} --help "
+                "after the root path.")
         return _permission_deny(
             f"THALIRIS_ROLE_SESSION_CONTROL_STATE_MUTATION: use {STANDALONE_RUNNER_FORM} for {hidden}.")
     raw_command = _bash_command(payload)

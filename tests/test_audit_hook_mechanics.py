@@ -276,6 +276,16 @@ def test_evidence_help_cannot_hide_other_actions(active):
         assert '"deny"' in decision and "updatedInput" not in decision, command
 
 
+@pytest.mark.parametrize("operation", ["task-observe", "task-verify"])
+def test_compound_evidence_help_points_to_a_working_standalone_call(active, operation):
+    child = start(active, role="implementer")
+    command = f"thaliris {operation} --help"
+    decision = lifecycle.handle_hook(active, "PreToolUse", shell("git status; " + command, child))
+    assert "separate tool call" in decision and f"{operation} --help" in decision
+    assert "updatedInput" not in decision
+    assert lifecycle.handle_hook(active, "PreToolUse", shell(command, child)) == ""
+
+
 def test_verification_defaults_follow_exact_hook_producer(active):
     task_id = core.selected_task(active)
     command = "thaliris task-verify --check C1"
