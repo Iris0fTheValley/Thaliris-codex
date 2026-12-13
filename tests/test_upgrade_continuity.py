@@ -165,7 +165,7 @@ def _install_profiles(home: Path, constraint, *, model=None, effort=None, suffix
 
 
 @pytest.fixture
-def constrained(tmp_path, monkeypatch):
+def constrained(tmp_path, monkeypatch, simulated_codex_cli):
     root = tmp_path / "repo"
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True)

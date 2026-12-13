@@ -228,14 +228,7 @@ def test_missing_payload_keys_names_only_required_inputs():
 
 
 def _project(tmp_path: Path) -> Path:
-    from thaliris_codex import roles
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    agents = codex_adapter._codex_home() / "agents"
-    for name, (model, effort, role) in roles.agent_profiles().items():
-        profile = agents / name
-        if not profile.exists():
-            profile.parent.mkdir(parents=True, exist_ok=True)
-            profile.write_bytes(codex_adapter._agent_profile(name[:-5], role, model, effort))
     codex_adapter.init(tmp_path)
     return tmp_path
 
@@ -255,6 +248,19 @@ def fixture_host(tmp_path, monkeypatch) -> Path:
     binary = _embedded_binary(directory, upstream())
     monkeypatch.setenv("THALIRIS_CODEX_EXECUTABLE", str(binary))
     return binary
+
+
+def test_simulated_gap_keeps_unknown_identity_even_with_codex_on_path(
+        tmp_path, managed_role_profile_home, simulated_codex_cli, monkeypatch):
+    from thaliris_codex import config_capability
+    root = _project(tmp_path / "repo")
+    binary = tmp_path / "codex.exe"
+    binary.write_bytes(b"unrelated host")
+    which = config_capability.shutil.which
+    monkeypatch.setattr(config_capability.shutil, "which",
+                        lambda name, *a, **kw: str(binary) if name == "codex" else which(name, *a, **kw))
+    assert lifecycle.handle_hook(root, "SubagentStop", {"session_id": "session-a", "cwd": str(root)}) == ""
+    assert [gap["host_binary_sha256"] for gap in _runtime_gaps(root)] == ["UNKNOWN"]
 
 
 def test_live_payload_gap_is_a_bounded_diagnostic_not_a_new_decision(tmp_path, managed_role_profile_home, fixture_host):

@@ -23,6 +23,12 @@ def isolated_repository_navigation(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def simulated_codex_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Synthetic handoffs have no installed CLI. Keep real Host probes separate."""
+    monkeypatch.setenv("THALIRIS_CODEX_EXECUTABLE", str(tmp_path / "absent-cli" / "codex.exe"))
+
+
+@pytest.fixture
 def managed_role_profile_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Give hook tests a private, known Host role catalog.
 

@@ -10,20 +10,13 @@ from thaliris_codex import codex_adapter, lifecycle, roles, task_authority
 
 
 @pytest.fixture
-def project(tmp_path, monkeypatch):
+def project(tmp_path, monkeypatch, managed_role_profile_home, simulated_codex_cli):
     root = tmp_path / "project"
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    home = tmp_path / "host"
-    monkeypatch.setenv("CODEX_HOME", str(home))
     monkeypatch.setattr(task_authority, "directory", lambda: tmp_path / "external")
-    agents = home / "agents"
-    for name, (model, effort, role) in roles.agent_profiles().items():
-        profile = agents / name
-        profile.parent.mkdir(parents=True, exist_ok=True)
-        profile.write_bytes(codex_adapter._agent_profile(name[:-5], role, model, effort))
     codex_adapter.init(root)
-    return root, home
+    return root, managed_role_profile_home
 
 
 def spawn(root, role="implementer", **selection):

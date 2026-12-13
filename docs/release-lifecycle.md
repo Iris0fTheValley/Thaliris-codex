@@ -232,6 +232,13 @@ the manifest cannot retroactively authenticate code already running.
 
 ## Source development
 
+For synthetic handoff tests, use `simulated_codex_cli` to keep diagnostics
+independent of the developer's Codex installation. It selects a missing CLI
+under the temporary project. A missing payload field still produces a gap
+with an `UNKNOWN` binary identity. Use `managed_role_profile_home` for private
+role definitions. Tests of binary attribution use a fixture binary instead.
+These fixtures do not apply globally or replace installed-runtime acceptance.
+
 Source checkouts use the existing editable development/test workflow and selected
 Core checkout. Release clients do not run it. Local builds from uncommitted source
 are verification fixtures and cannot claim publishable source provenance. The

@@ -27,14 +27,8 @@ from thaliris_codex import codex_adapter, lifecycle, roles, task_authority
 
 
 @pytest.fixture
-def active(tmp_path: Path, monkeypatch) -> Path:
+def active(tmp_path: Path, monkeypatch, managed_role_profile_home, simulated_codex_cli) -> Path:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    home = tmp_path / "test-host"
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    agents = home / "agents"
-    agents.mkdir(parents=True)
-    for name, (model, effort, role) in roles.agent_profiles().items():
-        (agents / name).write_bytes(codex_adapter._agent_profile(name[:-5], role, model, effort))
     monkeypatch.setattr(task_authority, "directory", lambda: tmp_path.parent / "external-task-authority")
     codex_adapter.init(tmp_path)
     started = core.task_start(tmp_path, "bounded scanner", None, None)

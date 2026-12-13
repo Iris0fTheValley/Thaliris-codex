@@ -16,17 +16,10 @@ from thaliris_codex import cli, codex_adapter, lifecycle, roles, task_authority
 
 
 @pytest.fixture
-def evidence_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request) -> tuple[Path, str]:
+def evidence_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request,
+                  managed_role_profile_home, simulated_codex_cli) -> tuple[Path, str]:
     if getattr(request, "param", "git") == "git":
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    home = tmp_path / "isolated-codex-home"
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    agents = home / "agents"
-    for name, (model, effort, role) in roles.agent_profiles().items():
-        profile = agents / name
-        if not profile.exists():
-            profile.parent.mkdir(parents=True, exist_ok=True)
-            profile.write_bytes(codex_adapter._agent_profile(name[:-5], role, model, effort))
     monkeypatch.setattr(task_authority, "directory", lambda: tmp_path.parent / (tmp_path.name + "-task-authority"))
     codex_adapter.init(tmp_path)
     started = core.task_start(tmp_path, "selected evidence continuity", None, None)

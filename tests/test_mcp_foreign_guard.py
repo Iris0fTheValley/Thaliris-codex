@@ -9,7 +9,9 @@ import pytest
 from thaliris_codex import cli, codex_bootstrap, foreign_session, roles
 from thaliris_codex.lifecycle import handle_hook
 import thaliris_codex.lifecycle as lifecycle_module
-from tests.test_single_handoff import _owned_task_start, hook_payload, repo, spawn_start
+from tests.test_single_handoff import (
+    _owned_task_start, hook_payload, hypothetical_controller_contract, repo, spawn_start,
+)
 
 _REAL_ASSURANCE = lifecycle_module._controller_actor_assurance
 SPAWN_TOOL = "mcp__claude__claude_delegate"
@@ -18,14 +20,9 @@ MARKERS = (("AGENT_BRIDGE_DEPTH", "1"), ("AGENT_BRIDGE_DEPTH", "3"), ("THALIRIS_
 
 
 @pytest.fixture(autouse=True)
-def hypothetical_controller_contract(monkeypatch, tmp_path):
-    """Same synthetic Controller seam as the lifecycle tests; a foreign marker must still demote."""
-    original = lifecycle_module._controller_actor_assurance
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "isolated-host"))
+def clean_foreign_markers(monkeypatch, hypothetical_controller_contract):
     monkeypatch.delenv("AGENT_BRIDGE_DEPTH", raising=False)
     monkeypatch.delenv("THALIRIS_FOREIGN_CHILD", raising=False)
-    monkeypatch.setattr(lifecycle_module, "_controller_actor_assurance", lambda payload:
-                        "CONTROLLER" if original(payload) == "UNKNOWN" else original(payload))
 
 
 def _decision(output: str) -> tuple[str, str]:

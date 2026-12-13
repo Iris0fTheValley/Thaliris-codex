@@ -100,7 +100,7 @@ def test_stale_navigation_never_adopts_another_repository(evidence_task):
         **explorer, "tool_input": {"targets": [agent]}})
 
 
-def test_unmanaged_without_navigation_keeps_generic_passthrough(tmp_path):
+def test_unmanaged_without_navigation_keeps_generic_passthrough(tmp_path, simulated_codex_cli):
     event = {"session_id": "unmanaged-session", "cwd": str(tmp_path), "tool_name": "spawn_agent",
              "tool_input": {"fork_turns": "none", "message": "ordinary native work"}}
     assert lifecycle.handle_hook(tmp_path, "PreToolUse", event) == ""
@@ -241,7 +241,7 @@ def test_explicit_root_cannot_disambiguate_conflicting_child_associations(eviden
         repository_association.resolve(request, root, requested_root=root)
 
 
-def test_explicit_current_directory_keeps_unassociated_read_navigation(tmp_path):
+def test_explicit_current_directory_keeps_unassociated_read_navigation(tmp_path, simulated_codex_cli):
     request = {"cwd": str(tmp_path), "tool_name": "Bash", "tool_input": {
         "command": f'thaliris --root "{tmp_path}" task-status'}}
     assert lifecycle._associated_repository_root(tmp_path, request) == tmp_path
@@ -249,7 +249,7 @@ def test_explicit_current_directory_keeps_unassociated_read_navigation(tmp_path)
 
 
 @pytest.mark.parametrize("style", ["separate", "equals"])
-def test_init_target_root_is_not_an_unknown_association(tmp_path, style):
+def test_init_target_root_is_not_an_unknown_association(tmp_path, style, simulated_codex_cli):
     root = tmp_path / "repo"
     root.mkdir()
     argument = f'--root "{tmp_path}"' if style == "separate" else f'--root="{tmp_path}"'

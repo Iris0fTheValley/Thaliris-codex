@@ -21,7 +21,7 @@ import thaliris_codex.lifecycle as lifecycle_module
 
 
 @pytest.fixture(autouse=True)
-def hypothetical_controller_contract(monkeypatch, tmp_path):
+def hypothetical_controller_contract(monkeypatch, tmp_path, simulated_codex_cli):
     """Synthetic lifecycle unit seam, not an observed Host actor guarantee.
 
     The current Host actor UNKNOWN cases live in test_drift_recovery.py without

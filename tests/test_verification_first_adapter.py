@@ -128,15 +128,10 @@ def typed_task(evidence_task, capsys):
 
 
 @pytest.fixture
-def adaptive_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+def adaptive_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                  managed_role_profile_home, simulated_codex_cli) -> tuple[Path, str]:
     """A quick adaptive admission: boundary and invariants are omitted."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    home = tmp_path / "isolated-codex-home"
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    for name, (model, effort, role) in roles.agent_profiles().items():
-        profile = home / "agents" / name
-        profile.parent.mkdir(parents=True, exist_ok=True)
-        profile.write_bytes(codex_adapter._agent_profile(name[:-5], role, model, effort))
     monkeypatch.setattr(task_authority, "directory", lambda: tmp_path.parent / (tmp_path.name + "-task-authority"))
     codex_adapter.init(tmp_path)
     task_id = core.task_start(tmp_path, "small adaptive change", None, None)["task_id"]
