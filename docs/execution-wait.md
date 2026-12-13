@@ -30,7 +30,9 @@ Pass a UTF-8 JSON identity file with these fields:
 
 Paths above are placeholders; Windows uses canonical absolute Windows paths.
 The runner verifies the actual Git top-level, HEAD, canonical paths and Git
-worktree metadata directories before starting. It rechecks those associations
+worktree metadata directories before starting. Each check normally uses one
+Git invocation. Paths containing line feeds require separate queries.
+The runner rechecks those associations
 before publishing an operation result. If the HEAD, repository root or worktree
 association changes, the receipt keeps the process/CI evidence as
 `observed_outcome` but reports overall `UNKNOWN` and does not report success for

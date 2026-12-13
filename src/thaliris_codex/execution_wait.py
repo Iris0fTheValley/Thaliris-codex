@@ -72,22 +72,33 @@ class Correlation:
         return result
 
     def verify_checkout(self, expected: dict[str, str] | None = None) -> dict[str, str]:
-        def git(*args: str) -> str:
-            return subprocess.check_output(["git", "-C", self.cwd, *args], stderr=subprocess.PIPE, text=True).strip()
         root, cwd = Path(self.repo_root).resolve(strict=True), Path(self.cwd).resolve(strict=True)
         if str(root) != self.repo_root or str(cwd) != self.cwd or not cwd.is_relative_to(root):
             raise ValueError("repository/cwd canonical association changed")
-        if Path(git("rev-parse", "--show-toplevel")).resolve() != root:
+        # One fresh Git process per boundary. Keep the top-level first so
+        # even a newly initialized nested repository without HEAD is diagnosed.
+        args = ["git", "-C", self.cwd, "rev-parse", "--path-format=absolute"]
+        fields = ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"]
+        result = subprocess.run([*args, *fields, "--verify", "HEAD"], capture_output=True)
+        lines = result.stdout.decode("utf-8", "surrogateescape").removesuffix("\n").split("\n")
+        if len(lines) > 4 and not result.returncode:
+            # POSIX allows literal line feeds in paths. Git has no -z here.
+            lines = [subprocess.check_output([*args, field], stderr=subprocess.PIPE)
+                     .decode("utf-8", "surrogateescape").removesuffix("\n") for field in [*fields, "HEAD"]]
+        if lines[0] and Path(lines[0]).resolve() != root:
             raise ValueError("wrong repository/worktree (including nested repository)")
-        head = git("rev-parse", "HEAD")
+        result.check_returncode()
+        if len(lines) != 4 or not all(Path(path).is_absolute() for path in lines[:3]):
+            raise ValueError("incomplete Git worktree association")
+        _, git_dir, common_dir, head = lines
         if head != self.commit:
             raise ValueError("checkout commit changed")
         association = {
             "root": str(root),
             "cwd": str(cwd),
             "head": head,
-            "git_dir": str(Path(git("rev-parse", "--absolute-git-dir")).resolve(strict=True)),
-            "git_common_dir": str(Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(strict=True)),
+            "git_dir": str(Path(git_dir).resolve(strict=True)),
+            "git_common_dir": str(Path(common_dir).resolve(strict=True)),
         }
         if expected is not None and association != expected:
             raise ValueError("checkout worktree association changed")

@@ -98,10 +98,12 @@ def _repo_root(path: Path) -> Path:
             ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             check=False,
         )
         if result.returncode == 0 and result.stdout.strip():
-            return Path(result.stdout.strip()).resolve()
+            return Path(result.stdout.removesuffix("\n")).resolve()
         if (
             result.returncode != 0
             and not metadata

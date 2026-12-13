@@ -207,6 +207,46 @@ def test_receipt_correlation_is_not_liveness_or_authority(identity, tmp_path):
     assert cancel(directory, identity)["termination"] == "UNKNOWN"
 
 
+def test_checkout_reads_one_fresh_git_snapshot_per_boundary(identity, monkeypatch):
+    calls = []
+    run = subprocess.run
+
+    def record(command, **kwargs):
+        calls.append(command)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    first = identity.verify_checkout()
+    assert len(calls) == 1
+    assert first["git_dir"] == first["git_common_dir"] == str(Path(identity.repo_root) / ".git")
+    assert identity.verify_checkout(first) == first
+    assert len(calls) == 2
+    with pytest.raises(ValueError, match="association changed"):
+        identity.verify_checkout({**first, "git_common_dir": identity.cwd})
+
+
+@pytest.mark.parametrize("name", [
+    "交接 项目",
+    pytest.param("line\nbreak ", marks=pytest.mark.skipif(os.name == "nt", reason="POSIX path")),
+])
+def test_git_paths_agree_across_bootstrap_hook_and_wait(identity, tmp_path, name):
+    from thaliris_codex import codex_bootstrap, lifecycle
+
+    root = Path(identity.repo_root).rename(tmp_path / name).resolve()
+    cwd = root / "subdirectory"
+    moved = replace(identity, repo_root=str(root), cwd=str(cwd))
+    assert codex_bootstrap._repo_root(cwd) == root
+    assert lifecycle._hook_repository_root(tmp_path, {"cwd": str(cwd)}) == root
+    assert moved.verify_checkout()["git_dir"] == str(root / ".git")
+
+
+@pytest.mark.parametrize("output", [b"", b"\n\n\nHEAD\n"])
+def test_incomplete_git_snapshot_is_not_evidence(identity, monkeypatch, output):
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, output))
+    with pytest.raises(ValueError, match="incomplete"):
+        identity.verify_checkout()
+
+
 def test_exact_worktree_commit_and_nested_repository(identity, tmp_path):
     with pytest.raises(ValueError, match="commit changed"):
         run_process(replace(identity, commit="f" * 40), tmp_path / "wrong", [sys.executable, "-c", "pass"])

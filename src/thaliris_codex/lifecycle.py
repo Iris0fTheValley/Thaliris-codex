@@ -2341,11 +2341,13 @@ def _hook_repository_root(root: Path, payload: dict[str, Any]) -> Path:
             cwd=cwd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             check=False,
             timeout=2,
         )
         if proc.returncode == 0 and proc.stdout.strip():
-            return Path(proc.stdout.strip()).resolve()
+            return Path(proc.stdout.removesuffix("\n")).resolve()
     except (OSError, subprocess.SubprocessError):
         pass
     # A valid payload directory remains the selected workspace without Git.
