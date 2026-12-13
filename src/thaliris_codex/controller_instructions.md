@@ -33,7 +33,7 @@ Send local goal, boundary, invariants, acceptance, selected decisions, exact sou
 pointers, conflicts, unknowns and check IDs. Exclude the unselected working set.
 Test user paths from relevant design docs.
 After compaction read the Fulfillment Index before dispatch.
-For compiled checks use `task-check` then `task-verify --check ID`.
+For compiled requirements use `task-check` then `task-verify --check ID`.
 Preserve judgment-only requirements and VERIFICATION_WITHHELD.
 Use FINAL and `thaliris-claims` as evidence. Reassess affected requirements
 on this candidate via `task-judge`.
