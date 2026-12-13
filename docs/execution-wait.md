@@ -106,8 +106,17 @@ The transport reads the full run and the specific attempt's paginated jobs using
 the [official GitHub REST endpoints](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt).
 It validates repository, run ID, SHA and attempt; job evidence additionally
 requires matching run ID, SHA and `run_attempt`. Missing fields fail closed.
-Repeated observations are retained as `DUPLICATE`; unchanged running responses
-do not return to the model. `events.jsonl` retains observations and dispositions.
+Each observation keeps its sequence number and disposition in `events.jsonl`.
+An identical run and job list gets a `DUPLICATE` row with
+`"event":{"duplicate_of":N}`, where N is the first full snapshot's sequence
+in that receipt. Retry rows count toward sequence numbers. Unchanged running
+responses do not return to the model.
+
+To export full JSONL from either old or compact receipts, run
+`thaliris execution-wait inspect --events --identity ci-identity.json --receipt EXISTING_DIRECTORY`.
+This reads local evidence only. A successful export says nothing about CI
+success. Check the exit code before consuming an export, since an invalid
+reference can stop the stream after earlier rows have been written.
 
 Full-run `completed` returns `RUN_COMPLETED`, including failed/cancelled runs.
 Its `conclusion` must be inspected: CLI zero exit means a completed observation,

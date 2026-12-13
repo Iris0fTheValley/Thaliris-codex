@@ -10,7 +10,7 @@ import threading
 import pytest
 
 from thaliris_codex.execution_wait import (
-    Correlation, GitHubRunGate, Receipt, cancel, inspect, main, run_process, watch_github,
+    Correlation, GitHubRunGate, Receipt, cancel, expanded_events, inspect, main, run_process, watch_github,
 )
 
 
@@ -365,6 +365,49 @@ def test_ci_watcher_absorbs_unchanged_output_and_returns_structured_terminal(ide
     assert result["semantic_done"] is False and result["observations"] == 3
     events = [json.loads(line) for line in (tmp_path / "ci" / "events.jsonl").read_text().splitlines()]
     assert [event["disposition"] for event in events] == ["CONTINUE", "DUPLICATE", "RUN_COMPLETED"]
+    assert events[1]["event"] == {"duplicate_of": 1}
+
+
+def test_ci_compact_log_recovers_originals_across_retries_and_changes(identity, tmp_path, capsys):
+    identity = ci_identity(identity)
+    directory = tmp_path / "log"
+    receipt = Receipt(directory, identity)
+    gate = GitHubRunGate(identity, receipt)
+    receipt.observe({"retry": 1}, "TRANSPORT_RETRY")
+    run = ci_run(identity, name="构建")
+    jobs = [ci_job(identity)]
+    gate.accept(run, jobs)
+    gate.accept(run, [ci_job(identity, name="changed")])
+    gate.accept(dict(reversed(list(run.items()))), jobs)
+    gate.accept(ci_run(identity, run_attempt=2), jobs)
+    receipt.finish("REJECTED_ATTEMPT")
+    path = directory / "events.jsonl"
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    assert rows[3]["event"] == {"duplicate_of": 2}
+    assert rows[4]["disposition"] == "REJECTED_ATTEMPT" and rows[4]["event"]["run"]["run_attempt"] == 2
+    rows[3]["event"] = rows[1]["event"]
+    key = tmp_path / "key.json"
+    key.write_text(json.dumps(asdict(identity)))
+    assert main(["inspect", "--events", "--receipt", str(directory), "--identity", str(key)]) == 0
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == rows
+    with pytest.raises(ValueError, match="correlation"):
+        list(expanded_events(directory, replace(identity, attempt=2)))
+    # Legacy full records remain readable without rewriting.
+    path.write_bytes(b"".join(json.dumps(row).encode() + b"\r\n" for row in rows))
+    assert list(expanded_events(directory, identity)) == rows
+    path.write_bytes(path.read_bytes().splitlines(keepends=True)[0])
+    with pytest.raises(ValueError, match="incomplete"):
+        list(expanded_events(directory, identity))
+
+
+def test_ci_invalid_reference_cannot_substitute_evidence(identity, tmp_path):
+    identity = ci_identity(identity)
+    directory = tmp_path / "broken"
+    receipt = Receipt(directory, identity)
+    receipt.observe({"retry": 1}, "TRANSPORT_RETRY")
+    receipt.observe({"duplicate_of": 1}, "DUPLICATE")
+    with pytest.raises(ValueError, match="invalid duplicate"):
+        list(expanded_events(directory, identity))
 
 
 def test_ci_terminal_is_downgraded_if_checkout_association_changes(identity, tmp_path):

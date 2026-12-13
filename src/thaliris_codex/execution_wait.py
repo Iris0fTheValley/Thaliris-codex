@@ -152,6 +152,36 @@ def inspect(directory: Path, identity: Correlation) -> dict:
     return state
 
 
+def expanded_events(directory: Path, identity: Correlation):
+    """Stream original JSONL records from both full and compact receipts."""
+    state = inspect(directory, identity)
+    path = directory / "events.jsonl"
+    offsets: dict[int, int] = {}
+    offset = sequence = 0
+    if state["observations"] == 0 and not path.exists():
+        return
+    with path.open("rb") as stream, path.open("rb") as originals:
+        for sequence, line in enumerate(stream, 1):
+            row = json.loads(line)
+            if row["sequence"] != sequence:
+                raise ValueError("out-of-order observation")
+            event = row["event"]
+            if "duplicate_of" in event:
+                ref = event["duplicate_of"]
+                if (row["disposition"] != "DUPLICATE" or type(ref) is not int
+                        or ref not in offsets or len(event) != 1):
+                    raise ValueError("invalid duplicate observation reference")
+                originals.seek(offsets[ref])
+                row["event"] = json.loads(originals.readline())["event"]
+            elif "run" in event and "jobs" in event and row["disposition"] != "DUPLICATE":
+                offsets[sequence] = offset
+            offset += len(line)
+            yield row
+    # RUNNING receipts keep zero until finish. A terminal count must match.
+    if state["observations"] and state["observations"] != sequence:
+        raise ValueError("incomplete observation log")
+
+
 def cancel(directory: Path, identity: Correlation) -> dict:
     state = inspect(directory, identity)
     if state["status"] != "UNKNOWN":
@@ -274,11 +304,14 @@ def run_process(identity: Correlation, directory: Path, command: list[str], *,
 class GitHubRunGate:
     """Classify authenticated REST response shapes, never words in logs."""
 
-    def __init__(self, identity: Correlation):
+    def __init__(self, identity: Correlation, receipt: Receipt | None = None):
         if identity.kind != "github-actions":
             raise ValueError("GitHub Actions identity required")
+        if receipt is not None and receipt.identity != identity:
+            raise ValueError("wrong receipt correlation")
         self.identity = identity
-        self.seen: set[str] = set()
+        self.receipt = receipt
+        self.seen: dict[bytes, int] = {}
         self.terminal = False
 
     @staticmethod
@@ -291,6 +324,22 @@ class GitHubRunGate:
         return None
 
     def accept(self, run: dict, jobs: list[dict]) -> str:
+        event = {"run": run, "jobs": jobs}
+        reason = self._correlation_error(run, jobs)
+        if not reason:
+            fingerprint = hashlib.sha256(_json(event).encode()).digest()
+            if fingerprint in self.seen:
+                event = {"duplicate_of": self.seen[fingerprint]}
+                reason = "DUPLICATE"
+            else:
+                # Retry records also consume sequence numbers.
+                self.seen[fingerprint] = self.receipt.state["observations"] + 1 if self.receipt else 0
+                reason = self._classify(run, jobs)
+        if self.receipt:
+            self.receipt.observe(event, reason)
+        return reason
+
+    def _correlation_error(self, run: dict, jobs: list[dict]) -> str | None:
         expected = self.identity
         if reason := self.mismatch(expected, run):
             return reason
@@ -299,10 +348,9 @@ class GitHubRunGate:
             if (str(job.get("run_id")) != expected.run_id or job.get("head_sha") != expected.commit
                     or job.get("run_attempt") != expected.attempt):
                 return "REJECTED_JOB_CORRELATION"
-        fingerprint = hashlib.sha256(_json([run, jobs]).encode()).hexdigest()
-        if fingerprint in self.seen:
-            return "DUPLICATE"
-        self.seen.add(fingerprint)
+        return None
+
+    def _classify(self, run: dict, jobs: list[dict]) -> str:
         if self.terminal:
             return "REJECTED_AFTER_TERMINAL"
         status, conclusion = run.get("status"), run.get("conclusion")
@@ -364,7 +412,8 @@ def watch_github(identity: Correlation, directory: Path, *, interval: float = 30
     if interval <= 0 or timeout is not None and timeout <= 0:
         raise ValueError("positive interval/timeout required")
     checkout_association = identity.verify_checkout()
-    receipt, gate = Receipt(directory, identity, checkout_association), GitHubRunGate(identity)
+    receipt = Receipt(directory, identity, checkout_association)
+    gate = GitHubRunGate(identity, receipt)
     started = time.monotonic()
     failures = 0
     next_read = started
@@ -393,7 +442,6 @@ def watch_github(identity: Correlation, directory: Path, *, interval: float = 30
                 failures = 0
                 delay = interval
                 disposition = gate.accept(run, jobs)
-                receipt.observe({"run": run, "jobs": jobs}, disposition)
                 if disposition not in {"CONTINUE", "DUPLICATE"}:
                     return _finish_for_checkout(receipt, identity, checkout_association, disposition,
                                                 run_completed=disposition == "RUN_COMPLETED",
@@ -417,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--receipt", required=True, type=Path, help="new directory for run/github; existing for inspect/cancel")
     parser.add_argument("--timeout", type=float)
     parser.add_argument("--interval", type=float, default=30)
+    parser.add_argument("--events", action="store_true", help="inspect: expand GitHub observations as JSONL")
     parser.add_argument("--stream", action="store_true", help="show owned stdout/stderr on stderr; may cause tool output yields")
     selected = list(sys.argv[1:] if argv is None else argv)
     boundary = selected.index("--") if "--" in selected else len(selected)
@@ -424,6 +473,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(selected[:boundary])
     try:
         identity = Correlation.parse(json.loads(args.identity.read_text(encoding="utf-8-sig")))
+        if args.events:
+            if args.action != "inspect" or identity.kind != "github-actions":
+                raise ValueError("--events requires inspect with a GitHub Actions identity")
+            for row in expanded_events(args.receipt, identity):
+                print(json.dumps(row, sort_keys=True, separators=(",", ":")))
+            return 0
         if args.action == "run":
             result = run_process(identity, args.receipt, command, timeout=args.timeout, stream=args.stream)
         elif args.action == "github":
