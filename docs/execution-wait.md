@@ -136,11 +136,14 @@ Run `waiting` or `action_required` returns `INTERVENTION_REQUIRED` for handling;
 it does not assert the specific cause is an approval. Ordinary output containing
 the word `error` has no effect.
 
-If a read hits EOF, a connection reset, a recognized network timeout or the
-30-second request limit, the observer discards incomplete pages and reads the
+If a read hits EOF, a recognized connection reset (including Windows), a network
+timeout, the 30-second request limit or HTTP 502, 503 or 504, the observer
+discards incomplete pages and reads the
 same run again. It makes up to three retries after 1, 2 and 4 seconds, each
 capped at the polling interval. A complete read resets the retry count.
-`TRANSPORT_RETRY` entries record the retry number and delay without CLI diagnostics.
+`TRANSPORT_RETRY` entries record the retry number, delay and a sanitized reason.
+Recognized HTTP failures retain only the status code. Authentication, permission
+and rate-limit responses (401, 403, 429) stop observation without automatic retries.
 They do not establish run status. Cancellation and the local timeout still apply
 during backoff. Neither restarts nor cancels the remote workflow.
 

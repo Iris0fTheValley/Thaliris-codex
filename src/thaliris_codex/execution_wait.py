@@ -384,9 +384,20 @@ def github_snapshot(identity: Correlation) -> tuple[dict, list[dict]]:
             raise _TransientGitHubError("GitHub API request timed out") from None
         if result.returncode:
             # Avoid echoing authentication diagnostics, URLs or personal configuration.
-            if result.returncode == 1 and result.stderr.rstrip().endswith((
+            diagnostic = result.stderr.rstrip()
+            http = re.search(rb"\(HTTP ([45][0-9]{2})\)$", diagnostic)
+            if result.returncode == 1 and http:
+                status = int(http[1])
+                error = f"GitHub API HTTP {status}"
+                if status in (502, 503, 504):
+                    raise _TransientGitHubError(error)
+                raise RuntimeError(error)
+            if result.returncode == 1 and diagnostic.endswith((
                 b": EOF", b": unexpected EOF", b": net/http: TLS handshake timeout",
                 b": i/o timeout", b": connection reset by peer",
+                b": An existing connection was forcibly closed by the remote host.",
+                b" (Client.Timeout exceeded while awaiting headers)",
+                b": net/http: timeout awaiting response headers",
             )):
                 raise _TransientGitHubError("GitHub API connection interrupted")
             raise RuntimeError("GitHub API request failed: exit " + str(result.returncode))
@@ -431,13 +442,14 @@ def watch_github(identity: Correlation, directory: Path, *, interval: float = 30
                 continue
             try:
                 run, jobs = snapshot(identity)
-            except _TransientGitHubError:
+            except _TransientGitHubError as exc:
                 # Discard partial pagination. Only retry reads, never the run.
                 if failures >= 3:
                     raise
                 delay = min(interval, 2 ** failures)
                 failures += 1
-                receipt.observe({"retry": failures, "delay_seconds": delay}, "TRANSPORT_RETRY")
+                receipt.observe({"retry": failures, "delay_seconds": delay,
+                                 "reason": str(exc)}, "TRANSPORT_RETRY")
             else:
                 failures = 0
                 delay = interval

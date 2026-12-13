@@ -487,6 +487,32 @@ def test_ci_recovery_stops_on_invalid_evidence(identity, tmp_path, monkeypatch, 
     assert "private" not in json.dumps(result) and not result["semantic_done"]
 
 
+@pytest.mark.parametrize("message", [
+    b"gh: private (HTTP 502)\n", b"gh: private (HTTP 503)\r\n", b"gh: private (HTTP 504)",
+    b"read tcp private: wsarecv: An existing connection was forcibly closed by the remote host.",
+    b"Get private: net/http: timeout awaiting response headers",
+    b"Get private: context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+])
+def test_ci_transient_read_records_only_safe_reason(identity, tmp_path, monkeypatch, message):
+    identity = ci_identity(identity)
+    paths = _script_gh(monkeypatch, [message, ci_run(identity, status="completed", conclusion="success")])
+    directory = tmp_path / "recover"
+    result = watch_github(identity, directory, interval=.001)
+    assert len(paths) == 2 and paths[0] == paths[1]
+    assert result["status"] == "RUN_COMPLETED" and result["conclusion"] == "success"
+    events = (directory / "events.jsonl").read_text()
+    assert "private" not in events
+    assert json.loads(events.splitlines()[0])["event"]["reason"].startswith("GitHub API ")
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+def test_ci_http_stop_preserves_code_only(identity, tmp_path, monkeypatch, status):
+    paths = _script_gh(monkeypatch, [f"gh: private (HTTP {status})".encode()])
+    result = watch_github(ci_identity(identity), tmp_path / "stop", interval=.001)
+    assert len(paths) == 1 and result["status"] == "UNKNOWN"
+    assert result["error"] == f"RuntimeError: GitHub API HTTP {status}"
+
+
 def test_ci_complete_read_resets_retry_allowance(identity, tmp_path, monkeypatch):
     identity = ci_identity(identity)
     paths = _script_gh(monkeypatch, [b"Get: EOF"] * 3 + [ci_run(identity), {"jobs": []}] +
