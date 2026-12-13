@@ -348,23 +348,81 @@ def test_pending_transition_defers_independent_recovery(tmp_path, monkeypatch, p
     assert snapshot(home) == before
 
 
-@pytest.mark.xfail(strict=True, reason="An external config writer can race the final comparison and atomic replacement; portable file compare-and-swap is unavailable")
+@pytest.mark.parametrize("edit", ["append", "replace", "delete", "partial"])
+def test_external_config_save_during_staging_is_preserved(tmp_path, monkeypatch, pinned_test_thaliris, edit):
+    executable, _ = pinned_test_thaliris
+    home, root = install(tmp_path, monkeypatch, executable)
+    (root / ".codex" / "thaliris.json").unlink()
+    config = home / "config.toml"
+    receipt = home / maintenance.RECEIPT_NAME
+    original = config.read_bytes()
+    ownership = receipt.read_bytes()
+    backing = (home / catalog.NAME).read_bytes()
+    user_edit = b"\n# editor saved during fsync\r\n"
+    saved = {"append": original + user_edit, "replace": b'model = "custom"\n',
+             "delete": None, "partial": b'model = "'}[edit]
+    sync = os.fsync
+    writes = []
+
+    def concurrent_edit(fd):
+        sync(fd)
+        if not list(home.glob(".config.toml.*.thaliris-install-tmp")):
+            return
+        writes.append(fd)
+        if edit == "delete":
+            config.unlink()
+        elif edit == "replace":
+            other = home / "editor.tmp"
+            other.write_bytes(saved)
+            other.replace(config)
+        elif edit == "append":
+            with config.open("ab") as stream:
+                stream.write(user_edit)
+        else:
+            config.write_bytes(saved)
+
+    identity = maintenance.digest((home / runtime_identity.MANIFEST_NAME).read_bytes())
+    with monkeypatch.context() as scoped:
+        scoped.setattr(os, "fsync", concurrent_edit)
+        result = recovery.recover(home, identity)
+    assert len(writes) == 1
+    assert (config.read_bytes() if config.exists() else None) == saved
+    assert result["ok"] and not result["changed"] and result["status"] == "USER_CHANGED_PRESERVED", result
+    assert receipt.read_bytes() == ownership
+    assert (home / catalog.NAME).read_bytes() == backing
+    assert not list(home.glob(".config.toml.*.thaliris-install-tmp"))
+    if edit == "append":
+        assert recovery.recover(home, identity)["status"] == "RESTORED_ABSENT"
+        assert config.read_bytes().endswith(user_edit)
+        assert catalog.KEY.encode() not in config.read_bytes()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="A non-cooperating writer can still race the final comparison and os.replace")
 def test_noncooperating_config_writer_in_replace_window_remains_preserved(tmp_path, monkeypatch, pinned_test_thaliris):
     executable, _ = pinned_test_thaliris
     home, root = install(tmp_path, monkeypatch, executable)
     (root / ".codex" / "thaliris.json").unlink()
-    original = adapter._atomic_host_write
-    user_edit = b"\nuser_edit_after_final_compare = true\n"
-    def concurrent_edit(path, contents):
-        if path == home / "config.toml":
-            with path.open("ab") as stream:
+    config = home / "config.toml"
+    replace = os.replace
+    user_edit = b"\n# saved after the final comparison\n"
+    injected = False
+
+    def concurrent_edit(source, target):
+        nonlocal injected
+        if target == config:
+            with config.open("ab") as stream:
                 stream.write(user_edit)
-        return original(path, contents)
-    monkeypatch.setattr(adapter, "_atomic_host_write", concurrent_edit)
+            injected = True
+        return replace(source, target)
+
     identity = maintenance.digest((home / runtime_identity.MANIFEST_NAME).read_bytes())
-    result = recovery.recover(home, identity)
-    assert result["ok"], result
-    assert user_edit in (home / "config.toml").read_bytes()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(os, "replace", concurrent_edit)
+        result = recovery.recover(home, identity)
+    if not injected or not result["ok"]:
+        pytest.fail(str(result))
+    assert user_edit in config.read_bytes()
 
 
 def real_session_start_install(tmp_path, monkeypatch, *, native_probe=False):

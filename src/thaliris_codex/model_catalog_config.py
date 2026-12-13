@@ -372,12 +372,19 @@ def read_catalog(home: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
 
 
-def read(home: Path) -> tuple[bytes, dict]:
+def _config_bytes(home: Path) -> bytes | None:
     from .host_maintenance import safe
-    import tomllib
     path = home / "config.toml"
     safe(path)
-    raw = path.read_bytes() if path.exists() else b""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def read(home: Path) -> tuple[bytes, dict]:
+    import tomllib
+    raw = _config_bytes(home) or b""
     return raw, tomllib.loads(raw.decode("utf-8"))
 
 
@@ -596,12 +603,14 @@ def plan_install(home: Path, ownership: dict, *, source: str = "online", refresh
 
 
 def apply(home: Path, record: dict | None, *, remove=False, allow_insert=False) -> dict:
-    from .codex_adapter import _atomic_host_write
+    from .codex_adapter import _staged_host_write
     import tomllib
     validate(record, home)
     if record is None:
         return status("LEGACY_UNMANAGED")
-    raw, config = read(home)
+    before = _config_bytes(home)
+    raw = before or b""
+    config = tomllib.loads(raw.decode("utf-8"))
     matched = matches(raw, config, record)
     if remove:
         if KEY not in config:
@@ -620,9 +629,13 @@ def apply(home: Path, record: dict | None, *, remove=False, allow_insert=False) 
         after = field._insert(raw, record["fragment"].encode())
         if not matches(after, tomllib.loads(after.decode()), record):
             return status("STRUCTURE_UNSUPPORTED_PRESERVED")
-    if read(home)[0] != raw:
-        raise ValueError("model catalog config changed before field write")
-    _atomic_host_write(home / "config.toml", after)
+    path = home / "config.toml"
+    with _staged_host_write(path, after) as temporary:
+        # A concurrent save can still be incomplete TOML. Compare bytes, including
+        # absence, without parsing or certifying restoration on a conflict.
+        if _config_bytes(home) != before:
+            return status("USER_CHANGED_PRESERVED")
+        os.replace(temporary, path)
     if read(home)[0] != after:
         raise ValueError("model catalog config write verification failed")
     return status("RESTORED_ABSENT" if remove else "MANAGED", changed=True, source=record["source"])

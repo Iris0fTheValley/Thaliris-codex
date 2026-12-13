@@ -771,6 +771,46 @@ def owned_catalog(home, monkeypatch, *, source="online"):
     return record, raw
 
 
+@pytest.mark.parametrize("initially_present", [False, True])
+def test_catalog_insert_distinguishes_empty_config_from_absence(tmp_path, monkeypatch, initially_present):
+    record, _ = owned_catalog(tmp_path, monkeypatch)
+    config = tmp_path / "config.toml"
+    if initially_present:
+        config.write_bytes(b"")
+    else:
+        config.unlink()
+    sync = catalog.os.fsync
+
+    def edit(fd):
+        sync(fd)
+        if initially_present:
+            config.unlink()
+        else:
+            config.touch()
+
+    monkeypatch.setattr(catalog.os, "fsync", edit)
+    result = catalog.apply(tmp_path, record, allow_insert=True)
+    assert result["status"] == "USER_CHANGED_PRESERVED" and not result["changed"]
+    assert config.exists() != initially_present
+    if config.exists():
+        assert config.read_bytes() == b""
+
+
+def test_failed_config_flush_discards_staged_file(tmp_path, monkeypatch):
+    record, _ = owned_catalog(tmp_path, monkeypatch)
+    config = tmp_path / "config.toml"
+    before = config.read_bytes()
+
+    def interrupted(fd):
+        raise OSError("interrupted flush")
+
+    monkeypatch.setattr(catalog.os, "fsync", interrupted)
+    with pytest.raises(OSError, match="interrupted flush"):
+        catalog.apply(tmp_path, record, remove=True)
+    assert config.read_bytes() == before
+    assert not list(tmp_path.glob(".config.toml.*.thaliris-install-tmp"))
+
+
 @pytest.mark.parametrize("change", ["binary", "version", "identity_unknown", "transformation", "roster", "source", "legacy", "future_schema", "source_unavailable"])
 def test_reuse_contract_changes_require_real_export(tmp_path, monkeypatch, change):
     initial_source = "bundled" if change == "source" else "online"

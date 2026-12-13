@@ -5,6 +5,7 @@ import json
 import hashlib
 import base64
 import copy
+from contextlib import contextmanager
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -1832,7 +1833,9 @@ def _host_install_executable(
     return resolved, digest, None
 
 
-def _atomic_host_write(path: Path, contents: bytes) -> None:
+@contextmanager
+def _staged_host_write(path: Path, contents: bytes):
+    """Flush a sibling file before the caller makes its last ownership check."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_name: str | None = None
     try:
@@ -1840,17 +1843,22 @@ def _atomic_host_write(path: Path, contents: bytes) -> None:
             mode="wb", prefix=f".{path.name}.", suffix=".thaliris-install-tmp",
             dir=path.parent, delete=False,
         ) as temporary:
+            temporary_name = temporary.name
             temporary.write(contents)
             temporary.flush()
             os.fsync(temporary.fileno())
-            temporary_name = temporary.name
-        os.replace(temporary_name, path)
+        yield temporary_name
     finally:
         if temporary_name is not None:
             try:
                 Path(temporary_name).unlink()
             except FileNotFoundError:
                 pass
+
+
+def _atomic_host_write(path: Path, contents: bytes) -> None:
+    with _staged_host_write(path, contents) as temporary:
+        os.replace(temporary, path)
 
 
 def _write_runtime_audit(home: Path, previous: bytes, old_executable: Path) -> Path:

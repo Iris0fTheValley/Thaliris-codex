@@ -76,6 +76,11 @@ The human accepted this existing transaction boundary: preserve user changes alr
 
 ## Historical candidate verification
 
+The counts below describe the original candidate. Current recovery tests
+inject an append, replacement, deletion and incomplete save during temporary
+file flush. These edits must survive unchanged. The strict XFAIL injects its
+write inside the replacement call, after the last comparison.
+
 The final local adapter suite completed with **1240 passed, 10 skipped, and 1 strict XFAIL**. The catalog unit module completed with **44 passed**. The lifecycle recovery module has 27 collected cases: **26 passed and the same 1 strict XFAIL**. That XFAIL is `test_noncooperating_config_writer_in_replace_window_remains_preserved`; it does not provide evidence for unobserved simultaneous edits in the compare-to-replace interval.
 
 The opt-in installed-runtime pair passed against a local mock Responses endpoint: the managed catalog and unpatched baseline each issued 15 requests, with parity for phase, model, effort and developer markers. The runtime also exercised the configured role profiles and nested Investigator Scanner. No Authorization header or external model request was observed. A `thaliris-codex 0.4.4` wheel built successfully, and zipimport loaded its packaged `catalog_recovery.py`. These checks cover the disposable installed runtime and package contents; they do not establish live Host installation or activation.

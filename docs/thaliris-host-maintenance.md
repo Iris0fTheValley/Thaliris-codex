@@ -402,8 +402,11 @@ restoration, with the field absent and the catalog digest unchanged. Recovery
 records its `restored` proof only when it removes the exact owned field; an already
 absent field without prior proof reports `RECOVERY_PROVENANCE_UNKNOWN` and cannot
 authorize reclaim. Successful reinstatement clears the restoration marker. Missing configuration is not evidence
-that the backing file may be deleted. The field writer rechecks before atomic
-replacement, but a non-cooperating writer can still race after that comparison;
+that the backing file may be deleted. The catalog field writer flushes a temporary
+file, then checks the original bytes and file presence before atomic replacement.
+An edit during staging returns `USER_CHANGED_PRESERVED` and discards the temporary
+file. Recovery records no restoration and can recheck the latest config on the
+next SessionStart. A non-cooperating writer can still race after that comparison;
 simultaneous unobserved edits are not guaranteed safe. See the
 [model-catalog maintenance report](model-catalog-maintenance-report.md) for the
 recorded states and compatibility rules. The accepted boundary is observed-user
@@ -640,8 +643,10 @@ policy 的旧 receipt、被修改的用户 bytes、未知 ownership、malformed 
 
 卸载会移除受管字段，但保留 catalog 文件，并归档已提交 generation。之后的升级只有在字段缺失、
 catalog digest 未变化且证据来自精确的 committed archive，或只使用一次的已完成 project-loss
-restoration receipt 时才能重新认领该文件；只有实际移除过精确受管字段的 receipt 才能提供这项证明。字段原本已缺失而没有证明时报告 `RECOVERY_PROVENANCE_UNKNOWN`，不授权重新认领。成功后会清除 restoration marker。字段写入前会重新检查
-bytes，但非协作 writer 仍可能在最后比较与 atomic replacement 之间并发修改，因此无法保证保全该时间窗内
+restoration receipt 时才能重新认领该文件；只有实际移除过精确受管字段的 receipt 才能提供这项证明。字段原本已缺失而没有证明时报告 `RECOVERY_PROVENANCE_UNKNOWN`，不授权重新认领。成功后会清除 restoration marker。
+临时文件落盘后，适配器会重新核对配置文件是否存在以及原始字节是否一致。
+如果期间有改动，会丢弃临时文件，返回 `USER_CHANGED_PRESERVED`，不写入恢复证明。下次 SessionStart 会按最新配置重新判断。
+外部编辑器仍可能在最后比对与原子替换之间写入，因此无法保证保全该时间窗内
 未观察到的编辑。配置字段缺失并不授权删除 backing file。见
 [模型目录维护报告](model-catalog-maintenance-report.md)了解兼容规则和记录状态。已接受的事务边界是保留
 已观察到的用户修改并保留 backing file；并发 writer 剩余时间窗已公开说明，不是待决议事项。
