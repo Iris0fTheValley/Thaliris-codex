@@ -261,6 +261,15 @@ misidentified handoffs. Run `python -m pytest tests/test_native_spawn_identity.p
 tests/test_native_managed_acceptance.py` separately for protocol fixtures.
 This check cannot establish signed-in desktop activation or model quality.
 
+For the full role and prompt comparison, run
+`python scripts/verify_model_catalog_runtime.py --json`. When bundled
+models are insufficient, this separate probe can restore original templates
+from the local model cache in memory. It requires the original export digest
+from the receipt and byte-for-byte agreement after reapplying the patch.
+Both passes must use the same original. If recovery is unavailable, supply
+an original export with `--online-export`. The report distinguishes native
+fork and cold resume limitations from regressions in the patched catalog.
+
 ### Development fixtures
 
 For synthetic handoff tests, use `simulated_codex_cli` to keep diagnostics

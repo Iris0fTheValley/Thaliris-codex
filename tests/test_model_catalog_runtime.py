@@ -153,3 +153,31 @@ def test_installed_codex_emits_patched_catalog_and_role_instructions_to_mock_res
     assert evidence["fork_resume"]["cold_parent_resume_reentered_child"] is True
     assert evidence["fork_resume"]["direct_child_input_rejected"] is True
     assert {item["phase"] for item in evidence["request_evidence"]} == {item["phase"] for item in evidence["baseline_request_evidence"]}
+
+
+@pytest.mark.parametrize("change", [None, "cache", "receipt", "managed"])
+def test_offline_baseline_requires_both_exact_digests(tmp_path, runtime_module, monkeypatch, change):
+    from tests.model_catalog_fixtures import observed_catalog
+
+    catalog = runtime_module.model_catalog_config
+    version = "codex-cli 0.162.2"
+    document = json.loads(observed_catalog())
+    for row in document["models"]:
+        row["base_instructions"] = row["model_messages"]["instructions_template"]
+    raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+    managed, _ = catalog.patch_catalog(raw, cli_version=version, source="online")
+    assert managed is not None
+    record = {"source": {"upstream_sha256": catalog.digest(raw)}}
+    if change == "cache":
+        document["models"][0]["model_messages"]["instructions_template"] += "changed"
+    elif change == "receipt":
+        record["source"]["upstream_sha256"] = "0" * 64
+    elif change == "managed":
+        managed += b" "
+    (tmp_path / "models_cache.json").write_bytes(json.dumps(document).encode())
+    monkeypatch.setattr(runtime_module, "_managed_catalog", lambda *_: (managed, record))
+    if change is None:
+        assert runtime_module._offline_baseline(tmp_path, version) == raw
+    else:
+        with pytest.raises(runtime_module.RuntimeUnknownError, match="online-export"):
+            runtime_module._offline_baseline(tmp_path, version)

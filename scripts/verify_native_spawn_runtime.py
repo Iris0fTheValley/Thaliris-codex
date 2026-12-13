@@ -36,9 +36,7 @@ from thaliris_codex import config_capability
 from thaliris_codex import (
     codex_adapter,
     codex_app_server,
-    host_maintenance,
     host_preflight,
-    host_transition,
     lifecycle,
     model_catalog_config as catalog,
     release_identity,
@@ -149,22 +147,10 @@ def _catalog_for_role(bundled: bytes, installed: Path) -> tuple[bytes, str]:
         return bundled, "bundled"
     error = (f"Bundled catalog lacks {EXPECTED_MODEL} and no matching managed catalog was verified. "
              "Check THALIRIS_CODEX_EXECUTABLE and the corresponding managed model catalog.")
-    try:
-        if host_transition.pending(installed):
-            raise native.RuntimeUnknownError(error)
-        manifest = installed / runtime_identity.MANIFEST_NAME
-        host_maintenance.safe(manifest)
-        receipt = host_maintenance.ownership(installed, manifest.read_bytes(), {})
-        record = receipt[catalog.RECORD_KEY]
-        catalog.validate(record, installed)
-        raw = catalog.read_catalog(installed)
-        if (record and raw and catalog.digest(raw) == record["catalog_sha256"]
-                and catalog.matches(*catalog.read(installed), record)
-                and catalog.compatible_owned_source(record, "online") and available(raw)):
-            return raw, "managed"
-    except (OSError, ValueError, TypeError, KeyError) as exc:
-        raise native.RuntimeUnknownError(error) from exc
-    raise native.RuntimeUnknownError(error)
+    raw, _ = native._managed_catalog(installed, error)
+    if not available(raw):
+        raise native.RuntimeUnknownError(error)
+    return raw, "managed"
 
 
 def _write_candidate_home(home: Path, candidate: dict,

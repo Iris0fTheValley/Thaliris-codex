@@ -31,7 +31,10 @@ import uuid
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from thaliris_codex import codex_adapter, controller_instructions, model_catalog_config, roles  # noqa: E402
+from thaliris_codex import (  # noqa: E402
+    codex_adapter, controller_instructions, host_maintenance, host_transition,
+    model_catalog_config, roles, runtime_identity,
+)
 
 
 ROOT_PROMPT = "THALIRIS_RUNTIME_ROOT_HISTORY_SENTINEL: dispatch selected child roles"
@@ -796,6 +799,49 @@ def _capture_base_fallback(executable, scratch, project, mock, catalog, *, patch
         proxy.close()
 
 
+def _managed_catalog(installed: Path, error: str) -> tuple[bytes, dict]:
+    catalog = model_catalog_config
+    try:
+        if host_transition.pending(installed):
+            raise RuntimeUnknownError(error)
+        manifest = installed / runtime_identity.MANIFEST_NAME
+        host_maintenance.safe(manifest)
+        receipt = host_maintenance.ownership(installed, manifest.read_bytes(), {})
+        record = receipt[catalog.RECORD_KEY]
+        catalog.validate(record, installed)
+        raw = catalog.read_catalog(installed)
+        if (record and raw and catalog.digest(raw) == record["catalog_sha256"]
+                and catalog.matches(*catalog.read(installed), record)
+                and catalog.compatible_owned_source(record, "online")):
+            return raw, record
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise RuntimeUnknownError(error) from exc
+    raise RuntimeUnknownError(error)
+
+
+def _offline_baseline(installed: Path, cli_version: str) -> bytes:
+    """Recover only an exact, receipt-pinned original from cached model templates."""
+    error = "Matching original catalog unavailable. Select the managed CLI or supply --online-export."
+    managed, record = _managed_catalog(installed, error)
+    try:
+        path = installed / "models_cache.json"
+        host_maintenance.safe(path)
+        cached = {row["slug"]: row for row in json.loads(path.read_bytes())["models"]}
+        document = json.loads(managed)
+        for row in document["models"]:
+            messages = cached[row["slug"]]["model_messages"]
+            row["model_messages"] = messages
+            row["base_instructions"] = messages["instructions_template"]
+        raw = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+        if model_catalog_config.digest(raw) == record["source"]["upstream_sha256"]:
+            patched, _ = model_catalog_config.patch_catalog(raw, cli_version=cli_version, source="online")
+            if patched == managed:
+                return raw
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise RuntimeUnknownError(error) from exc
+    raise RuntimeUnknownError(error)
+
+
 def run_verification(*, patched_catalog_enabled: bool = True, additional_profile: Path | None = None,
                      online_export: Path | None = None) -> dict[str, Any]:
     executable, cli_version = _find_codex()
@@ -809,6 +855,7 @@ def run_verification(*, patched_catalog_enabled: bool = True, additional_profile
         env = _isolated_env(home, scratch)
 
         source = "online" if online_export else "bundled"
+        origin = "provided online export" if online_export else "installed CLI debug models --bundled"
         if online_export:
             raw_catalog = online_export.read_bytes()
         else:
@@ -817,6 +864,10 @@ def run_verification(*, patched_catalog_enabled: bool = True, additional_profile
             if export.returncode != 0:
                 raise VerificationError("installed CLI bundled catalog export failed: " + export.stderr.decode("utf-8", "replace")[-1200:])
             raw_catalog = export.stdout
+            available = {row["slug"] for row in json.loads(raw_catalog)["models"]}
+            if any(model not in available for model, _ in roles.ROLE_MODEL_ROUTING_DEFAULTS.values()):
+                raw_catalog = _offline_baseline(codex_adapter._codex_home(), cli_version)
+                source, origin = "online", "receipt-verified offline original"
         patched, patch_status = model_catalog_config.patch_catalog(
             raw_catalog, cli_version=cli_version, source=source
         )
@@ -831,7 +882,7 @@ def run_verification(*, patched_catalog_enabled: bool = True, additional_profile
             "investigator": roles.ROLE_MODEL_ROUTING_DEFAULTS["investigator"],
         }
         for role, (model, _effort) in route_models.items():
-            _expect(model in available, f"selected {role} model is absent from the installed bundled catalog: {model}")
+            _expect(model in available, f"selected {role} model is absent from the selected catalog: {model}")
 
         profiles = {name[:-5]: _prepare_native_profile(home, name, binding)
                     for name, binding in roles.agent_profiles().items()}
@@ -1045,7 +1096,7 @@ def run_verification(*, patched_catalog_enabled: bool = True, additional_profile
                 "acceptance_scope": "catalog instruction regression; native delivery limitations are reported separately",
                 "cli_version": cli_version,
                 "cli_path_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-                "catalog_source": "provided online export" if online_export else "installed CLI debug models --bundled",
+                "catalog_source": origin,
                 "catalog_source_sha256": hashlib.sha256(raw_catalog).hexdigest(),
                 "catalog_variant": "managed" if patched_catalog_enabled else "unpatched baseline",
                 "catalog_models": len(original_catalog["models"]),
@@ -1093,6 +1144,7 @@ def main(argv: list[str] | None = None) -> int:
         # Native fork/cold-resume injection can retain replayed instructions.
         # Compare actual requests on both catalogs; never label an unsupported
         # injection as successful merely because regression parity passes.
+        _expect(result["catalog_source_sha256"] == baseline["catalog_source_sha256"], "catalog changed between runs")
         _expect(result["fork_resume"] == baseline["fork_resume"], "managed catalog changed native fork/resume behavior")
         for role, current in result["captured_roles"].items():
             prior = baseline["captured_roles"][role]

@@ -31,7 +31,7 @@ def test_managed_catalog_requires_matching_proof(tmp_path, spawn, monkeypatch, c
     record, raw = owned_catalog(tmp_path, monkeypatch)
     monkeypatch.setattr(spawn, "EXPECTED_MODEL", "missing" if change == "role" else "gpt-6-astra")
     (tmp_path / spawn.runtime_identity.MANIFEST_NAME).write_bytes(b"fixture")
-    monkeypatch.setattr(spawn.host_maintenance, "ownership", lambda *_: {catalog.RECORD_KEY: record})
+    monkeypatch.setattr(spawn.native.host_maintenance, "ownership", lambda *_: {catalog.RECORD_KEY: record})
     if change == "cli":
         monkeypatch.setattr(catalog, "current_cli_identity", lambda: {
             "cli_version": "codex-cli 0.162.2", "cli_sha256": "b" * 64})
@@ -40,7 +40,7 @@ def test_managed_catalog_requires_matching_proof(tmp_path, spawn, monkeypatch, c
     elif change == "config":
         (tmp_path / "config.toml").write_bytes(b"")
     elif change == "pending":
-        (tmp_path / spawn.host_transition.NAME).touch()
+        (tmp_path / spawn.native.host_transition.NAME).touch()
     if change is None:
         assert spawn._catalog_for_role(b'{"models":[]}', tmp_path) == (raw, "managed")
     else:
