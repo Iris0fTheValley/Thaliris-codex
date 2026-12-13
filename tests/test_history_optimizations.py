@@ -534,7 +534,7 @@ def test_default_resident_chunk_bounds_json_escaping(monkeypatch, tmp_path, caps
     runner = tmp_path / lifecycle.HOST_RUN_SCRIPT_NAME
     runner.touch()
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: runner.resolve())
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: runner.resolve())
     monkeypatch.setattr(guidance, "resident", lambda _runner: "字😀e\u0301\0\n" * 1024)
     assert cli.main([
         "--root", str(tmp_path), "controller-instructions", "--resident", "--offset", "0",

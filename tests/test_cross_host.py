@@ -27,7 +27,7 @@ def task(evidence_task, monkeypatch, tmp_path):
     monkeypatch.setattr(xhost, "selector_path", lambda value: tmp_path / "isolated-selectors" / (value + ".json"))
     runner = tmp_path / "trusted runner.cmd"
     runner.touch()
-    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: runner)
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: runner)
     return root, task_id
 
 

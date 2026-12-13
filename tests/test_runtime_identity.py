@@ -34,6 +34,41 @@ def test_bare_command_miss_avoids_hashes_and_never_caches_identity(tmp_path, mon
     assert lifecycle._context_arguments("Get-Content status") is None
 
 
+def test_one_hash_per_runner_comparison_and_fresh_checks_after_changes(tmp_path, monkeypatch, pinned_test_thaliris):
+    exe, digest = pinned_test_thaliris
+    raw = runtime_identity.manifest_bytes(exe)
+    identity = runtime_identity.manifest_identity(raw)
+    manifest = tmp_path / runtime_identity.MANIFEST_NAME
+    manifest.write_bytes(raw)
+    runner = tmp_path / lifecycle.HOST_RUN_SCRIPT_NAME
+    script = lifecycle.host_run_script_bytes(exe, identity)
+    runner.write_bytes(script)
+    monkeypatch.setenv(lifecycle.THALIRIS_EXECUTABLE_ENV, str(exe))
+    monkeypatch.setenv(lifecycle.THALIRIS_EXECUTABLE_SHA256_ENV, digest)
+    monkeypatch.setenv(lifecycle.THALIRIS_RUNTIME_SHA256_ENV, identity)
+    monkeypatch.setenv("THALIRIS_INSTALL_MANIFEST", str(manifest))
+    hashed = []
+    original = lifecycle._digest_file
+
+    def count(path):
+        hashed.append(path)
+        return original(path)
+
+    monkeypatch.setattr(lifecycle, "_digest_file", count)
+    request = {"tool_input": {"command": f"'{runner}' --root 'two words' execution-wait --tool-source"}}
+    assert lifecycle._execution_wait_retrieval(request)
+    assert hashed == [exe.resolve()]
+    assert lifecycle._direct_context_option_values(request, {"--root"}) == ["two words"]
+    assert hashed == [exe.resolve()] * 2
+    for path in (exe, runner, manifest):
+        before = path.read_bytes()
+        path.write_bytes(before + b"changed")
+        assert not lifecycle._execution_wait_retrieval(request)
+        path.write_bytes(before)
+        assert lifecycle._execution_wait_retrieval(request)
+    assert hashed == [exe.resolve()] * 8
+
+
 def test_uncertain_bare_command_still_checks_both_pins(monkeypatch):
     checks = []
     original = os.stat
@@ -45,7 +80,7 @@ def test_uncertain_bare_command_still_checks_both_pins(monkeypatch):
 
     monkeypatch.setattr(os, "stat", uncertain)
     monkeypatch.setattr(lifecycle, "_trusted_thaliris_executable", lambda: checks.append("exe"))
-    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: checks.append("runner"))
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: checks.append("runner"))
     assert not lifecycle._matches_pinned_command("local-cmd")
     assert checks == ["exe", "runner"]
 

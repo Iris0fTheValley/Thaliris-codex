@@ -76,6 +76,12 @@ for that comparison only. An existing name, explicit path or inconclusive
 lookup still takes the full checks. Each comparison observes the filesystem
 again. Direct command syntax and separate maintenance contracts are unchanged.
 
+In 0.6.12, each command comparison hashes the pinned executable once, even
+when it must also check the wrapper. The wrapper check uses that same verified
+path and still validates the manifest and generated script. A new comparison
+reads the files again. Guide retrieval and option lookup each use the tokens
+from their own checked invocation.
+
 Preparation, executor/candidate selection and installation use the
 same final directory. Old owned manifests remain readable for diagnosis and
 ownership; a newly selected executor/candidate must have the setup location
@@ -466,6 +472,10 @@ prefix 与 package origin，并在生成维护 contract 前通过。0.6.7 起，
 从 0.6.11 起，如果当前目录明确缺少与简单命令名同名的文件，就能排除它是本地
 固定启动器的可能，省去此次比对的哈希计算。同名文件存在、命令带路径或查询结果
 不确定时仍执行完整检查。每次比对都重新查看文件系统，直接命令和维护合约规则不变。
+
+0.6.12 在一次命令比对中只计算一次固定可执行文件的哈希。检查包装脚本时沿用
+本次已验证的路径，仍核对清单和脚本内容。下次比对会重新读取文件。读取等待
+指引和查询选项时直接使用各自验证过的命令参数。
 
 准备、contract 的 executor/candidate 与最终安装绑定同一目录；旧授权 manifest
 仍可用于诊断与 ownership，新选择的 executor/candidate 必须有 setup 位置 anchor

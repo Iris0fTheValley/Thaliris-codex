@@ -31,7 +31,7 @@ def test_observation_source_does_not_need_video_repository_association(active, m
     recorded_runner = sample["command"].split("'")[1]
     runner = active / "thaliris-run.cmd"
     runner.touch()
-    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: runner)
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: runner)
     command = sample["command"].replace(recorded_runner, str(runner))
     actor = {"session_id": "unassociated", "agent_id": "reader", "agent_type": "thaliris-verifier"}
     call = shell(command, actor)

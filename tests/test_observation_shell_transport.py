@@ -120,7 +120,7 @@ def _shell_entry(root, monkeypatch):
         '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
         f'"{sys.executable}" "{script}" %*\r\nexit /b %ERRORLEVEL%\r\n'
     ).encode("utf-8"))
-    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda: runner)
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: runner)
     return runner, script
 
 

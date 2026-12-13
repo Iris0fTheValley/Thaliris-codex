@@ -73,7 +73,7 @@ def pinned_controller_command(payload):
     command = lifecycle._bash_command(payload)
     if tool not in ("Bash", "exec_command", "functions.exec_command") or command is None:
         return False
-    runner = lifecycle._trusted_installed_runner()
+    runner = lifecycle._trusted_installed_runner(lifecycle._trusted_thaliris_executable())
     if runner is None:
         return False
     direct = command.lstrip()

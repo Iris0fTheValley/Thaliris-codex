@@ -996,9 +996,8 @@ def _trusted_thaliris_executable() -> Path | None:
         return None
 
 
-def _trusted_installed_runner() -> Path | None:
+def _trusted_installed_runner(trusted: Path | None) -> Path | None:
     """Recognize only the installed pre-Python runner observed by this Host hook."""
-    trusted = _trusted_thaliris_executable()
     manifest_name = os.environ.get("THALIRIS_INSTALL_MANIFEST")
     identity = os.environ.get(THALIRIS_RUNTIME_SHA256_ENV, "")
     if trusted is None or not manifest_name or not re.fullmatch(r"[0-9a-f]{64}", identity):
@@ -1054,16 +1053,14 @@ def _matches_pinned_command(executable: str) -> bool:
             return False
         except OSError:
             pass  # Uncertain filesystem state still takes the full checks.
-    for resolve_pin in (_trusted_thaliris_executable, _trusted_installed_runner):
-        trusted = resolve_pin()
-        if trusted is None:
-            continue
-        try:
-            if Path(executable).resolve(strict=True) == trusted:
-                return True
-        except (OSError, RuntimeError):
-            continue
-    return False
+    trusted = _trusted_thaliris_executable()
+    try:
+        if trusted is not None and Path(executable).resolve(strict=True) == trusted:
+            return True
+        runner = _trusted_installed_runner(trusted)
+        return runner is not None and Path(executable).resolve(strict=True) == runner
+    except (OSError, RuntimeError):
+        return False
 
 
 def _context_arguments(command: str, *, validate_selected_maintenance: bool = True) -> str | None:
@@ -1162,8 +1159,10 @@ def _trusted_host_maintenance_route(payload: dict[str, Any], *, expected_contrac
         selected = Path(token).resolve(strict=True)
     except (OSError, RuntimeError):
         return False
-    return selected == selected_executor or (
-        selected == _trusted_installed_runner() and selected_executor == _trusted_thaliris_executable())
+    if selected == selected_executor:
+        return True
+    trusted = _trusted_thaliris_executable()
+    return selected_executor == trusted and selected == _trusted_installed_runner(trusted)
 
 
 def maintenance_replay_check(root: Path, payload: object, filename: str) -> str:
@@ -5617,9 +5616,9 @@ def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
     return match.group(1).lower() if match else None
 
 
-def _context_call(payload: dict[str, Any], *, validate_selected_maintenance: bool = True,
-                  _piped: bool = True) -> tuple[str | None, list[str]]:
-    """Recognize a direct context call and its explicit bounded retrieval targets."""
+def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenance: bool = True,
+                        _piped: bool = True) -> tuple[int | None, list[str]]:
+    """Return the operation index and original tokens from one checked invocation."""
     command = _bash_command(payload)
     if command is None:
         return None, []
@@ -5663,19 +5662,30 @@ def _context_call(payload: dict[str, Any], *, validate_selected_maintenance: boo
             continue
         if token not in _CONTEXT_OPERATIONS:
             return None, []
-        operands = [value.strip("\"'")[:256] for value in tokens[index + 1:] if value and not value.startswith("--")]
-        if token == "document-get":
-            return token, operands[:8]
-        if token in {"task-get", "artifact-get", "catalog"}:
-            return token, operands[:1]
-        return token, []
+        return index, tokens
     return None, []
+
+
+def _context_call(payload: dict[str, Any], *, validate_selected_maintenance: bool = True,
+                  _piped: bool = True) -> tuple[str | None, list[str]]:
+    """Recognize a direct context call and its explicit bounded retrieval targets."""
+    index, tokens = _context_invocation(payload, validate_selected_maintenance=validate_selected_maintenance,
+                                        _piped=_piped)
+    if index is None:
+        return None, []
+    token = tokens[index].strip("\"'")
+    limit = 8 if token == "document-get" else 1 if token in {"task-get", "artifact-get", "catalog"} else 0
+    if not limit:
+        return token, []
+    operands = [value.strip("\"'")[:256] for value in tokens[index + 1:] if value and not value.startswith("--")]
+    return token, operands[:limit]
 
 
 def _context_help_status(payload: dict[str, Any]) -> tuple[bool, bool]:
     """Return whether direct Thaliris help was requested and its syntax is unsafe."""
     command = _bash_command(payload)
-    if command is None:
+    # CLI tokens preserve the original bytes of both -h and --help.
+    if command is None or "-h" not in command:
         return False, False
     arguments = _context_arguments(command)
     if arguments is None:
@@ -5796,10 +5806,11 @@ def _context_operation(payload: dict[str, Any]) -> str | None:
 
 def _execution_wait_retrieval(payload: dict[str, Any]) -> bool:
     """The packaged waiting guide reads no task and launches no execution."""
-    if _context_call(payload, _piped=False)[0] != "execution-wait":
+    if "execution-wait" not in (_bash_command(payload) or ""):
         return False
-    arguments = _context_arguments(_bash_command(payload) or "")
-    tokens = _context_cli_tokens(arguments or "")
+    operation, tokens = _context_invocation(payload, _piped=False)
+    if operation is None or tokens[operation] != "execution-wait":
+        return False
     # A selector value may contain the operation's name. The actual operation
     # is at the end only for guide retrieval, optionally with --tool-source.
     index = 0
@@ -6273,17 +6284,7 @@ def _direct_context_option(payload: dict[str, Any], names: set[str], *, digest_o
 
 def _direct_context_option_values(payload: dict[str, Any], names: set[str], *,
                                   validate_selected_maintenance: bool = True) -> list[str]:
-    command = _bash_command(payload)
-    if command is None or _context_call(payload, validate_selected_maintenance=validate_selected_maintenance)[0] is None:
-        return []
-    command = _effective_runner_command(payload, command)
-    arguments = _context_arguments(command, validate_selected_maintenance=validate_selected_maintenance)
-    if arguments is None:
-        return []
-    try:
-        tokens = _context_cli_tokens(arguments)
-    except ValueError:
-        return []
+    _, tokens = _context_invocation(payload, validate_selected_maintenance=validate_selected_maintenance)
     values: list[str] = []
     for index, token in enumerate(tokens):
         # Dequote before splitting: `--name="a b"` carries the value's own
