@@ -99,7 +99,7 @@ the intended CI commit. Use the existing `gh` authentication; no credentials are
 accepted in identity files or printed by the transport.
 
 ```text
-python -m thaliris_codex.execution_wait github --identity ci-identity.json --receipt NEW_DIRECTORY --interval 30
+thaliris execution-wait github --identity ci-identity.json --receipt NEW_DIRECTORY --interval 30
 ```
 
 The transport reads the full run and the specific attempt's paginated jobs using
@@ -115,10 +115,20 @@ not a successful CI conclusion. Confirmed job `failure`, `timed_out` or
 `action_required` returns `JOB_DECISION_EVIDENCE` before the run completes.
 Run `waiting` or `action_required` returns `INTERVENTION_REQUIRED` for handling;
 it does not assert the specific cause is an approval. Ordinary output containing
-the word `error` has no effect. Unsupported statuses, transport errors and malformed
-evidence return `UNKNOWN`. Each request has a 30 second transport bound; cancellation
-is observed between requests. Cancel/timeout stops local observation and does not
-cancel the remote run.
+the word `error` has no effect.
+
+If a read hits EOF, a connection reset, a recognized network timeout or the
+30-second request limit, the observer discards incomplete pages and reads the
+same run again. It makes up to three retries after 1, 2 and 4 seconds, each
+capped at the polling interval. A complete read resets the retry count.
+`TRANSPORT_RETRY` entries record the retry number and delay without CLI diagnostics.
+They do not establish run status. Cancellation and the local timeout still apply
+during backoff. Neither restarts nor cancels the remote workflow.
+
+Exhausted retries, authentication failures, unrecognized transport errors,
+unsupported statuses and malformed responses return `UNKNOWN`. If observation
+ends without a remote outcome, inspect the receipt and observe the same run
+and attempt in a fresh directory. Check for a newer attempt before switching.
 
 An old attempt's late success is rejected, including after a new attempt starts.
 There is no shared latest-result slot for old observations to overwrite. Terminal

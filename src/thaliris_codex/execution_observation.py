@@ -107,7 +107,7 @@ def guide(*, include_source: bool = False) -> dict:
             "const observeOwnedCommand = new Function(packet.source + '; return observeOwnedCommand;')();",
             "text(await observeOwnedCommand(tools, authorizedExecArgs, {expectedLong:true, finite:true, noninteractive:true}));",
             "If the Host yields a running cell, functions.wait only that exact cell; explicitly request a supported long yield. No automatic Desktop continuation is claimed.",
-            "For durable process/CI output and exact correlation: execution-wait run|github|inspect|cancel with the existing --identity/--receipt options; execution-wait run --help describes them. Wrap this foreground CLI observation with the same helper.",
+            "For durable output use execution-wait run|github|inspect|cancel with --identity and --receipt. For a selected GitHub Actions attempt, prefer execution-wait github over gh run watch. It retries transient reads without rerunning CI. Wrap the foreground command with this helper.",
         ],
         "limits": {
             "output": "bounded tail; not a durable output archive",

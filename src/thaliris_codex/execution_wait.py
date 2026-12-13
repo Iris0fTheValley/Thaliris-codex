@@ -281,13 +281,19 @@ class GitHubRunGate:
         self.seen: set[str] = set()
         self.terminal = False
 
-    def accept(self, run: dict, jobs: list[dict]) -> str:
-        expected = self.identity
+    @staticmethod
+    def mismatch(expected: Correlation, run: dict) -> str | None:
         if (str(run.get("id")) != expected.run_id or run.get("head_sha") != expected.commit
                 or run.get("repository", {}).get("full_name") != expected.repository):
             return "REJECTED_CORRELATION"
         if run.get("run_attempt") != expected.attempt:
             return "REJECTED_ATTEMPT"
+        return None
+
+    def accept(self, run: dict, jobs: list[dict]) -> str:
+        expected = self.identity
+        if reason := self.mismatch(expected, run):
+            return reason
         # Only this selected attempt's jobs endpoint is used by the transport.
         for job in jobs:
             if (str(job.get("run_id")) != expected.run_id or job.get("head_sha") != expected.commit
@@ -317,18 +323,30 @@ class GitHubRunGate:
         return "CONTINUE"
 
 
+class _TransientGitHubError(RuntimeError):
+    """A read failed before a usable response. Never include gh diagnostics."""
+
+
 def github_snapshot(identity: Correlation) -> tuple[dict, list[dict]]:
     def request(path: str) -> dict:
-        result = subprocess.run(["gh", "api", "--hostname", "github.com", path], stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=30, check=False)
+        try:
+            result = subprocess.run(["gh", "api", "--hostname", "github.com", path], stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=30, check=False)
+        except subprocess.TimeoutExpired:
+            raise _TransientGitHubError("GitHub API request timed out") from None
         if result.returncode:
             # Avoid echoing authentication diagnostics, URLs or personal configuration.
+            if result.returncode == 1 and result.stderr.rstrip().endswith((
+                b": EOF", b": unexpected EOF", b": net/http: TLS handshake timeout",
+                b": i/o timeout", b": connection reset by peer",
+            )):
+                raise _TransientGitHubError("GitHub API connection interrupted")
             raise RuntimeError("GitHub API request failed: exit " + str(result.returncode))
         return json.loads(result.stdout)
     base = f"repos/{identity.repository}/actions/runs/{identity.run_id}"
     run = request(base)
-    if run.get("status") == "completed":
-        return run, []  # Full-run terminal evidence survives unavailable job details.
+    if GitHubRunGate.mismatch(identity, run) or run.get("status") == "completed":
+        return run, []  # A stale attempt or terminal result needs no job details.
     jobs: list[dict] = []
     page = 1
     while True:
@@ -348,28 +366,40 @@ def watch_github(identity: Correlation, directory: Path, *, interval: float = 30
     checkout_association = identity.verify_checkout()
     receipt, gate = Receipt(directory, identity, checkout_association), GitHubRunGate(identity)
     started = time.monotonic()
+    failures = 0
+    next_read = started
     try:
         while True:
             if receipt.cancelled():
                 return _finish_for_checkout(receipt, identity, checkout_association,
                                             "CANCELLED", remote_run_cancelled=False)
-            run, jobs = snapshot(identity)
-            disposition = gate.accept(run, jobs)
-            receipt.observe({"run": run, "jobs": jobs}, disposition)
-            if disposition not in {"CONTINUE", "DUPLICATE"}:
-                return _finish_for_checkout(receipt, identity, checkout_association, disposition,
-                                            run_completed=disposition == "RUN_COMPLETED",
-                                            conclusion=run.get("conclusion"),
-                                            elapsed_seconds=time.monotonic() - started)
-            end = time.monotonic() + interval
-            while time.monotonic() < end:
-                if receipt.cancelled():
-                    return _finish_for_checkout(receipt, identity, checkout_association,
-                                                "CANCELLED", remote_run_cancelled=False)
-                if timeout is not None and time.monotonic() - started >= timeout:
-                    return _finish_for_checkout(receipt, identity, checkout_association,
-                                                "TIMED_OUT", remote_run_cancelled=False)
-                threading.Event().wait(min(0.1, end - time.monotonic()))
+            now = time.monotonic()
+            if timeout is not None and now - started >= timeout:
+                return _finish_for_checkout(receipt, identity, checkout_association,
+                                            "TIMED_OUT", remote_run_cancelled=False)
+            if now < next_read:
+                time.sleep(min(0.1, next_read - now))
+                continue
+            try:
+                run, jobs = snapshot(identity)
+            except _TransientGitHubError:
+                # Discard partial pagination. Only retry reads, never the run.
+                if failures >= 3:
+                    raise
+                delay = min(interval, 2 ** failures)
+                failures += 1
+                receipt.observe({"retry": failures, "delay_seconds": delay}, "TRANSPORT_RETRY")
+            else:
+                failures = 0
+                delay = interval
+                disposition = gate.accept(run, jobs)
+                receipt.observe({"run": run, "jobs": jobs}, disposition)
+                if disposition not in {"CONTINUE", "DUPLICATE"}:
+                    return _finish_for_checkout(receipt, identity, checkout_association, disposition,
+                                                run_completed=disposition == "RUN_COMPLETED",
+                                                conclusion=run.get("conclusion"),
+                                                elapsed_seconds=time.monotonic() - started)
+            next_read = time.monotonic() + delay
     except KeyboardInterrupt:
         return _finish_for_checkout(receipt, identity, checkout_association,
                                     "INTERRUPTED", remote_run_cancelled=False)

@@ -388,6 +388,81 @@ def test_ci_terminal_is_downgraded_if_checkout_association_changes(identity, tmp
     assert event["disposition"] == "RUN_COMPLETED"
 
 
+def _script_gh(monkeypatch, replies):
+    run = subprocess.run
+    paths = []
+    replies = iter(replies)
+
+    def scripted(command, **kwargs):
+        if command[0] != "gh":
+            return run(command, **kwargs)
+        assert command[:4] == ["gh", "api", "--hostname", "github.com"]
+        paths.append(command[4])
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, bytes):
+            return subprocess.CompletedProcess(command, 1, b"", reply)
+        return subprocess.CompletedProcess(command, 0, json.dumps(reply).encode(), b"")
+
+    monkeypatch.setattr(subprocess, "run", scripted)
+    return paths
+
+
+def test_ci_recovers_same_run_after_incomplete_jobs_page(identity, tmp_path, monkeypatch):
+    identity = ci_identity(identity)
+    paths = _script_gh(monkeypatch, [
+        b'Get "private-url": EOF\n', b'Get "private-url": net/http: TLS handshake timeout\r\n',
+        ci_run(identity), {"jobs": [ci_job(identity)] * 100}, subprocess.TimeoutExpired("gh", 30),
+        ci_run(identity, status="completed", conclusion="failure"),
+    ])
+    directory = tmp_path / "recover"
+    result = watch_github(identity, directory, interval=.001)
+    base = "repos/owner/repo/actions/runs/123"
+    assert paths == [base, base, base, base + "/attempts/1/jobs?per_page=100&page=1",
+                     base + "/attempts/1/jobs?per_page=100&page=2", base]
+    assert result["status"] == "RUN_COMPLETED" and result["conclusion"] == "failure"
+    log = (directory / "events.jsonl").read_text()
+    assert "private-url" not in log
+    assert [json.loads(line)["disposition"] for line in log.splitlines()] == [
+        "TRANSPORT_RETRY", "TRANSPORT_RETRY", "TRANSPORT_RETRY", "RUN_COMPLETED"]
+
+
+@pytest.mark.parametrize(("replies", "expected", "count"), [
+    ([b"private: EOF"] * 5, "UNKNOWN", 4),
+    ([b"private: Forbidden (HTTP 403)"], "UNKNOWN", 1),
+    ([b"private: EOF", "malformed"], "UNKNOWN", 2),
+    ([b"private: EOF", "rerun"], "REJECTED_ATTEMPT", 2),
+])
+def test_ci_recovery_stops_on_invalid_evidence(identity, tmp_path, monkeypatch, replies, expected, count):
+    identity = ci_identity(identity)
+    paths = _script_gh(monkeypatch, [
+        ci_run(identity, run_attempt=2) if r == "rerun" else r
+        for r in replies])
+    result = watch_github(identity, tmp_path / "stop", interval=.001)
+    assert len(paths) == count and result["status"] == expected
+    assert "private" not in json.dumps(result) and not result["semantic_done"]
+
+
+def test_ci_complete_read_resets_retry_allowance(identity, tmp_path, monkeypatch):
+    identity = ci_identity(identity)
+    paths = _script_gh(monkeypatch, [b"Get: EOF"] * 3 + [ci_run(identity), {"jobs": []}] +
+                       [b"Get: EOF", ci_run(identity, status="completed", conclusion="success")])
+    result = watch_github(identity, tmp_path / "reset", interval=.001)
+    assert len(paths) == 7 and result["status"] == "RUN_COMPLETED"
+
+
+@pytest.mark.parametrize("stop", ["CANCELLED", "TIMED_OUT"])
+def test_ci_backoff_respects_local_stop(identity, tmp_path, monkeypatch, stop):
+    identity = ci_identity(identity)
+    directory = tmp_path / "backoff"
+    paths = _script_gh(monkeypatch, [b"Get: EOF"])
+    if stop == "CANCELLED":
+        monkeypatch.setattr("thaliris_codex.execution_wait.time.sleep", lambda _: cancel(directory, identity))
+    result = watch_github(identity, directory, timeout=1 if stop == "CANCELLED" else .02)
+    assert len(paths) == 1 and result["status"] == stop and result["remote_run_cancelled"] is False
+
+
 def test_ci_errors_timeout_and_cancel_preserve_unknown(identity, tmp_path):
     identity = ci_identity(identity)
     def fail(_):
