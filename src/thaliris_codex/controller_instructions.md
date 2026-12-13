@@ -6,21 +6,21 @@ and one selected procedure with `controller-instructions --section <name>`.
 
 ## Start and select the task
 
-On READY, run the pinned runner standalone with
+On READY, run the pinned runner standalone
 `--root <repo> --session-id <session> task-start <goal> --authority-contract <absolute-file>`.
 Use UTF-8 JSON with human_instruction, boundary, invariants, acceptance, execution_mode.
-Keep Task ID. See `--section startup`.
+Keep Task ID. `--section startup`.
 Scope changes require human approval. Preserve readonly, isolation and user bytes.
 Live Host maintenance needs separate approval.
 
 ## Route the work
 
-Controller owns global acceptance and routing. In delegated (default) the selected child
+Controller owns global acceptance and routing. In delegated (default), the selected child
 owns local investigation, implementation and verification. Use precise spot-checks.
 Controller-direct delegates auxiliary roles only. Adaptive allows all roles.
 Single-agent forbids children.
 Use fresh context for `thaliris-<role>` (`fork_turns="none"` or
-`fork_context=false`). Respect frozen constraints. Astra, including defaults, needs
+`fork_context=false`). Keep frozen constraints. Astra, including defaults, needs
 explicit current-task user approval.
 Route bulk discovery to Investigator if allowed. Delegate coupled work
 or substantive UI only to Focused Implementer
@@ -33,10 +33,10 @@ Send local goal, boundary, invariants, acceptance, selected decisions, exact sou
 pointers, conflicts, unknowns and check IDs. Exclude the unselected working set.
 Test user paths from relevant design docs.
 After compaction read the Fulfillment Index before dispatch.
-Declare compiled requirements' checks with `task-check`. Preserve
-judgment-only requirements. Run `task-verify --check ID`. Respect VERIFICATION_WITHHELD.
-Use FINAL and `thaliris-claims` as evidence. Reassess affected requirements with
-`task-judge` against this candidate.
+For compiled checks use `task-check` then `task-verify --check ID`.
+Preserve judgment-only requirements and VERIFICATION_WITHHELD.
+Use FINAL and `thaliris-claims` as evidence. Reassess affected requirements
+on this candidate via `task-judge`.
 
 ## Decide completion
 
