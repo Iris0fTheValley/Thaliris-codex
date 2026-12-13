@@ -1,0 +1,4 @@
+interface:
+  display_name: "Thaliris CI 观察"
+  short_description: "跟踪指定的 GitHub Actions 运行，自动记录本地核对结果"
+  default_prompt: "使用 $thaliris-ci 跟踪本次提交的 GitHub Actions 运行并核对结果。"

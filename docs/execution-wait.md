@@ -93,6 +93,16 @@ The helper cannot guarantee receipt publication after a hard Host/process kill.
 
 ## GitHub Actions
 
+On Windows with PowerShell 7.3+, install the [thaliris-ci skill](../skills/thaliris-ci/SKILL.md)
+by copying its folder to `~/.codex/skills/thaliris-ci`. Invoke `$thaliris-ci` in the
+observing thread. The observer supplies the exact GitHub Actions attempt URL and
+current managed task ID. The skill reads the current checkout, labels the
+local observation with the Codex thread and the remote operation with the
+run and attempt, and creates a fresh directory under `LocalAppData/Thaliris/CI`.
+It calls the installed pinned runner. Its retry and receipt features depend
+on the installed version. No credentials or workflow mutations are needed
+beyond existing read access.
+
 Set `kind` to `github-actions`, `repository` to the exact `owner/repository`, and
 `run_id` to the numeric workflow run ID. The selected checkout commit must equal
 the intended CI commit. Use the existing `gh` authentication; no credentials are
