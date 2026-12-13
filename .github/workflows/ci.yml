@@ -84,6 +84,9 @@ jobs:
       - name: Owned tool wait helper (Node)
         if: ${{ !cancelled() && matrix.python == '3.11' }}
         run: node tests/test_owned_tool_wait.js
+      - name: Offline model cost calculator
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
+        run: node tests/test_model_cost.js
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

@@ -35,6 +35,11 @@
   input, select {display: block; width: 100%; height: 42px; margin: 5px 0 0; padding: 0 10px; color: var(--ink); font-size: 1rem; background: white; border: 1px solid #a1b4ad; border-radius: 7px}
   input[type=range] {padding: 0; cursor: pointer}
   output {float: right; color: var(--green); font-weight: 700}
+  .usage {grid-template-columns: repeat(4, minmax(0, 1fr))}
+  .usage label:last-child {grid-column: auto}
+  .usage output {float: none; margin-left: 6px}
+  #limit {font-weight: 600; color: var(--green); margin-top: 6px}
+  #insight, #limit, .row-title {overflow-wrap: anywhere}
   #mix {border-top: 1px dashed var(--line); padding-top: 16px}
   #mix .fields {grid-template-columns: 1fr 1fr 1.3fr}
   .heading p {font-size: .85rem}
@@ -57,13 +62,13 @@
   th, td {padding: 6px 2px; border-bottom: 1px solid var(--line)}
   th:first-child {text-align: left}
   a {color: var(--green); text-underline-offset: 3px}
-  @media (max-width: 650px) {
+  @media (max-width: 780px) {
     main {padding: 24px 14px}
     section {padding: 18px 15px}
     .modes {width: 100%; margin-top: 6px}
     button {flex: 1; padding: 9px 0}
     .fields, #mix .fields {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px}
-    .fields label:last-child {grid-column: 1 / -1}
+    #mix .fields label:last-child {grid-column: 1 / -1}
     input[type=range] {height: 30px}
     .values {gap: 2px 12px}
     .row-title {font-size: .94rem}
@@ -82,10 +87,11 @@
   </header>
   <section aria-label="用量设置">
     <p id="scenario"></p>
-    <div class="fields">
+    <div class="fields usage">
       <label>总输入 tokens<input id="input" type="number" value="100000" min="0" max="1000000000000" required></label>
       <label>总输出 tokens<input id="output" type="number" value="5000" min="0" max="1000000000000" required></label>
-      <label>输入缓存命中率 <output for="hit"></output><input id="hit" type="range" value="0"></label>
+      <label>已缓存输入 tokens<input id="cached" type="number" min="0" value="0" required></label>
+      <label>命中率<output for="hit"></output><input id="hit" aria-label="原模型输入缓存命中率" type="range" step="any" value="0"></label>
     </div>
     <div id="mix" hidden>
       <div class="fields">
@@ -95,7 +101,8 @@
         <label>新增上下文 tokens<input id="extra" type="number" value="8000" min="0" max="1000000000000" required></label>
         <label>接手缓存命中率 <output for="reuse"></output><input id="reuse" type="range" value="0"></label>
       </div>
-      <p>按接手占比拆分原有输入和输出。原模型沿用上方命中率，接手模型独立计算缓存。交接时额外读入的上下文全部按接手模型的未缓存费率计费。</p>
+      <p>输入和输出按接手占比分配。新增上下文按接手模型的冷读费率累计，成本上限与单次上下文容量无关。</p>
+      <p id="limit" role="status"></p>
     </div>
     <p id="error" role="alert" hidden>请为每项 token 用量填写 0 至 1 万亿之间的整数。</p>
   </section>
@@ -112,21 +119,40 @@
       <thead><tr><th>模型</th><th>未缓存</th><th>已缓存</th><th>输出</th></tr></thead>
       <tbody id="rates"></tbody>
     </table>
-    <p>总输入已包含缓存命中的部分。将未缓存输入、已缓存输入、输出分别乘以对应费率，求和后除以 1,000,000。混合交接另加新增上下文的消耗。各项最多显示六位小数，合计使用未舍入的数值。</p>
+    <p>总输入包含已缓存输入。可直接填写已缓存数量，或拖动命中率按最接近的整数估算。未缓存输入、已缓存输入、输出分别乘以对应费率，求和后除以 1,000,000。交接上限是总消耗不超过全程使用原模型时可额外读入的未缓存 token 总数，已包含填写的新增上下文。各项最多显示六位小数，合计使用未舍入的数值。</p>
   </details>
   <footer>
-    标准模式费率见 <a href="https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual" target="_blank" rel="noopener noreferrer">Codex 个人版</a> 和 <a href="https://help.openai.com/en/articles/11481834-chatgpt-rate-card-business-enterpriseedu-credit-based-pricing" target="_blank" rel="noopener noreferrer">工作区计费表</a>（2026-12-12）。仅供比较，非实际账单，不含套餐额度、加速模式或 API 计费。实际用量还取决于重试、工具返回和其他代理的工作量。所有计算均在本地完成。
+    标准模式费率见 <a href="https://learn.chatgpt.com/docs/pricing?codex-pricing-plans=individual" target="_blank" rel="noopener noreferrer">Codex 个人版</a> 和 <a href="https://help.openai.com/en/articles/11481834-chatgpt-rate-card-business-enterpriseedu-credit-based-pricing" target="_blank" rel="noopener noreferrer">工作区计费表</a>（2026-12-13）。仅供比较，非实际账单，不含套餐额度、加速模式或 API 计费。实际用量还取决于重试、工具返回和其他代理的工作量。所有计算均在本地完成。
   </footer>
 </main>
-<script>
+<script id="pricing">
   const models = [
     {name: 'GPT-6 Luna', rates: [2.5, 0.25, 12.5]},
     {name: 'GPT-6.2 Sol', rates: [50, 2.5, 250]},
     {name: 'GPT-6.3 Astra', rates: [200, 10, 1000]}
   ];
+  function estimate({name, rates}, input, output, cached) {
+    const parts = [input - cached, cached, output].map((n, i) => n * rates[i] / 1e6);
+    return {name, parts, total: parts.reduce((a, b) => a + b, 0)};
+  }
+
+  // A quarter of a credit per million is the smallest rate in the table.
+  // Keep both percentages in integer units until the final division.
+  function handoffBudget(first, next, input, cached, output, share, reuse, extra) {
+    const units = (model, hits) => {
+      const [cold, warm, out] = model.rates.map(rate => BigInt(4 * rate));
+      return (BigInt(input) * 100n - hits) * cold + hits * warm + BigInt(output) * 100n * out;
+    };
+    const saved = (units(first, BigInt(cached) * 100n) - units(next, BigInt(input) * BigInt(reuse))) * BigInt(share);
+    const price = BigInt(4 * next.rates[0]) * 10000n;
+    return {limit: saved < 0n ? null : saved / price, delta: Number(BigInt(extra) * price - saved) / 4e10};
+  }
+
+</script>
+<script>
   const scenarios = {
-    cold: '首次读入代码，默认缓存命中率为 0%。可调节命中率，查看部分复用时的消耗。',
-    warm: '连续多轮开发，默认复用 90% 的输入。请填入各轮累计用量，按实际命中率调整。',
+    cold: '首次读入代码默认不命中缓存。总输入包含已缓存部分，可直接填数量或拖动命中率。',
+    warm: '连续开发默认复用 90% 的输入。填入各轮累计用量，总输入已包含缓存命中部分。',
     mix: '将部分工作交给另一个模型，看看节省的 credits 能否覆盖重新读取上下文的成本。'
   };
   const get = id => document.getElementById(id);
@@ -140,44 +166,65 @@
   const formatter = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 6});
   const fmt = n => n > 0 && n < 0.000001 ? '＜0.000001' : formatter.format(n);
 
-  function estimate({name, rates}, input, output, hit) {
-    const cached = input * hit;
-    const parts = [input - cached, cached, output].map((n, i) => n * rates[i] / 1e6);
-    return {name, parts, total: parts.reduce((a, b) => a + b, 0)};
+  const modes = {cold: {percent: 0}, warm: {percent: 90}};
+  let mode = 'cold';
+
+  function hitLabel(hit) {
+    if (hit > 0 && hit < 0.0001) return '＜0.01%';
+    if (hit > 0.9999 && hit < 1) return '＞99.99%';
+    return Number((hit * 100).toFixed(2)) + '%';
   }
 
   function render() {
-    const mixing = !get('mix').hidden;
-    for (const label of document.querySelectorAll('output')) {
-      label.value = get(label.htmlFor[0]).value + '%';
-    }
-    const valid = ['input', 'output', ...(mixing ? ['extra'] : [])].every(id => get(id).validity.valid);
-    get('error').hidden = valid;
-    get('results').hidden = !valid;
-    if (!valid) return;
-
+    const mixing = mode === 'mix';
     const input = get('input').valueAsNumber;
     const output = get('output').valueAsNumber;
-    const hit = get('hit').valueAsNumber / 100;
-    const rows = models.map(model => estimate(model, input, output, hit));
+    const cache = modes[mode];
+    const field = get('cached');
+    if (cache.percent !== undefined) {
+      field.value = get('input').validity.valid ? Math.round(input * cache.percent / 100) : '';
+    }
+    field.max = get('input').validity.valid ? input : 1e12;
+    const cached = field.valueAsNumber;
+    const validTotals = get('input').validity.valid && get('output').validity.valid && (!mixing || get('extra').validity.valid);
+    const valid = validTotals && field.validity.valid;
+    get('error').textContent = validTotals ? '已缓存输入须为 0 至总输入之间的整数。' : '请为每项 token 用量填写 0 至 1 万亿之间的整数。';
+    get('error').hidden = valid;
+    get('results').hidden = !valid;
+    get('limit').hidden = !valid || !mixing;
+    const hit = input && field.validity.valid ? cached / input : 0;
+    get('hit').value = cache.percent ?? hit * 100;
+    for (const label of document.querySelectorAll('output')) {
+      const control = get(label.htmlFor[0]);
+      label.value = control.id === 'hit' ? (!field.validity.valid || !input ? '—' : hitLabel(hit)) : control.value + '%';
+    }
+    if (!valid) return;
+
+    const rows = models.map(model => estimate(model, input, output, cached));
     if (mixing) {
       const index = get('first').selectedIndex;
       const first = models[index];
       const next = models[get('next').selectedIndex];
-      const share = get('share').valueAsNumber / 100;
-      const a = estimate(first, input * (1 - share), output * (1 - share), hit);
-      const b = estimate(next, input * share, output * share, get('reuse').valueAsNumber / 100);
-      const extra = get('extra').valueAsNumber * next.rates[0] / 1e6;
+      const percent = get('share').valueAsNumber;
+      const reuse = get('reuse').valueAsNumber;
+      const share = percent / 100;
+      const a = estimate(first, input * (1 - share), output * (1 - share), cached * (1 - share));
+      const b = estimate(next, input * share, output * share, input * share * reuse / 100);
+      const extraTokens = get('extra').valueAsNumber;
+      const extra = extraTokens * next.rates[0] / 1e6;
       const total = a.total + b.total + extra;
       const parts = a.parts.map((cost, i) => cost + b.parts[i]);
       rows.push({name: `${first.name} → ${next.name}`, parts: [...parts, extra], total});
-      const delta = total - rows[index].total;
-      const change = Math.abs(delta) < 1e-12 ? '消耗相同' : `${delta < 0 ? '节省' : '多用'} ${fmt(Math.abs(delta))} credits`;
+      const {limit, delta} = handoffBudget(first, next, input, cached, output, percent, reuse, extraTokens);
+      get('limit').textContent = limit === null
+        ? '即使不额外读入上下文，交接也比原模型更贵。'
+        : `整批新增上下文不超过 ${formatter.format(limit)} tokens，交接总消耗就不会增加。`;
+      const change = delta === 0 ? '消耗相同' : `${delta < 0 ? '节省' : '多用'} ${fmt(Math.abs(delta))} credits`;
       get('insight').textContent = `与全程使用 ${first.name} 相比，交接后${change}。原模型消耗 ${fmt(a.total)}，接手模型消耗 ${fmt(b.total + extra)}（含新增上下文）。`;
     } else if (!input) {
       get('insight').textContent = '总输入为零，缓存命中率不影响结果。';
     } else {
-      const savings = models.map(model => input * (model.rates[0] - model.rates[1]) * hit / 1e6);
+      const savings = models.map(model => cached * (model.rates[0] - model.rates[1]) / 1e6);
       get('insight').textContent = hit
         ? `相比全部冷读，Luna 节省 ${fmt(savings[0])}，Sol 节省 ${fmt(savings[1])}，Astra 节省 ${fmt(savings[2])} credits。缓存只降低输入成本。`
         : '同等用量下，冷读时 Sol 的消耗是 Luna 的 20 倍，Astra 是 Luna 的 80 倍。提高缓存命中率，查看复用输入后的差异。';
@@ -194,15 +241,21 @@
   const buttons = document.querySelectorAll('[data-mode]');
   for (const button of buttons) {
     button.addEventListener('click', () => {
+      const target = button.dataset.mode;
+      modes[target] ??= {...modes[mode]};
+      mode = target;
       for (const item of buttons) item.setAttribute('aria-pressed', item === button);
-      const mode = button.dataset.mode;
       get('scenario').textContent = scenarios[mode];
       get('mix').hidden = mode !== 'mix';
-      if (mode !== 'mix') get('hit').value = mode === 'cold' ? 0 : 90;
+      if ('tokens' in modes[mode]) get('cached').value = modes[mode].tokens;
       render();
     });
   }
-  document.addEventListener('input', render);
+  document.addEventListener('input', ({target}) => {
+    if (target.id === 'cached') modes[mode] = {tokens: target.value};
+    if (target.id === 'hit') modes[mode] = {percent: target.valueAsNumber};
+    render();
+  });
   buttons[0].click();
 </script>
 </body>

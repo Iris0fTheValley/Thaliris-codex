@@ -179,7 +179,7 @@ Open your project and describe a real change and its expected result. For exampl
 
 ### Model choice
 
-Keep large independent cold reads on Luna. Keep deterministic edits there too. For coupled debugging or substantive UI work, keep the edit and test loop with Focused Implementer on authorized 6.3 Astra high or higher. Preserve explicit constraints. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to compare cold, cached and handoff costs. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
+Keep large independent cold reads on Luna. Keep deterministic edits there too. For coupled debugging or substantive UI work, keep the edit and test loop with Focused Implementer on authorized 6.3 Astra high or higher. Preserve explicit constraints. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to enter exact total input, cached input and output token counts. Each scenario remembers its cache settings. Mixed handoff shows how many extra uncached tokens the whole workload can absorb without increasing cost. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
 
 ### Project files
 

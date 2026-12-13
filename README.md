@@ -181,7 +181,7 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 ### 怎样选模型
 
-批量读取陌生代码、日志和明确的机械修改交给 Luna。需要反复联调或做实质前端设计时，获授权的 Focused Implementer 用 6.3 Astra high 或更高档位持续跟进。保留明确的模型限制。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可对比冷读、缓存和交接开销。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
+批量读取陌生代码、日志和明确的机械修改交给 Luna。需要反复联调或做实质前端设计时，获授权的 Focused Implementer 用 6.3 Astra high 或更高档位持续跟进。保留明确的模型限制。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
 
 ### 项目文件
 
