@@ -12,6 +12,36 @@ from tests.model_catalog_fixtures import observed_catalog, bundled_compatible_ca
 PRODUCTION_EXPORTER = catalog.export_upstream
 
 
+@pytest.mark.parametrize("change", [False, True])
+def test_catalog_cli_streams_and_detects_replacement(tmp_path, monkeypatch, change):
+    exe = tmp_path / "codex.exe"
+    original = b"MZ" + b"x" * (2 ** 20) + b"a"
+    exe.write_bytes(original)
+    monkeypatch.setattr(catalog, "_executable", lambda: str(exe))
+    read_bytes = catalog.Path.read_bytes
+
+    def guarded_read(path):
+        assert path != exe, "do not materialize the entire CLI"
+        return read_bytes(path)
+
+    def run(args, **kwargs):
+        if args[-1] == "--version":
+            return subprocess.CompletedProcess(args, 0, b"codex-cli 0.177.4", b"")
+        if change:
+            exe.write_bytes(original[:-1] + b"b")
+        return subprocess.CompletedProcess(args, 0, b'{"models":[{"slug":"example"}]}', b"")
+
+    monkeypatch.setattr(catalog.Path, "read_bytes", guarded_read)
+    monkeypatch.setattr(catalog.subprocess, "run", run)
+    assert catalog.current_cli_identity()["cli_sha256"] == catalog.digest(original)
+    if change:
+        with pytest.raises(ValueError, match="CLI_CHANGED_DURING_EXPORT"):
+            catalog.export_upstream(tmp_path, source="bundled")
+    else:
+        _, source = catalog.export_upstream(tmp_path, source="bundled")
+        assert source["cli_sha256"] == catalog.digest(original)
+
+
 def complete_supply(monkeypatch, raw=None, *, source="online"):
     identity = {"cli_version": "codex-cli 0.162.2", "cli_sha256": "a" * 64}
     monkeypatch.setattr(catalog, "current_cli_identity", lambda: identity.copy())

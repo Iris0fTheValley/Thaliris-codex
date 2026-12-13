@@ -135,6 +135,16 @@ def _version_provenance(executable: str) -> str:
     return version
 
 
+def _cli_digest(path: Path, *, reject_script: bool = False) -> str | None:
+    """Reopen on each pass so a replacement between probes remains visible."""
+    with path.open("rb") as stream:
+        if reject_script:
+            if stream.read(2) == b"#!":
+                return None
+            stream.seek(0)
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def current_cli_identity() -> dict | None:
     """Observe direct executable bytes; launcher scripts cannot prove a binary.
 
@@ -148,12 +158,11 @@ def current_cli_identity() -> dict | None:
     if path.suffix.lower() in LAUNCHER_SUFFIXES:
         return None
     try:
-        binary = path.read_bytes()
-        if binary.startswith(b"#!"):
+        identity = _cli_digest(path, reject_script=True)
+        if identity is None:
             return None
-        identity = digest(binary)
         version = _version_provenance(executable)
-        if digest(path.read_bytes()) != identity:
+        if _cli_digest(path) != identity:
             return None
         return {"cli_version": version, "cli_sha256": identity}
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -417,7 +426,7 @@ def export_upstream(home: Path, *, source: str = "online", timeout: float = 90) 
         # They require separate provider support rather than silent substitution.
         if sanitized.get("cli_auth_credentials_store", "file") != "file":
             raise ValueError("AUTH_STORE_SOURCE_UNSUPPORTED")
-    cli_hash = digest(Path(executable).read_bytes())
+    cli_hash = _cli_digest(Path(executable))
     with tempfile.TemporaryDirectory(prefix="thaliris-catalog-export-") as directory:
         isolated = Path(directory).absolute()
         env = os.environ.copy()
@@ -473,7 +482,7 @@ def export_upstream(home: Path, *, source: str = "online", timeout: float = 90) 
                 cached_base = model.get("base_instructions")
                 if cached_base is not None and cached_base != output_models[model["slug"]].get("base_instructions"):
                     raise ValueError("ONLINE_CACHE_EXPORT_MISMATCH")
-        if digest(Path(executable).read_bytes()) != cli_hash:
+        if _cli_digest(Path(executable)) != cli_hash:
             raise ValueError("CLI_CHANGED_DURING_EXPORT")
         return result.stdout, {"kind": source, "cli_version": cli_version, "cli_sha256": cli_hash,
                                "online_freshness": "VERIFIED" if source == "online" else "UNKNOWN"}

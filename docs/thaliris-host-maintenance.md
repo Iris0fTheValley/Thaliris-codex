@@ -359,6 +359,12 @@ before the Host generation is written. A user-edited catalog can be reported as
 `USER_CHANGED_PRESERVED` while other authorized Host changes proceed, but
 `catalog_goal_met` stays false and manual follow-up is required.
 
+Catalog reuse hashes the CLI before and after the version probe. Export also
+hashes it before and after reading the upstream catalog. Each pass opens the
+path again and streams the full file, so a replacement is detected without
+keeping whole executables in memory. The routine SessionStart version check
+does not perform this full binary comparison.
+
 When the Codex CLI changes, the receipt-owned catalog is refreshed without a new
 maintenance contract: the owning Controller's `SessionStart` (or the explicit
 Controller-only `codex-model-catalog-refresh` command, run by the pinned installed
@@ -606,6 +612,11 @@ manifest、preflight 与 Hook 固定仍按原样精确校验；新的 hook 或 p
 才会加载。
 
 ### Host 全局模型目录的保留与恢复
+
+判断能否复用目录时，适配器在查询 CLI 版本前后各计算一次完整的 SHA-256。
+导出目录时也会在导出前后分别校验。每次都重新打开文件并分块读取，既能识别两次
+检查之间的文件替换，也无需同时在内存中保留两份程序。常规 SessionStart 只核对
+版本和转换规则，不在每次会话开始时重复计算整个程序的摘要。
 
 Host 全局 `model_catalog_json` 字段与其 backing catalog 一起由 receipt 管理。
 包含必需 catalog 的 receipt 使用带显式 catalog capability 的 v2 格式，使旧 reader
