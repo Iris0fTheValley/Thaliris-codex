@@ -2,12 +2,14 @@
 
 The test task, CODEX_HOME, runtime, authority store, user profile, and Responses
 endpoint all live below one disposable directory. The CLI is explicitly selected
-through THALIRIS_CODEX_EXECUTABLE or resolved from PATH; model responses are
-synthetic and stay on loopback.
+through THALIRIS_CODEX_EXECUTABLE or resolved from PATH. Model responses are
+synthetic and stay on loopback. If the bundled roster lacks the selected role,
+only a matching receipt-owned catalog may supply the missing model.
 This does not exercise or certify the signed-in Desktop Host.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -21,9 +23,10 @@ import uuid
 from contextlib import nullcontext
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CORE_PACKAGE_SOURCE = REPO_ROOT.parent.parent / "core" / "Thaliris" / "src" / "thaliris"
+CORE_ROOT = Path(os.environ.get("THALIRIS_CORE_SOURCE") or REPO_ROOT.parent.parent / "core" / "Thaliris").resolve()
+CORE_PACKAGE_SOURCE = CORE_ROOT / "src" / "thaliris"
 if not CORE_PACKAGE_SOURCE.is_dir():
-    raise RuntimeError("authoritative sibling Thaliris Core source is unavailable")
+    raise RuntimeError("selected Thaliris Core source is unavailable")
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(CORE_PACKAGE_SOURCE.parent))
 
@@ -33,8 +36,13 @@ from thaliris_codex import config_capability
 from thaliris_codex import (
     codex_adapter,
     codex_app_server,
+    host_maintenance,
     host_preflight,
+    host_transition,
     lifecycle,
+    model_catalog_config as catalog,
+    release_identity,
+    release_manager,
     roles,
     runtime_identity,
     runtime_setup,
@@ -83,8 +91,18 @@ def _source_candidate(scratch: Path) -> dict:
     return candidate
 
 
+def _bundle_candidate(scratch: Path, bundle: Path, digest: str) -> dict:
+    binding = release_identity.binding((bundle / "release.json").read_bytes(), digest)
+    wheels = {key: bundle / artifact["filename"]
+              for key, artifact in binding["manifest"]["artifacts"].items()}
+    selected = release_manager.prepare(scratch / "cache", binding, wheels)
+    exe = Path(selected["executable"])
+    return {**selected, "runtime_dir": str(exe.parent.parent),
+            "executable_sha256": hashlib.sha256(exe.read_bytes()).hexdigest()}
+
+
 def _installed_candidate_identity(candidate: dict) -> dict[str, str]:
-    """Verify the candidate imports the two source-built wheels in its venv."""
+    """Verify both imports originate inside the staged environment."""
     interpreter = Path(candidate["executable"]).parent / ("python.exe" if os.name == "nt" else "python")
     root = Path(candidate["runtime_dir"]).resolve(strict=True)
     source = (
@@ -110,12 +128,47 @@ def _installed_candidate_identity(candidate: dict) -> dict[str, str]:
         if not module_path.is_relative_to(root):
             raise native.VerificationError("candidate runtime imported a module outside its isolated venv")
         identity[field] = "candidate_runtime/" + module_path.relative_to(root).as_posix()
-    identity["source_build"] = "authoritative sibling core/Thaliris plus this adapter source via source_wheel"
+    if "release_binding" in candidate:
+        identity["manifest_sha256"] = candidate["release_binding"]["manifest_sha256"]
+    else:
+        identity["source_build"] = "selected core/Thaliris plus this adapter source via source_wheel"
     return identity
 
 
-def _write_candidate_home(home: Path, project: Path, candidate: dict,
-                          executable: Path, mock: Responses) -> tuple[dict, bytes, bytes]:
+def _catalog_for_role(bundled: bytes, installed: Path) -> tuple[bytes, str]:
+    def available(raw: bytes) -> bool:
+        try:
+            rows = json.loads(raw)["models"]
+        except (ValueError, TypeError, KeyError):
+            return False
+        return isinstance(rows, list) and any(
+            isinstance(row, dict) and row.get("slug") == EXPECTED_MODEL and row.get("visibility") != "hide"
+            for row in rows)
+
+    if available(bundled):
+        return bundled, "bundled"
+    error = (f"Bundled catalog lacks {EXPECTED_MODEL} and no matching managed catalog was verified. "
+             "Check THALIRIS_CODEX_EXECUTABLE and the corresponding managed model catalog.")
+    try:
+        if host_transition.pending(installed):
+            raise native.RuntimeUnknownError(error)
+        manifest = installed / runtime_identity.MANIFEST_NAME
+        host_maintenance.safe(manifest)
+        receipt = host_maintenance.ownership(installed, manifest.read_bytes(), {})
+        record = receipt[catalog.RECORD_KEY]
+        catalog.validate(record, installed)
+        raw = catalog.read_catalog(installed)
+        if (record and raw and catalog.digest(raw) == record["catalog_sha256"]
+                and catalog.matches(*catalog.read(installed), record)
+                and catalog.compatible_owned_source(record, "online") and available(raw)):
+            return raw, "managed"
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise native.RuntimeUnknownError(error) from exc
+    raise native.RuntimeUnknownError(error)
+
+
+def _write_candidate_home(home: Path, candidate: dict,
+                          catalog_bytes: bytes, mock: Responses) -> tuple[dict, bytes, bytes]:
     """Install the candidate's pinned Hook registration into a disposable home."""
     home.mkdir(parents=True)
     agents = home / "agents"
@@ -125,10 +178,8 @@ def _write_candidate_home(home: Path, project: Path, candidate: dict,
         b"developer_instructions = \"Preserve this user-owned profile fixture.\"\n")
     (agents / "user-owned.toml").write_bytes(user_profile)
 
-    catalog = subprocess.run([str(executable), "debug", "models", "--bundled"],
-        cwd=project, env=os.environ.copy(), capture_output=True, check=True, timeout=35)
     catalog_path = home / "catalog.json"
-    catalog_path.write_bytes(catalog.stdout)
+    catalog_path.write_bytes(catalog_bytes)
 
     rows = [
         'model = "gpt-6-luna"',
@@ -267,11 +318,14 @@ def _wait_for_native_edge(server: native.AppServer, thread: str, turn: str) -> d
         + json.dumps(last_ids[:32]))
 
 
-def verify() -> dict:
+def verify(*, bundle: Path | None = None, manifest_sha256: str | None = None) -> dict:
     """Install the candidate into a temporary CODEX_HOME and run native Hooks."""
+    if (bundle is None) != (manifest_sha256 is None):
+        raise ValueError("Supply both --bundle and --manifest-sha256")
     if not config_capability._system_config_is_absent():
         return {"status": "UNKNOWN", "reason": "system configuration isolation unavailable"}
     executable, version = native._find_codex()
+    installed = codex_adapter._codex_home()
     # Keep the two full identity hashes in navigation paths below the Windows
     # legacy path limit without changing their identity/authority semantics.
     with tempfile.TemporaryDirectory(prefix="tn-") as directory:
@@ -284,6 +338,7 @@ def verify() -> dict:
             "USERPROFILE": str(user_profile_root),
             "HOME": str(user_profile_root),
             "CODEX_CLI_PATH": str(executable),
+            "THALIRIS_CODEX_EXECUTABLE": str(executable),
             "PYTHONNOUSERSITE": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         })
@@ -300,12 +355,19 @@ def verify() -> dict:
                 return {"status": "UNKNOWN", "reason": "temporary authority-store isolation unavailable"}
             subprocess.run(["git", "init", "-q", str(project)], env=env, check=True,
                 capture_output=True, timeout=20)
-            candidate = _source_candidate(scratch)
+            bundled = subprocess.run([str(executable), "debug", "models", "--bundled"],
+                cwd=project, env=env, capture_output=True, check=True, timeout=35)
+            try:
+                catalog_bytes, catalog_source = _catalog_for_role(bundled.stdout, installed)
+            except native.RuntimeUnknownError as exc:
+                return {"status": "UNKNOWN", "cli_version": version, "reason": str(exc)}
+            candidate = (_bundle_candidate(scratch, bundle.resolve(), manifest_sha256)
+                         if bundle is not None else _source_candidate(scratch))
             candidate_packages = _installed_candidate_identity(candidate)
             candidate_exe = Path(candidate["executable"])
             profile_path = home / "agents" / f"{PROFILE}.toml"
-            config, user_profile, manifest = _write_candidate_home(home, project,
-                candidate, executable, mock)
+            config, user_profile, manifest = _write_candidate_home(home,
+                candidate, catalog_bytes, mock)
             user_hook_key = f"{home / 'hooks.json'}:user_prompt_submit:0:0"
             native._expect(profile_path.is_file(), "selected native profile was not installed")
             native._expect(hashlib.sha256(manifest).hexdigest() == candidate["runtime_sha256"],
@@ -375,14 +437,14 @@ def verify() -> dict:
             listed_candidate_hooks = [hook for hook in listed if isinstance(hook, dict)
                 and hook.get("command") in expected_candidate_commands] if isinstance(listed, list) else []
             native._expect(len(expected_candidate_commands) == 7 and len(listed_candidate_hooks) == 7,
-                "0.163 app-server did not discover all seven exact candidate CODEX_HOME/hooks.json handlers")
+                "app-server did not discover all seven exact candidate CODEX_HOME/hooks.json handlers")
             preserved_user_hook = [hook for hook in listed if isinstance(hook, dict)
                 and hook.get("command") == "cmd.exe /d /c exit 0"] if isinstance(listed, list) else []
             native._expect(len(preserved_user_hook) == 1 and preserved_user_hook[0].get("enabled") is False,
                 "Host discovery did not preserve the existing user's disabled Hook state")
             native._expect(not any(entry.get("warnings") or entry.get("errors")
                 for entry in hook_entries if isinstance(entry, dict)),
-                "0.163 app-server rejected or warned about the candidate Hook registration")
+                "app-server rejected or warned about the candidate Hook registration")
             config_before_trust = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
             hook_trust = codex_app_server.trust_installed_host_hooks(
                 home, candidate_exe, candidate["executable_sha256"], candidate["runtime_sha256"],
@@ -495,15 +557,19 @@ def verify() -> dict:
                     if isinstance(record, dict)
                     and record.get("spawn_tool_use_id_hash") == child.get("spawn_tool_use_id_hash")
                     and isinstance(record.get("routing"), dict)), None)
-            native._expect(isinstance(route, dict)
-                and route.get("model", {}).get("status") in {"MATCH", "MISMATCH"}
-                and route.get("reasoningEffort", {}).get("status") in {"MATCH", "MISMATCH"},
-                "candidate Hook did not retain the actual native routing observation")
+            native._expect(isinstance(route, dict) and all(
+                observation.get(field, {}).get("status") == "MATCH"
+                for observation in (actual_native_route, route) for field in ("model", "reasoningEffort")),
+                "native spawn or recorded lifecycle route differs from the selected model and effort")
 
             # Verify the actual child provider request used the installed
             # profile's model and developer instructions, not only a config file.
             child_requests = [request for request in mock.snapshot() if request.thread_id == child_id]
             native._expect(len(child_requests) >= 1, "synthetic provider did not receive the actual child request")
+            native._expect(all(request.body.get("model") == EXPECTED_MODEL for request in child_requests),
+                "child request model differs from the selected profile")
+            native._expect(all(PARENT_PROMPT not in native._request_text(request.body) for request in child_requests),
+                "parent prompt leaked into the fresh child")
             profile_text = tomllib.loads(profile_path.read_text(encoding="utf-8"))["developer_instructions"]
             native._expect(any(profile_text in "\n".join(native._developer_texts(request.body))
                 for request in child_requests), "candidate native profile instructions were not effective in the child request")
@@ -527,6 +593,10 @@ def verify() -> dict:
                 "actual_native_event": True,
                 "candidate_runtime_installed": True,
                 "candidate_packages": candidate_packages,
+                "child_request_model": child_requests[0].body["model"],
+                "parent_prompt_absent_from_child": True,
+                "catalog_source": catalog_source,
+                "catalog_sha256": catalog.digest(catalog_bytes),
                 "candidate_hook_registrations": 7,
                 "candidate_hook_binding": {
                     "fresh_handoff": True,
@@ -558,7 +628,7 @@ def verify() -> dict:
                 "native_config_hooks_effective": native_config_hooks if type(native_config_hooks) is bool else "UNKNOWN",
                 "native_hook_autodispatch": "OBSERVED_IN_ISOLATED_APP_SERVER",
                 "reused_session_stale_and_wrong_identity_refusals": refused,
-                "old_protocol_compatibility": "COVERED_BY_FIXTURE_TESTS",
+                "old_protocol_compatibility": "NOT_EXERCISED_BY_THIS_PROBE",
                 "ownership_protection": {
                     "user_hook_preserved": True,
                     "user_hook_disabled_state_preserved": True,
@@ -583,4 +653,16 @@ def verify() -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(verify(), indent=2, sort_keys=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle", type=Path, help="local directory containing release.json and both wheels")
+    parser.add_argument("--manifest-sha256", help="independently selected release.json digest")
+    args = parser.parse_args()
+    if (args.bundle is None) != (args.manifest_sha256 is None):
+        parser.error("Supply both --bundle and --manifest-sha256")
+    try:
+        result = verify(bundle=args.bundle, manifest_sha256=args.manifest_sha256)
+    except native.RuntimeUnknownError as exc:
+        result = {"status": "UNKNOWN", "reason": str(exc)}
+    print(json.dumps(result, indent=2, sort_keys=True))
+    if result.get("status") == "UNKNOWN":
+        sys.exit(2)

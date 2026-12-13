@@ -232,6 +232,37 @@ the manifest cannot retroactively authenticate code already running.
 
 ## Source development
 
+### Native handoff check
+
+Run `python -m scripts.verify_native_spawn_runtime` at the Adapter root with
+the selected Core checkout in `THALIRIS_CORE_SOURCE` (default sibling
+`core/Thaliris`). The default builds disposable wheels. To test the actual
+release wheels, use the matching source versions and select the manifest
+digest independently from the bundle.
+
+```powershell
+$env:THALIRIS_CODEX_EXECUTABLE = $selectedCodexExe
+python -m scripts.verify_native_spawn_runtime --bundle $bundleDirectory --manifest-sha256 $reviewedDigest
+```
+
+The probe prefers the CLI's bundled roster. If the role model is missing,
+it can read the managed online catalog from the original Codex home after
+checking ownership, configuration, catalog digest and CLI reuse identity.
+It never refreshes the catalog or substitutes a different child model.
+Exit 2 with `UNKNOWN` means a prerequisite was unavailable. For a roster
+mismatch, compare the reported CLI version with the executable used by the
+desktop before changing any installation.
+
+A real isolated app-server runs the candidate Hooks. A loopback provider
+returns synthetic responses. Check `candidate_packages`, `catalog_source`,
+`child_request_model` and the routing observations. The probe checks that
+the parent sentinel stays out of the fresh child and rejects stale or
+misidentified handoffs. Run `python -m pytest tests/test_native_spawn_identity.py
+tests/test_native_managed_acceptance.py` separately for protocol fixtures.
+This check cannot establish signed-in desktop activation or model quality.
+
+### Development fixtures
+
 For synthetic handoff tests, use `simulated_codex_cli` to keep diagnostics
 independent of the developer's Codex installation. It selects a missing CLI
 under the temporary project. A missing payload field still produces a gap
