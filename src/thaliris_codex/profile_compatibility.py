@@ -40,7 +40,8 @@ def _binding(value: dict, path: Path) -> tuple:
     return value.get("model"), value.get("model_reasoning_effort")
 
 
-def check(root: Path, home: Path, target: str, selection: dict, *, cwd: str | None = None) -> str:
+def check(root: Path, home: Path, target: str, selection: dict, *, cwd: str | None = None,
+          require_fixed: bool = False) -> str:
     """Empty on compatible observed bindings; diagnostic on conflict or UNKNOWN.
 
     TOML name is identity, including config_file remapping and legacy name hints.
@@ -108,6 +109,9 @@ def check(root: Path, home: Path, target: str, selection: dict, *, cwd: str | No
         for model, effort in candidates:
             for field, fixed in (("model", model), ("reasoning_effort", effort)):
                 selected = selection.get(field)
+                if require_fixed and fixed is None:
+                    # Fixed profiles receive no native arguments to fill gaps.
+                    raise ProfileUnknown(f"target {target} does not fix {field}={selected}")
                 if fixed is not None and selected is not None and fixed != selected:
                     return f"THALIRIS_ROLE_PROFILE_BINDING_CONFLICT: target {target} fixes {field}={fixed}, conflicting with selected {selected}; no reservation."
             outcomes.add((model or selection.get("model"), effort or selection.get("reasoning_effort")))

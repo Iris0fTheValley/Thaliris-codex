@@ -79,6 +79,10 @@ def test_three_compactions_keep_nine_satisfied_entries_ahead_of_active_goal(evid
         fulfilled, goal = context.split("ACTIVE goal", 1)
         assert fulfilled.startswith("Fulfilled one-time requests")
         assert all(f"{item['case_id']} (1) {item['label']}" in fulfilled for item in entries), event
+        assert "reselect `next_dispatch.work`" in goal
+        assert "same-scope supplements in the active handoff" in goal
+        assert "Compare remaining costs afresh among authorized options meeting acceptance" in goal
+        assert "`--section routing`" in goal
         assert "selected evidence continuity" in goal and packet["task_revision"] == revision
         for item in entries:
             assert "THALIRIS_FULFILLMENT_SATISFIED" in _decision(_dispatch(root, _selected_message() + _marker(item)))

@@ -676,11 +676,25 @@ def test_ready_exposes_single_receipt_and_global_instruction_is_one_command(tmp_
 
 
 def test_global_renderer_carries_shared_working_principles_inside_owned_span():
+    from thaliris_codex import dispatch
+
     digest = hashlib.sha256(b"managed text").hexdigest()
     rendered = codex_adapter._global_agents_block(Path("C:/installed/thaliris.exe"), digest)
     # The whole render is the installer-synchronized managed span; no manual
     # edit of the protected global block is needed or permitted.
     assert codex_adapter._global_agents_span(rendered) == (0, len(rendered))
+    before, owner = rendered.decode().split("### Owning Controller only")
+    routing, shared = owner.split("### Shared work")
+    assert "Managed children" in before and "selected handoff" in before
+    assert "next_dispatch" not in before + shared
+    assert "next_dispatch.work" in routing and "`role`" in routing
+    for work in dispatch.WORK_ROLES:
+        assert routing.count(f"`{work}`") == 1
+    assert "gpt-" not in routing
+    cues = " ".join(routing.lower().split())
+    for cue in ("compaction", "persistent mode", "without bootstrap or `next_dispatch`",
+                "deliverable", "open decisions", "role descriptions", "generic agents", "do not carry over"):
+        assert cue in cues
 
 
 def test_explicit_non_git_project_bootstraps_without_git_init(tmp_path: Path, monkeypatch):

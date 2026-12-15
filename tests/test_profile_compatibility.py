@@ -40,10 +40,11 @@ def test_every_ordinary_target_fixed_conflict_prevents_reservation(active, role,
 @pytest.mark.parametrize("fixed", [False, True])
 def test_target_identity_uses_toml_name_and_allows_equivalent_outcome(active, scope, fixed):
     folder = codex_adapter._codex_home() / "agents" if scope == "personal" else active / ".codex" / "agents"
-    path = profile(folder, model="gpt-6-luna" if fixed else None, effort="max" if fixed else None)
+    model, effort = roles.ROLE_MODEL_ROUTING_DEFAULTS["implementer"]
+    path = profile(folder, model=model if fixed else None, effort=effort if fixed else None)
     original = path.read_bytes()
     output = json.loads(lifecycle.handle_hook(active, "PreToolUse", spawn(role="implementer", use_route_defaults=False)))
-    assert output["hookSpecificOutput"]["updatedInput"]["model"] == "gpt-6-luna"
+    assert output["hookSpecificOutput"]["updatedInput"]["model"] == model
     assert path.read_bytes() == original
 
 
@@ -72,8 +73,8 @@ def test_invalid_agents_section_does_not_hide_a_valid_target_in_another_layer(ac
     profile_bytes = project_target.read_bytes()
 
     output = json.loads(lifecycle.handle_hook(active, "PreToolUse", spawn(role="implementer", use_route_defaults=False)))
-    assert output["hookSpecificOutput"]["updatedInput"]["model"] == "gpt-6-luna"
-    assert output["hookSpecificOutput"]["updatedInput"]["reasoning_effort"] == "max"
+    assert output["hookSpecificOutput"]["updatedInput"]["model"] == "gpt-6.2-sol"
+    assert output["hookSpecificOutput"]["updatedInput"]["reasoning_effort"] == "high"
     assert config.read_bytes() == config_bytes
     assert project_target.read_bytes() == profile_bytes
 
@@ -129,7 +130,8 @@ def test_explicit_nondefault_pair_matching_fixed_profile_is_preserved(active):
 
 def test_declared_file_in_discovery_tree_is_not_duplicated_by_filename(active):
     home = codex_adapter._codex_home()
-    path = profile(home / "agents" / "nested", model="gpt-6-luna", effort="max")
+    model, effort = roles.ROLE_MODEL_ROUTING_DEFAULTS["implementer"]
+    path = profile(home / "agents" / "nested", model=model, effort=effort)
     (home / "config.toml").write_text('[agents.alias]\nconfig_file="agents/nested/user-name.toml"\n', encoding="utf-8")
     assert lifecycle.handle_hook(active, "PreToolUse", spawn(role="implementer")) == ""
     assert path.is_file()

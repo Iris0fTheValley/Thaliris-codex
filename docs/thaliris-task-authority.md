@@ -63,14 +63,21 @@ child-written prompts, state or config. There is no automatic expansion API.
 
 Execution modes are explicit task intent:
 
-- `delegated` retains the default Controller/Implementer routing.
+- `delegated` keeps managed work under Controller direction. The Controller selects
+  each next deliverable instead of following a fixed role sequence.
 - `controller-direct` permits Controller reads, edits, fixes, tests,
   verification, documentation, Git and closure without an implementation
   spawn. Supported fresh auxiliary roles remain available when useful.
 - `single-agent` permits ordinary Codex work and closure and rejects children.
 
 No explicit human override means `delegated`. Every mode retains fresh role
-isolation, reviewer/verifier readonly and explicit Astra authorization.
+isolation, reviewer/verifier readonly, and Astra authorization from an applicable
+standing user role/model preference or explicit approval for this task. Defaults do not
+create authorization; frozen constraints and explicit user model choices still apply.
+For Codex, the Controller selects `next_dispatch.work` for new work; the Adapter
+resolves it to the matching role. Legacy role-only selections remain compatible, and
+work/role conflicts are rejected. See the [Codex integration protocol](../adapter/codex/README.md)
+for the route table and model defaults.
 When no child handoff was issued, closure needs no child execution proof in any mode.
 When auxiliary handoffs exist, exact native terminal evidence must resolve every child's
 execution risk, with no pending, active, unknown or conflicting identities/statuses.

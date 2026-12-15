@@ -543,8 +543,8 @@ def test_partial_managed_model_selection_preserves_native_omission_semantics(act
 def test_null_model_fields_are_native_omissions_and_bad_values_do_not_reserve(active):
     omitted = spawn(role="investigator", use_route_defaults=False, model=None, reasoning_effort=None)
     output = json.loads(lifecycle.handle_hook(active, "PreToolUse", omitted))["hookSpecificOutput"]
-    assert output["updatedInput"]["model"] == "gpt-6-luna"
-    assert output["updatedInput"]["reasoning_effort"] == "max"
+    assert output["updatedInput"]["model"] == "gpt-6.2-sol"
+    assert output["updatedInput"]["reasoning_effort"] == "high"
     native_return(active, omitted, "investigator-child")
     assert lifecycle._record_subagent_start(active, identity("investigator", "investigator-child"))
 
@@ -560,8 +560,8 @@ def test_nested_scanner_uses_investigator_default_after_exact_parent_checks(acti
     parent = start(active)
     request = spawn(parent, "investigator", use_route_defaults=False)
     output = json.loads(lifecycle.handle_hook(active, "PreToolUse", request))["hookSpecificOutput"]
-    assert output["updatedInput"]["model"] == "gpt-6-luna"
-    assert output["updatedInput"]["reasoning_effort"] == "max"
+    assert output["updatedInput"]["model"] == "gpt-6.2-sol"
+    assert output["updatedInput"]["reasoning_effort"] == "high"
     pending = state(active)["pending_authorized_spawn"]
     assert pending["parent_agent_id_hash"] == lifecycle._identity_hash(parent["agent_id"])
 
@@ -609,7 +609,7 @@ def test_model_routing_does_not_edit_user_profile_or_host_config(active, tmp_pat
 
     request = spawn(role="implementer", use_route_defaults=False)
     output = json.loads(lifecycle.handle_hook(active, "PreToolUse", request))["hookSpecificOutput"]
-    assert output["updatedInput"]["model"] == "gpt-6-luna"
+    assert output["updatedInput"]["model"] == "gpt-6.2-sol"
     assert roles.agent_profiles()["thaliris-implementer.toml"][:2] == (None, None)
     assert profile.read_bytes() == profile_bytes
     assert config.read_bytes() == config_bytes

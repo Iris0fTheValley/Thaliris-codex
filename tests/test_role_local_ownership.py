@@ -21,7 +21,7 @@ def test_child_profiles_keep_local_decisions_without_controller_routing_or_proto
     assert "at most 23 characters" not in detailed_procedures
     for rule in ("omit observation and embedded source IDs", "shortens long IDs automatically",
                  "Omit `source_refs` to cite all embedded sources", "exactly the selected references"):
-        assert detailed_procedures.count(rule) == len(roles.role_choices()) - 1
+        assert detailed_procedures.count(rule) == 1  # Shared once by all roles.
     assert controller.strip() in codex_bootstrap.controller_guidance().replace(
         codex_bootstrap._controller_guidance_runner(), "runner"
     )

@@ -13,17 +13,27 @@ from tests.test_upgrade_continuity import _install_profiles, constrained, luna_s
 from tests.test_preadmission_role_routing import project  # noqa: F401
 
 HIGH_ROLES = ("reviewer", "focused-implementer", "reasoning-specialist")
-LUNA_ROLES = ("investigator", "implementer", "curator", "verifier")
+SOL_ROLES = ("investigator", "implementer", "curator", "verifier")
 
 
-def test_high_roles_default_to_6_3_astra_and_luna_roles_are_unchanged():
+def test_high_and_sol_roles_default_to_their_selected_models():
     for role in HIGH_ROLES:
         assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6.3-astra", "high")
-    for role in LUNA_ROLES:
-        assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6-luna", "max")
+    for role in SOL_ROLES:
+        assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6.2-sol", "high")
     routing = controller_instructions.render(section="routing")
     assert "at least `gpt-6.3-astra` at `high`" in routing
-    assert "gpt-6.2-sol" not in routing
+    routing_defaults = {}
+    for line in routing.splitlines():
+        if not line.startswith("| `"):
+            continue
+        work, role, _purpose, model_effort = (
+            cell.strip().strip("`") for cell in line.strip("|").split("|")
+        )
+        if work != "screen":
+            routing_defaults[role] = model_effort
+    for role in (*HIGH_ROLES, *SOL_ROLES):
+        assert routing_defaults[role] == "/".join(roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert "when the Hook would supply Astra for an omitted model" in routing
 
 

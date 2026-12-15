@@ -445,6 +445,12 @@ def test_ordinary_positive_result_reenters_evidence_before_completion_decision(e
     context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
     assert "O-decision-changing" in context
     assert "before your next" in context and "Models decide applicability" in context
+    packet = json.loads(context.splitlines()[-1])
+    intro = context.splitlines()[0]
+    assert intro.startswith(f"Evidence Continuity at task revision {packet['task_revision']} (the next write's --base-revision)")
+    assert "PASS, READY and Completed do not dispose evidence." in intro
+    assert packet["on_demand"] == "task-status --view full --evidence-offset 0; task-get <id>; task-recovery"
+    assert "task-get" not in intro and "task-recovery" not in intro
     assert core.task_show(root)["state"]["status"] == "ACTIVE"
     assert lifecycle.handle_hook(root.parent, "PostToolUse", {**child, "cwd": str(root.parent), "tool_name": tool, "tool_response": result}) == ""
 

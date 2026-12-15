@@ -7,24 +7,22 @@ import os
 import re
 import shlex
 
-from . import roles
+from . import dispatch, roles
 from .execution_observation import INSTRUCTIONS as _EXECUTION_OBSERVATION_INSTRUCTIONS
 
 
 _WAITING_INSTRUCTIONS = (
-    "Finish independent work first. For a needed unfinished direct child, use one supported long native wait; "
-    "never poll or sleep. Check exact status once after wake-only delivery; consume proved completion once, "
-    "keeping absent proof UNKNOWN. Reassess timeouts. Observe owned processes with their tools; use the pinned "
-    "runner's execution-wait --tool-source helper to observe owned long shell commands."
+    "Finish independent work first. Use one long native wait for a needed unfinished direct child. "
+    "Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof."
 )
 
 RESIDENT_SECTIONS = ("start", "route", "retain-evidence", "decide-completion")
 
 SECTIONS = {
-    "start": "Start and select the task",
-    "route": "Route the work",
-    "retain-evidence": "Hand off and retain evidence",
-    "decide-completion": "Decide completion",
+    "start": "Start",
+    "route": "Route",
+    "retain-evidence": "Handoff",
+    "decide-completion": "Acceptance",
     "delivery": "Guidance delivery and retrieval",
     "startup": "Startup and admission",
     "authority": "Persistent authority",
@@ -39,21 +37,6 @@ SECTIONS = {
     "diagnosis": "Causal diagnosis and acceptance",
 }
 
-_ROLE_ROUTING_PURPOSES = {
-    "investigator": "Selected factual discovery, including nested Scanner work",
-    "curator": "Selected durable knowledge and INDEX reconciliation",
-    "reasoning-specialist": "Independent challenge to the decision basis",
-    "implementer": "Stable direction and deterministic convergence",
-    "focused-implementer": "Coupled invariants and sustained reasoning/implementation",
-    "verifier": "Optional read-only compatibility and readiness checks",
-    "reviewer": "Optional independent read-only candidate challenge",
-}
-
-
-def _role_model_selection(role: str) -> str:
-    defaults = roles.ROLE_MODEL_ROUTING_DEFAULTS.get(role)
-    return "/".join(defaults) if defaults is not None else "Host/user/selected"
-
 # Leave space for the cursor, integrity metadata and ordinary bootstrap diagnostics.
 RESIDENT_CHUNK_JSON_BYTES = 2880
 
@@ -67,16 +50,17 @@ def runner_command(path: Path, *, platform: str | None = None) -> str:
 
 def render(runner: str = "<installed pinned runner>", *, section: str | None = None) -> str:
     source = Path(__file__).with_suffix(".md").read_text(encoding="utf-8")
-    rows = "\n".join(
-        f"| {role.replace('-', ' ').title()} | {_ROLE_ROUTING_PURPOSES.get(role, roles.get_role(role).purpose or role)} | "
-        f"{_role_model_selection(role)} |"
-        for role in roles.role_choices() if role != "controller"
-    )
-    rendered = source.replace("@ASTRA_MODEL@", roles.ASTRA_DEFAULT_MODEL).replace("@RUNNER@", runner).replace("@ROLE_ROWS@", rows).replace(
-        "@WAITING_INSTRUCTIONS@", _WAITING_INSTRUCTIONS
-    ).replace(
-        "@EXECUTION_OBSERVATION_INSTRUCTIONS@", _EXECUTION_OBSERVATION_INSTRUCTIONS.strip()
-    )
+    rows = []
+    for work, role in dispatch.WORK_ROLES.items():
+        purpose = dispatch.SCREEN_BOUNDARY if work == "screen" else roles.get_role(role).purpose
+        default = "/".join(dispatch.defaults(role, work))
+        source = source.replace(f"@{work.upper()}_DEFAULT@", default)
+        rows.append(f"| `{work}` | `{role}` | {purpose} | {default} |")
+    rendered = (source.replace("@ASTRA_MODEL@", roles.ASTRA_DEFAULT_MODEL)
+                .replace("@RUNNER@", runner)
+                .replace("@ROLE_ROWS@", "\n".join(rows))
+                .replace("@WAITING_INSTRUCTIONS@", _WAITING_INSTRUCTIONS)
+                .replace("@EXECUTION_OBSERVATION_INSTRUCTIONS@", _EXECUTION_OBSERVATION_INSTRUCTIONS.strip()))
     return rendered if section is None else _rendered_section(rendered, section)
 
 

@@ -126,93 +126,87 @@ class RoleDefinition:
 
 
 _WAITING_INSTRUCTIONS = (
-    "Finish independent work first; use one supported long wait_agent call within actual limits only for a "
-    "necessary unfinished direct Scanner, never polling or sleeping. Use a usable FINAL without another wait; "
-    "check exact status once after wake-only delivery, consume proved completion once, reassess timeouts, "
-    "and preserve UNKNOWN without supported proof."
+    "After independent work, use one long wait_agent for a necessary unfinished direct Scanner. "
+    "Use FINAL once. Check status once on wake-only, reassess timeouts and preserve UNKNOWN without proof."
 )
 
 _SCANNER_BOUNDARY = (
-    'Delegate only uncovered discovery to registered thaliris-investigator, fresh fork_turns="none" (V2) '
-    'or fork_context=false (V1), within selected model limits. One pending/active Scanner. Reuse the slot '
-    'only after proved terminal completion.'
+    'One pending/active Scanner for new facts only. Use thaliris-investigator, fork_turns="none" (V2) '
+    'or fork_context=false (V1). Never select Astra for a Scanner. Reuse only after proved completion.'
 )
 
 _SHARED_BOUNDARIES = (
-    "Follow your immediate parent's selected handoff, hard invariants and local acceptance. Fresh context "
-    "uses selected facts and sources. Supplements stay within this assignment.",
-    "Preserve actor, readonly, isolation and ownership boundaries. Keep unknown/user-owned bytes. "
-    "Controller owns global acceptance, routing and authorization, including live Host maintenance.",
+    "Honor the handoff and its invariants. Controller owns routing and final acceptance.",
 )
 
 _SHARED_OUTPUT = (
-    "Evidence (including --help): separate tool call, literal pinned runner, no shell variables. "
+    "Record decision-changing findings. Use the literal pinned runner (including --help) "
+    "in a separate tool call, no shell variables. Use the assigned managed root. Never infer it from cwd. "
     "--root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). "
-    "Unbound: cite facts and sources in FINAL.",
-    "Run task-verify --role <your role> --check <id> per declared check. Fix in-scope defects if writable. "
-    "A green check grants nothing. For owned long commands use execution-wait --tool-source.",
-    "FINAL reports Conclusion, Key findings, Decision-changing unknowns, any Contradictions, Verification and "
-    "optional repo-relative Artifact refs. Cite the exact rule/error for a blocker. Omit raw logs and routine progress.",
-    "End with exactly one thaliris-claims block, at most 5 claims, adverse first. Use selected refs and ≤300 "
-    "characters per claim. Polarity supports/contradicts/unknown, basis check/read/inference. Use body none for zero claims.\n"
+    "If unbound, cite sources in FINAL.",
+    "Run task-verify --role <your role> --check <id> only for declared check IDs in the handoff. "
+    "If none, verify with applicable evidence. "
+    "Owned long commands use execution-wait --tool-source.",
+    "End FINAL with one block, at most 5 claims, adverse first, ≤300 chars each. "
+    "Use only exact requirement_refs from the handoff for each requirement. "
+    "With no refs or no claims use body none and keep key findings in FINAL. "
+    "Use supports/contradicts/unknown and check/read/inference.\n"
     "\x60\x60\x60thaliris-claims\n"
-    '{"claims":[{"requirement":"R1","polarity":"supports","text":"Observed result",'
+    '{"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result",'
     '"evidence":"<check id or path:line>","basis":"check"}]}\n'
     "\x60\x60\x60",
 )
 
+# Shown to the parent in the native tool list before the child receives its mission.
+_ROLE_PURPOSES = {
+    "investigator": "Find missing facts and cite sources, or screen a batch by supplied rules. Read only.",
+    "curator": "Reconcile selected durable knowledge and INDEX entries from supplied evidence.",
+    "reasoning-specialist": "Synthesize known facts into testable plans or challenge a proposed direction. Read only.",
+    "implementer": "Execute a settled design with known acceptance checks. Return unresolved creative or design choices.",
+    "focused-implementer": "Create and iterate on the deliverable when design, layout, animation or coupled behavior needs judgment.",
+    "reviewer": "Independently challenge a finished candidate against requirements and invariants. Read only.",
+    "verifier": "Run specified readiness, synchronization and compatibility checks. Read only.",
+}
+
 _EXECUTOR_MISSION = (
-    "Reopen decisive originals and a working check. Render from canonical sources. Fix ordinary in-scope "
-    "failures, including shell/cwd errors, and rerun the smallest meaningful check without approval.",
+    "Choose methods, fix local defects and verify the result. Render from canonical sources.",
 )
 
 _ROLE_MISSIONS = {
     "investigator": (
-        "Gather selected facts as Investigator or Scanner. Batch related reads and finish when the evidence "
-        "resolves the assigned discovery or identifies the exact missing source.",
-        "Return source locations, affected surfaces and covered/uncovered scope. Keep architectural decisions "
-        "with Controller and raw material in a referenced Artifact.",
+        "Return sourced facts and coverage gaps. For screening, apply the supplied rules and flag uncertain cases. "
+        "Keep discovery read-only.",
     ),
     "curator": (
-        "Reconcile only Controller-selected durable records and INDEX entries. Preserve provenance and applicability; "
-        "merge, supersede or remove entries when justified, and report when existing records suffice.",
-        "Use document-maintain with exact file digests and task revision CAS for selected existing documents/INDEX. "
-        "Use task-promote for new selected .agent-memory/ non-INDEX Markdown, with id, path and text; existing targets and .milestones/ are refused.",
-        "Keep raw details in canonical artifacts. Return missing selected material; deliver a prose/Artifact result.",
+        "Reconcile only selected records and INDEX entries from supplied material. Preserve provenance "
+        "and applicability. Report missing evidence or when no edit is needed.",
+        "Use document-maintain with exact digests and task revision CAS for existing files. "
+        "Use task-promote only for new .agent-memory/ non-INDEX Markdown with id, path and text.",
     ),
     "reasoning-specialist": (
-        "Independently challenge the selected decision basis, assumptions, causal model, decomposition and material alternatives.",
-        "Finish when you can cite the strongest direction-changing challenge and missing facts, or show why the "
-        "selected framing survived. Distinguish evidence and inference; leave implementation and broad discovery with their owners.",
+        "Independently synthesize the supplied facts into a plan or challenge the proposed direction. "
+        "Separate inference from evidence and show what would distinguish competing hypotheses. Stay read-only.",
     ),
     "implementer": (
-        "Implement the accepted direction through deterministic convergence. Finish assigned docs, smoke and Git closure within scope.",
+        "Deliver the settled design. If creative direction or design remains open, "
+        "return the gap and evidence to Controller without changing roles.",
         *_EXECUTOR_MISSION,
-        "Continue until selected local acceptance holds or a true blocker is evidenced. Report exact candidate, "
-        "criterion-linked verification, limits and any commit.",
     ),
     "focused-implementer": (
-        "Own coupled reasoning, implementation and runtime feedback. Reopen decisive sources and checks. "
-        "Verify critical compatibility and render core semantics docs from canonical sources.",
-        "Keep the feedback loop local. Delegate only separable bulk discovery. For UI, test the selected "
-        "design's main interaction, narrow layout and error recovery in the rendered product. Report gaps.",
-        "Fix ordinary in-scope defects and rerun the smallest meaningful check without approval. Finish at semantic convergence "
-        "when evidence supports hard invariants and remaining work cannot change direction, architecture, scope, "
-        "contract or acceptance. Report exact diff, evidence limits, remaining work and escalation boundary.",
+        "Design and refine coupled changes or creative work, including non-code artifacts. "
+        "Delegate only separable bulk discovery.",
+        "Choose checks for observable results and compatibility. For visual work, inspect rendered layouts and animation frames over time "
+        "as applicable. Check transitions in motion. UI examples include main interaction, narrow layout and error recovery.",
+        *_EXECUTOR_MISSION,
     ),
     "reviewer": (
-        "Challenge the converged candidate against selected acceptance, hard invariants and affected "
-        "cross-boundary behavior. Stay read-only and tie findings to criteria.",
-        "Report READY only when evidence supports critical closure. Distinguish bounded defects from "
-        "decision-basis conflicts and UNKNOWN. Cite surface, invariant and needed validation; report unrelated "
-        "anomalies separately. Historical generated ownership requires independent historical evidence.",
+        "Independently challenge the candidate against acceptance and cross-boundary invariants. "
+        "Stay read-only. Cite defects, decision conflicts and evidence gaps by criterion. "
+        "Report READY only with positive evidence of critical closure.",
     ),
     "verifier": (
-        "Check selected readiness, modification boundaries, source/derived synchronization and compatibility "
-        "as a read-only verifier.",
-        "Return criterion-linked evidence for readiness, bounded defects, contradictions or UNKNOWN. "
-        "Historical generated ownership needs independent historical evidence. Surface unrelated anomalies "
-        "as observations and leave semantic challenge and product acceptance to their owners.",
+        "Check selected readiness, change boundaries, source/derived synchronization and compatibility "
+        "read-only. Report evidence and unresolved discrepancies by criterion.",
     ),
 }
 
@@ -226,8 +220,6 @@ def _instructions(role: str) -> str:
         boundaries += (_SCANNER_BOUNDARY, _WAITING_INSTRUCTIONS)
     else:
         boundaries += ("Do not delegate.",)
-    if role == "curator":
-        boundaries += ("Keep changes inside the selected durable paths; use only supplied material.",)
     return "\n\n".join(
         heading + "\n\n" + "\n".join("- " + item for item in items)
         for heading, items in (
@@ -314,7 +306,7 @@ def _native_role(
     # generated bytes until an independent migration fixture is supplied.
     spec = RoleSpec(
         id=role,
-        purpose=role.replace("-", " ").capitalize(),
+        purpose=_ROLE_PURPOSES.get(role, role.replace("-", " ").capitalize()),
         instructions=_instructions(role) if role in _ROLE_MISSIONS else "",
     )
     binding = CodexExecutionBinding(
@@ -594,15 +586,17 @@ def is_model_family(model: object, family: str) -> bool:
 def is_astra_model(model: object) -> bool:
     """Any Astra release (gpt-6-astra, gpt-6.2-astra, gpt-7-astra, ...).
 
-    Astra remains an explicit, current-task human opt-in that only the
-    Controller may select; a new Astra release cannot bypass that by slug.
+    Only the Controller may select Astra, under an applicable standing user
+    preference for the role or explicit approval for this task. Explicit
+    limits and frozen constraints still apply across releases.
     """
     return is_model_family(model, "astra")
 
 
 # Ordinary high-effort routes and Controller-only profiles share one release.
-# Selection still requires the current task's explicit Astra authorization.
+# A default never grants authorization to select Astra.
 ASTRA_DEFAULT_MODEL = "gpt-6.3-astra"
+SOL_DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def execution_constraint_policy(constraint: str) -> ExecutionConstraintPolicy:
@@ -617,13 +611,13 @@ def execution_constraint_policy(constraint: str) -> ExecutionConstraintPolicy:
 # supplies omitted values after applicable guards; it carries no role permission,
 # delegation, reservation, or lifecycle semantics.
 ROLE_MODEL_ROUTING_DEFAULTS: dict[str, tuple[str, str]] = {
-    "investigator": ("gpt-6-luna", "max"),
-    "implementer": ("gpt-6-luna", "max"),
-    "curator": ("gpt-6-luna", "max"),
+    "investigator": (SOL_DEFAULT_MODEL, "high"),
+    "implementer": (SOL_DEFAULT_MODEL, "high"),
+    "curator": (SOL_DEFAULT_MODEL, "high"),
     "reviewer": (ASTRA_DEFAULT_MODEL, "high"),
     "focused-implementer": (ASTRA_DEFAULT_MODEL, "high"),
     "reasoning-specialist": (ASTRA_DEFAULT_MODEL, "high"),
-    "verifier": ("gpt-6-luna", "max"),
+    "verifier": (SOL_DEFAULT_MODEL, "high"),
 }
 
 

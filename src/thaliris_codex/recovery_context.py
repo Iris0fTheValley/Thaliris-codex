@@ -214,6 +214,11 @@ def recovery_first_screen(root: Path, state: dict | None) -> str:
         output.append("Reopened requests: " + " | ".join(f"{item['request_id']}/{item['case_id']}" for item in reopened[:6]))
     if state is not None and state["status"] == "ACTIVE":
         output.append(f"ACTIVE goal ({state['task_id']}): {state['goal'][:512]}")
+        output.append(
+            "Keep same-scope supplements in the active handoff. For a new dispatch, "
+            "reselect `next_dispatch.work` by deliverable and open decisions. "
+            "Compare remaining costs afresh among authorized options meeting acceptance. "
+            "See `--section routing` as needed.")
         if state["active_work"]:
             output.append("Active work: " + " | ".join(item[:200] for item in state["active_work"][:4]))
         if "capacity-continuation" in core._known_ids(state, "evidence_refs"):

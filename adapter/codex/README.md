@@ -210,9 +210,33 @@ The input contains `requirements: [{id, workchain_ref}]` and
 `handoffs: [{id, parent_handoff_id, candidate, producer, requirement_refs}]`.
 For new work, Controller preselects the next top-level managed dispatch in that same
 registration operation (or after requirements are already registered):
-`"next_dispatch":{"role":"investigator","candidate":"C1","requirement_refs":["R1"]}`.
-The role binding supplies an omitted `expected_agent_type`. Explicit profiles must
-match the semantic role and actual dispatch exactly.
+`"next_dispatch":{"work":"facts","candidate":"C1","requirement_refs":["R1"]}`.
+For Codex, `work` is the Controller's deliverable selection; the Adapter resolves it to
+the corresponding semantic role and registered native profile. A legacy selection with
+only `role` remains compatible. If both are present, they must agree. Conflicting work,
+role, profile, execution mode or frozen constraints are rejected. The resolved role
+binding supplies an omitted `expected_agent_type`; an explicit profile must match the
+resolved role and exact dispatch.
+
+| `next_dispatch.work` | Required role | Default model / effort |
+| --- | --- | --- |
+| `screen` | investigator | gpt-6-luna / high, one dispatch |
+| `facts` | investigator | gpt-6.2-sol / high |
+| `reason` | reasoning-specialist | gpt-6.3-astra / high |
+| `implement` | implementer | gpt-6.2-sol / high |
+| `design` | focused-implementer | gpt-6.3-astra / high or above |
+| `verify` | verifier | gpt-6.2-sol / high |
+| `review` | reviewer | gpt-6.3-astra / high |
+| `curate` | curator | gpt-6.2-sol / high |
+
+Controller selects `work` and re-evaluates it after each deliverable, quality or phase
+change and recovery. Hook supplies omitted model and effort after the existing route
+guards. `design` is refused below gpt-6.3-astra/high or when the effective profile or
+frozen constraint conflicts; an explicitly selected allowed Astra model with omitted
+effort receives high. Astra defaults do not authorize Astra: selection requires an
+applicable standing user role/model preference or explicit approval for this task.
+Children cannot select Astra. Returned dispatch hints describe intent and do not prove
+Host activation or the model that actually ran.
 The existing task lock and authority protect this one selection. The Hook supplies the
 Controller's existing session association, for a standalone runner call or for one literal
 piped into exactly one runner call (`'<json>' | & '<runner>' ... --input -`; Bash needs
@@ -231,7 +255,14 @@ already associated parent's provenance and cannot consume the top-level selectio
 Only the owning Controller withdraws an unconsumed selection, with
 `"cancel_next_dispatch":{"reason":"..."}` alone or with a replacement `next_dispatch`.
 The ledger keeps the withdrawn selection in `evidence_dispatch_cancellations`.
-Model/effort defaults and permitted explicit overrides are independent of this metadata.
+Model/effort are execution settings, independent of evidence provenance. Explicit
+user model choices and frozen constraints still apply; an incompatible selection is
+refused. The project mapping above is specific to this Adapter. OpenAI's
+[subagent guide](https://learn.chatgpt.com/docs/agent-configuration/subagents) discusses
+task-specific model and reasoning configuration; the
+[GPT-6.3 guide](https://developers.openai.com/api/docs/guides/latest-model?site_locale=en)
+describes Astra for coding and visual design. These guides support the general principle;
+the concrete routing and minimums are Thaliris project policy.
 Optionally include the identical association in an own-line spawn marker
 `thaliris-evidence: {"candidate":"C1","requirement_refs":["R1"]}`;
 Curator may also receive exact `durable_paths`. The adapter binds provenance from existing
@@ -597,9 +628,10 @@ fence when the session is unassociated; Host immutable intent is checked indepen
 Ordinary native profiles omit model and effort, allowing native spawn, configuration
 and user selection while retaining role instructions and readonly boundaries. Historical
 fixed profiles remain fixed in a running Host until a separately authorized update is
-loaded. Astra selection requires current-task human opt-in; Hook restrictions on known
-child selection do not mechanically prove that human authorization. Astra variants preserve role
-identity and require current-task human authorization before Controller selection.
+loaded. Astra selection requires an applicable standing user role/model preference or
+explicit current-task human opt-in; Hook restrictions on known child selection do not
+mechanically prove that authorization. Astra variants preserve role identity and require
+the same authorization before Controller selection.
 Luna-only freezes task constraint/profile/config identities, forbids Astra, and checks
 Host-reported child model; missing/mismatch stays unbound and later tools are denied.
 SubagentStart cannot prevent the already invoked model call. Project .codex/agents

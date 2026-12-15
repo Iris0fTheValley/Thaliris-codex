@@ -204,8 +204,8 @@ def test_unknown_actor_can_delegate_ordinary_fresh_work_without_managed_grant(tm
                "tool_input": {"agent_type": "thaliris-implementer", "fork_turns": "none", "message": "ordinary authorized source repair"}}
     routed = json.loads(lifecycle.handle_hook(root, "PreToolUse", payload, lifecycle.MANAGED_HOOK_ABI))
     assert routed["hookSpecificOutput"]["permissionDecision"] == "allow"
-    assert routed["hookSpecificOutput"]["updatedInput"]["model"] == "gpt-6-luna"
-    assert routed["hookSpecificOutput"]["updatedInput"]["reasoning_effort"] == "max"
+    assert routed["hookSpecificOutput"]["updatedInput"]["model"] == "gpt-6.2-sol"
+    assert routed["hookSpecificOutput"]["updatedInput"]["reasoning_effort"] == "high"
     assert not core._state_path(root).exists()
     assert not list((root / ".context/audit/lifecycle").glob("*.json"))
     payload["tool_input"]["fork_turns"] = "all"

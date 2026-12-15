@@ -16,13 +16,9 @@ from .config_capability import capability as config_capability
 RECORD_KEY = "controller_wait_guidance"
 KEY = "developer_instructions"
 GUIDANCE = (
-    "Continue necessary independent work before waiting. Prefer meaningful native notifications "
-    "over repeated status polling; do not wake models merely to observe unchanged state. "
-    "Messages, timeouts and exceptions do not prove completion; preserve UNKNOWN when "
-    "native completion evidence is unavailable. Use an available completed result without "
-    "confirming the same completion again. Observe your own tests or external processes "
-    "with their corresponding tools. Follow applicable role instructions and the selected handoff "
-    "for authorized delegation and waiting; this guidance grants no role or authority."
+    "Finish independent work first. Await needed direct children via native events. "
+    "Use delivered results directly. Keep unproven completion UNKNOWN. Observe owned processes with their tools. "
+    "Share changes and requested updates. Avoid polling and duplicate progress reports."
 )
 
 MARKER = "# thaliris:controller-wait-guidance\n"

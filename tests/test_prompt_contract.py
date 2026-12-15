@@ -17,7 +17,7 @@ import shlex
 
 import pytest
 
-from thaliris_codex import codex_adapter as adapter, codex_bootstrap, controller_instructions, roles
+from thaliris_codex import codex_adapter as adapter, codex_bootstrap, controller_instructions, dispatch, roles
 from tests.support.history import historical_blob
 
 
@@ -55,25 +55,112 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
     ]
     assert len(controller_instructions.RESIDENT_SECTIONS) == 4
     # Bound the actual framed JSON payload, including escaping, without enlarging the budget.
+    assert len(controller_instructions.resident(runner).encode()) <= 2614
     assert len(json.dumps(resident, ensure_ascii=False).encode()) - 2 <= 2880
     assert "Default native model/effort" not in resident
     assert "Default native model/effort" in controller_instructions.render(section="routing")
     assert roles.ASTRA_DEFAULT_MODEL in resident
-    assert "Controller-direct delegates auxiliary roles only" in resident
-    assert "Single-agent forbids children" in resident
-    concepts(resident, ("Astra including defaults", "explicit current-task user approval", "frozen constraints"),
-             ("readonly", "isolation", "live Host maintenance", "separate approval"),
-             ("task-evidence-register", "task-judge", "execution risk", "never grant acceptance"))
+    concepts(resident, ("Controller-direct", "auxiliaries only", "adaptive all roles", "single-agent none"),
+             ("Astra including defaults", "explicit approval this task", "user-set standing role preference",
+              "frozen constraints"), ("task-evidence-register", "task-judge", "execution risk"))
     for name in ("routing", "handoff", "durable", "identity", "diagnosis", "task-recovery"):
         assert controller_instructions.render(runner, section=name).strip() not in resident
-    concepts(
-        resident,
-        ("selected child", "local investigation", "implementation", "verification", "precise spot-checks"),
-        ("selected decisions", "exact source pointers", "unselected working set", "fresh context", "global acceptance"),
-        ("ordinary local diagnosis", "reversible repair", "smallest meaningful check", "continue authorized repair"),
-        ("falsifiable claim", "current candidate", "every requested deliverable", "exact rule or error"),
-    )
+    concepts(resident, ("user's paths", "open decisions", "global acceptance"),
+             ("children own local work and verification", "leave methods open"),
+             ("scope", "invariants", "acceptance", "sources", "gaps", "checks"),
+             ("send exact candidate and requirement_refs", "managed --root", "working directory", "declared IDs"),
+             ("verify user paths", "adverse evidence per criterion", "candidate", "repair within scope"))
+    # Low-frequency operational detail stays available without prescribing routine methods.
+    concepts(controller_instructions.render(section="routing"),
+             ("precise spot-checks", "delegated", "local testing", "working set", "fresh isolation"),
+             ("readonly", "isolation", "frozen constraints", "selected facts"))
+    concepts(controller_instructions.render(section="handoff"),
+             ("selected local goal", "acceptance", "confirmed facts", "source locations", "keep raw history out"),
+             ("exact selected requirement_refs", "managed --root", "declared check IDs"),
+             ("live Host", "maintenance authority"))
+    concepts(controller_instructions.render(section="completion"),
+             ("ordinary local diagnosis", "reversible repair", "smallest meaningful check", "exact rule or error"),
+             ("criteria", "product completion", "evidence", "none alone determines product completion"))
+    assert "human_instruction, boundary, invariants, acceptance, execution_mode" in resident
     assert prompt("controller") == ""
+
+
+def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
+    resident = controller_instructions.resident("runner")
+    routing = controller_instructions.render(section="routing")
+    concepts(resident, ("reassess", "every dispatch", "supplement", "phase", "quality change", "after compaction",
+                        "persistent mode", "active owner", "next_dispatch.work"))
+    assert 'fork_turns="none"' in resident and 'fork_context=false' in resident
+    concepts(resident, ("ordinary Hook defaults", "omit both", "model", "reasoning_effort"),
+             ("screen fixed-rule read-only batch", "facts discovery", "reason synthesis/plans"),
+             ("implement settled edits", "design creative/UI/animation or coupled work"),
+             ("verify checks", "review independent challenge", "curate knowledge"))
+    assert "expected_agent_type" in resident
+    assert "no quota, fixed sequence, keyword or size heuristic" in routing
+    assert "cost preference ends with that dispatch" in routing
+    assert "the same goal, role and decision boundary hold" in routing
+    assert "Leave `next_dispatch` alone for these updates" in routing
+    assert "after compaction or recovery" in routing
+    assert "research synthesis" in routing
+    assert "`role` alone" in routing and "If both are present they must agree" in routing
+    rows = [line.split(" | ") for line in routing.splitlines() if line.startswith("| `")]
+    assert len(rows) == len(dispatch.WORK_ROLES) == 8
+    for cells, (work, role) in zip(rows, dispatch.WORK_ROLES.items()):
+        assert cells[:2] == [f"| `{work}`", f"`{role}`"]
+        assert cells[2] == (dispatch.SCREEN_BOUNDARY if work == "screen" else roles.get_role(role).purpose)
+        default = "/".join(dispatch.defaults(role, work))
+        assert cells[3] == default + " |"
+        # Each copyable key must exclude its description and name the exact role.
+        assert any(f"`{work}` {role} (" in line and default in line for line in resident.splitlines()), work
+    selection = json.loads(re.search(r'`({"requirements":.*"next_dispatch":.*})`', routing).group(1))
+    assert dispatch.resolve(selection["next_dispatch"])["role"] == "investigator"
+    assert selection["next_dispatch"]["work"] == "facts"
+
+
+def test_cost_comparison_keeps_the_work_and_overrides_only_native_settings(tmp_path, managed_role_profile_home):
+    from thaliris_codex import lifecycle
+
+    route = controller_instructions.render(section="route")
+    concepts(route, ("authorized models meeting acceptance", "remaining cost", "tool rounds",
+                     "handoffs", "checks", "rework", "uncached input", "paid cache reads",
+                     "output including reasoning", "Astra", "Sol", "fewer rounds"),
+             ("user-authorized cost override", "keep the role", "model", "reasoning_effort", "spawn"))
+    routing = controller_instructions.render(section="routing")
+    comparison = routing.split("### Compare the remaining cost", 1)[1].split("### ", 1)[0]
+    concepts(comparison, ("explicit choices", "authority", "capability", "design minimum",
+                          "acceptance criteria first", "same quality", "expected total cost"),
+             ("own token use", "Astra at medium", "Sol at max", "task limits",
+              "warm context", "rough comparison", "Standard credits", "plan allowances", "API prices"),
+             ("settled edit", "little uncached input", "cheaper than Sol", "ordinary Implementer"),
+             ("large cold read", "facts", "Sol can cost less", "huge cached prefix", "outweigh"))
+    overrides = json.loads(re.search(r'`({"model":.*})`', comparison).group(1))
+    assert overrides == {"model": roles.ASTRA_DEFAULT_MODEL, "reasoning_effort": "high"}
+    selection = {"work": "implement", "candidate": "C1", "requirement_refs": ["R1"]}
+    profile = dispatch.resolve(selection)["expected_agent_type"]
+    assert profile == "thaliris-implementer"
+    with pytest.raises(ValueError):
+        dispatch.resolve({**selection, **overrides})
+    # Replay the example against isolated ordinary profiles. An explicit pair
+    # passes through unchanged while the same role without it defaults to Sol.
+    request = {"tool_name": "spawn_agent", "tool_input": {"agent_type": profile, "fork_turns": "none"}}
+    decision, defaults = lifecycle._ordinary_native_role_routing(tmp_path, request, work="implement")
+    assert decision == "" and defaults["model"] == roles.SOL_DEFAULT_MODEL
+    request["tool_input"].update(overrides)
+    assert lifecycle._ordinary_native_role_routing(tmp_path, request, work="implement") == ("", None)
+
+
+def test_astra_authority_and_native_defaults_are_separate_decisions():
+    routing = normalized(controller_instructions.render(section="routing"))
+    for rule in (
+        "explicit user-set standing role/model preference applicable to this task or explicit approval for this task",
+        "only the user sets this preference", "never infer it from an earlier batch, persistent mode, budget",
+        "without authorization choose a permitted model", "known children cannot choose any astra-family model",
+        "native codex normally inherits omitted settings", "pretooluse supplies defaults through `updatedinput`",
+        "dispatch_hint", "unknown for missing proof", "effort alone keeps that effort",
+        "model alone normally preserves native inherited/default effort",
+        "an allowed explicit astra model without effort gets high", "the frozen policy forbids astra",
+    ):
+        assert rule in routing
 
 
 def test_runtime_ownership_has_one_normal_layer_per_concern():
@@ -101,9 +188,10 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
 
 def test_design_reaches_the_executor_without_a_separate_profile_policy():
     resident = codex_bootstrap.controller_guidance()
-    assert "Test user paths from relevant design docs" in resident
-    assert "Route bulk discovery to Investigator" in resident
+    assert "Verify the user's paths" in resident
+    assert "`facts` investigator (discovery)" in resident
     routing = controller_instructions.render(section="routing")
+    assert "investigator separable bulk discovery" in normalized(routing)
     assert "independent cold reads" in routing and "warm prefix" in routing
     assert "Missing design docs alone require no new file" in routing
     missions = set()
@@ -111,6 +199,7 @@ def test_design_reaches_the_executor_without_a_separate_profile_policy():
         native = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
         text = native["developer_instructions"]
         assert "--root <assigned project> task-observe --text 'fact' --source-path 'file:line'" in text
+        concepts(text, ("assigned managed root", "never infer from cwd"))
         assert "--source-command 'command'" in text and "including --help" in text
         assert "separate tool call" in text and "no shell variables" in text
         if role == "focused-implementer":
@@ -118,7 +207,7 @@ def test_design_reaches_the_executor_without_a_separate_profile_policy():
     assert len(missions) == 1
     mission = missions.pop()
     assert "separable bulk discovery" in mission
-    assert "main interaction, narrow layout and error recovery" in mission
+    concepts(mission, ("choose checks", "visual work", "rendered layouts", "transitions in motion", "UI examples"))
 
 
 def test_reviewer_is_not_repo_writing():
@@ -146,7 +235,7 @@ def test_profile_delegation_text_matches_role_capability(execution_constraint):
         assert re.findall(r"^### (.+)$", value, flags=re.MULTILINE) == [
             "Role Mission", "Hard Boundaries", "Output Contract",
         ]
-        assert 320 <= round(len(value.encode()) * 0.18) <= 500
+        assert round(len(value.encode()) * 0.18) <= 500
         assert execution_observation.INSTRUCTIONS.strip() not in value
         assert "Default native model/effort" not in value
         assert core.parse_claim_block(value)["status"] == "present"
@@ -393,17 +482,13 @@ def test_prompt_slimming_recognizes_exact_independently_rendered_predecessor_byt
         assert hashlib.sha256(packs).hexdigest() == proof["role_packs_sha256"]
         assert adapter._role_pack_state(packs) == "legacy"
         assert adapter._role_pack_state(packs + b"\nuser edit") == "user"
-        previous_details = packs.decode().split("\n## Investigator\n", 1)[1]
-        # All prior procedure text except the superseded manual ID limit remains available.
-        old_ids = ("The adapter stores your observation and embedded source ids as handoff-id.local-id "
-                   "(41-character prefix, 64-character stored limit), so keep each local observation id "
-                   "and source id to at most 23 characters.")
-        new_ids = ("In native child JSON, omit observation and embedded source IDs to let the adapter "
-                   "generate them. It shortens long IDs automatically. Omit `source_refs` to cite all "
-                   "embedded sources. An explicit selection requires IDs on every embedded source and "
-                   "retains exactly the selected references.")
-        expected = "### Investigator\n" + previous_details.replace("\n## ", "\n### ")
-        assert expected.replace(old_ids, new_ids).strip() in roles.demand_role_procedures()
+        assert "at most 23 characters" in packs.decode()
+        procedures = roles.demand_role_procedures()
+        assert "at most 23 characters" not in procedures
+        concepts(procedures, ("observation", "embedded source IDs", "source_refs", "selected references"),
+                 ("task-observe", "task-verify", "FINAL", "UNKNOWN", "handoff"),
+                 ("Controller", "Investigator", "Curator", "Reasoning Specialist", "Implementer",
+                  "Focused Implementer", "Verifier", "Reviewer"))
     finally:
         for name in registered:
             sys.modules.pop(name, None)

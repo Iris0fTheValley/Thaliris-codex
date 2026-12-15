@@ -31,6 +31,7 @@
   :focus-visible {outline: 3px solid #be6200; outline-offset: 3px}
   section {background: white; border: 1px solid var(--line); border-radius: 18px; padding: 24px 30px; margin-bottom: 16px}
   .fields {display: grid; gap: 16px 26px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 18px 0}
+  .fields[hidden] {display: none}
   label {display: block; min-width: 0}
   input, select {display: block; width: 100%; height: 42px; margin: 5px 0 0; padding: 0 10px; color: var(--ink); font-size: 1rem; background: white; border: 1px solid #a1b4ad; border-radius: 7px}
   input[type=range] {padding: 0; cursor: pointer}
@@ -38,6 +39,11 @@
   .usage {grid-template-columns: repeat(4, minmax(0, 1fr))}
   .usage label:last-child {grid-column: auto}
   .usage output {float: none; margin-left: 6px}
+  #compare .fields {grid-template-columns: repeat(2, minmax(0, 1fr))}
+  #example {display: inline-block; width: auto; margin: 10px 0 0 8px}
+  fieldset {min-width: 0; border: 0; padding: 0; margin: 0}
+  legend {padding: 0; font-weight: 650}
+  fieldset label {margin-top: 8px}
   #limit {font-weight: 600; color: var(--green); margin-top: 6px}
   #insight, #limit, .row-title {overflow-wrap: anywhere}
   #mix {border-top: 1px dashed var(--line); padding-top: 16px}
@@ -73,6 +79,13 @@
     .values {gap: 2px 12px}
     .row-title {font-size: .94rem}
   }
+  @media (max-width: 400px) {
+    #example {display: block; width: 100%; margin: 5px 0 0}
+    #compare > label {margin-top: 10px}
+    fieldset input {padding: 0 4px; font-size: .9rem; appearance: textfield}
+    fieldset input::-webkit-inner-spin-button {appearance: none}
+    legend {font-size: .92rem}
+  }
 </style>
 </head>
 <body>
@@ -83,11 +96,36 @@
       <button data-mode="cold" aria-pressed="true">冷读</button>
       <button data-mode="warm" aria-pressed="false">持续开发</button>
       <button data-mode="mix" aria-pressed="false">混合交接</button>
+      <button data-mode="compare" aria-pressed="false">同一任务</button>
     </div>
   </header>
   <section aria-label="用量设置">
     <p id="scenario"></p>
-    <div class="fields usage">
+    <div id="compare" hidden>
+      <label>用量示例<select id="example">
+        <option value="efficient">少量新输入，Astra 少返工</option>
+        <option value="repeated">反复读取长缓存</option>
+        <option value="cold">首次冷读</option>
+        <option value="batch">固定规则批处理</option>
+        <option value="custom" disabled>自定义用量</option>
+      </select></label>
+      <div class="fields">
+        <fieldset>
+          <legend>GPT-6.3 Astra</legend>
+          <label>总输入<input id="astra-input" type="number" min="0" max="1000000000000" required></label>
+          <label>其中已缓存<input id="astra-cached" type="number" min="0" required></label>
+          <label>总输出（含推理）<input id="astra-output" type="number" min="0" max="1000000000000" required></label>
+        </fieldset>
+        <fieldset>
+          <legend>GPT-6.2 Sol</legend>
+          <label>总输入<input id="sol-input" type="number" min="0" max="1000000000000" required></label>
+          <label>其中已缓存<input id="sol-cached" type="number" min="0" required></label>
+          <label>总输出（含推理）<input id="sol-output" type="number" min="0" max="1000000000000" required></label>
+        </fieldset>
+      </div>
+      <p>各自计入验证、返工、重读和交接的用量，缓存和推理只计一次。其他模型接手的部分按其费率另算。</p>
+    </div>
+    <div id="shared" class="fields usage">
       <label>总输入 tokens<input id="input" type="number" value="100000" min="0" max="1000000000000" required></label>
       <label>总输出 tokens<input id="output" type="number" value="5000" min="0" max="1000000000000" required></label>
       <label>已缓存输入 tokens<input id="cached" type="number" min="0" value="0" required></label>
@@ -107,7 +145,7 @@
     <p id="error" role="alert" hidden>请为每项 token 用量填写 0 至 1 万亿之间的整数。</p>
   </section>
   <section id="results" aria-labelledby="heading">
-    <div class="heading"><h2 id="heading">预计消耗 · credits</h2><p>相同工作量，最长条为本次最高消耗</p></div>
+    <div class="heading"><h2 id="heading">预计消耗 · credits</h2><p id="basis"></p></div>
     <div id="rows"></div>
     <p id="insight" role="status"></p>
   </section>
@@ -131,9 +169,30 @@
     {name: 'GPT-6.2 Sol', rates: [50, 2.5, 250]},
     {name: 'GPT-6.3 Astra', rates: [200, 10, 1000]}
   ];
-  function estimate({name, rates}, input, output, cached) {
-    const parts = [input - cached, cached, output].map((n, i) => n * rates[i] / 1e6);
-    return {name, parts, total: parts.reduce((a, b) => a + b, 0)};
+  // Number input step validation alone can admit near-integers that BigInt rejects.
+  function validTokens(n, max = 1e12) {
+    return Number.isInteger(n) && n >= 0 && n <= max;
+  }
+  // Integer token counts stay exact in quarter-millionths of a credit, even at the input cap.
+  function price({name, rates}, {input, output, cached}) {
+    const costs = [input - cached, cached, output].map((n, i) => n * (4 * rates[i]));
+    const units = costs.reduce((a, b) => a + b, 0);
+    return {units, row: {name, parts: costs.map(n => n / 4e6), total: units / 4e6}};
+  }
+  function estimate(model, input, output, cached) {
+    return price(model, {input, output, cached}).row;
+  }
+
+  const examples = {
+    efficient: {astra: {input: 51000, cached: 50000, output: 800}, sol: {input: 72000, cached: 52000, output: 4000}},
+    repeated: {astra: {input: 2001000, cached: 2000000, output: 800}, sol: {input: 2020000, cached: 2000000, output: 4000}},
+    cold: {astra: {input: 100000, cached: 0, output: 1000}, sol: {input: 100000, cached: 0, output: 2000}},
+    batch: {astra: {input: 30000, cached: 27000, output: 5000}, sol: {input: 30000, cached: 27000, output: 5000}}
+  };
+  function compareTask({astra, sol}) {
+    const a = price(models[2], astra);
+    const s = price(models[1], sol);
+    return {rows: [a.row, s.row], delta: (a.units - s.units) / 4e6};
   }
 
   // A quarter of a credit per million is the smallest rate in the table.
@@ -153,7 +212,8 @@
   const scenarios = {
     cold: '首次读入代码默认不命中缓存。总输入包含已缓存部分，可直接填数量或拖动命中率。',
     warm: '连续开发默认复用 90% 的输入。填入各轮累计用量，总输入已包含缓存命中部分。',
-    mix: '将部分工作交给另一个模型，看看节省的 credits 能否覆盖重新读取上下文的成本。'
+    mix: '将部分工作交给另一个模型，看看节省的 credits 能否覆盖重新读取上下文的成本。',
+    compare: '按同一验收标准分别填入累计 tokens。示例仅为假设，可自行修改。'
   };
   const get = id => document.getElementById(id);
   for (const {name, rates} of models) {
@@ -167,7 +227,7 @@
   const fmt = n => n > 0 && n < 0.000001 ? '＜0.000001' : formatter.format(n);
 
   const modes = {cold: {percent: 0}, warm: {percent: 90}};
-  let mode = 'cold';
+  let mode = 'cold'; // Last shared-usage scenario, retained during independent comparisons.
 
   function hitLabel(hit) {
     if (hit > 0 && hit < 0.0001) return '＜0.01%';
@@ -175,28 +235,61 @@
     return Number((hit * 100).toFixed(2)) + '%';
   }
 
+  function loadExample() {
+    for (const [model, usage] of Object.entries(examples[get('example').value])) {
+      for (const [key, count] of Object.entries(usage)) get(model + '-' + key).value = count;
+    }
+  }
+  loadExample();
+
+  function showError(message) {
+    get('error').textContent = message;
+    get('error').hidden = !message;
+    get('results').hidden = !!message;
+  }
+
+  function renderComparison() {
+    const usage = {};
+    for (const model of ['astra', 'sol']) {
+      const input = get(model + '-input').valueAsNumber;
+      const field = get(model + '-cached');
+      const output = get(model + '-output').valueAsNumber;
+      field.max = validTokens(input) ? input : 1e12;
+      const cached = field.valueAsNumber;
+      const name = model === 'astra' ? 'Astra' : 'Sol';
+      if (!validTokens(input) || !validTokens(output)) return showError(`${name} 的总输入和总输出须为 0 至 1 万亿之间的整数。`);
+      if (!validTokens(cached, input)) return showError(`${name} 的已缓存输入须为 0 至总输入之间的整数。`);
+      usage[model] = {input, cached, output};
+    }
+    showError('');
+    const {rows, delta} = compareTask(usage);
+    get('insight').textContent = delta === 0 ? '按这组用量，两者消耗相同。'
+      : `按这组用量，${delta < 0 ? 'Astra 比 Sol' : 'Sol 比 Astra'} 少用 ${fmt(Math.abs(delta))} credits。`;
+    renderRows(rows);
+  }
+
   function render() {
+    if (!get('compare').hidden) return renderComparison();
     const mixing = mode === 'mix';
     const input = get('input').valueAsNumber;
     const output = get('output').valueAsNumber;
     const cache = modes[mode];
     const field = get('cached');
     if (cache.percent !== undefined) {
-      field.value = get('input').validity.valid ? Math.round(input * cache.percent / 100) : '';
+      field.value = validTokens(input) ? Math.round(input * cache.percent / 100) : '';
     }
-    field.max = get('input').validity.valid ? input : 1e12;
+    field.max = validTokens(input) ? input : 1e12;
     const cached = field.valueAsNumber;
-    const validTotals = get('input').validity.valid && get('output').validity.valid && (!mixing || get('extra').validity.valid);
-    const valid = validTotals && field.validity.valid;
-    get('error').textContent = validTotals ? '已缓存输入须为 0 至总输入之间的整数。' : '请为每项 token 用量填写 0 至 1 万亿之间的整数。';
-    get('error').hidden = valid;
-    get('results').hidden = !valid;
+    const validTotals = validTokens(input) && validTokens(output) && (!mixing || validTokens(get('extra').valueAsNumber));
+    const validCache = validTokens(cached, input);
+    const valid = validTotals && validCache;
+    showError(valid ? '' : validTotals ? '已缓存输入须为 0 至总输入之间的整数。' : '请为每项 token 用量填写 0 至 1 万亿之间的整数。');
     get('limit').hidden = !valid || !mixing;
-    const hit = input && field.validity.valid ? cached / input : 0;
+    const hit = input && validCache ? cached / input : 0;
     get('hit').value = cache.percent ?? hit * 100;
     for (const label of document.querySelectorAll('output')) {
       const control = get(label.htmlFor[0]);
-      label.value = control.id === 'hit' ? (!field.validity.valid || !input ? '—' : hitLabel(hit)) : control.value + '%';
+      label.value = control.id === 'hit' ? (!validCache || !input ? '—' : hitLabel(hit)) : control.value + '%';
     }
     if (!valid) return;
 
@@ -229,6 +322,10 @@
         ? `相比全部冷读，Luna 节省 ${fmt(savings[0])}，Sol 节省 ${fmt(savings[1])}，Astra 节省 ${fmt(savings[2])} credits。缓存只降低输入成本。`
         : '同等用量下，冷读时 Sol 的消耗是 Luna 的 20 倍，Astra 是 Luna 的 80 倍。提高缓存命中率，查看复用输入后的差异。';
     }
+    renderRows(rows);
+  }
+
+  function renderRows(rows) {
     const peak = Math.max(...rows.map(row => row.total));
     get('rows').innerHTML = rows.map(({name, parts, total}) => `
       <div class="result">
@@ -242,16 +339,24 @@
   for (const button of buttons) {
     button.addEventListener('click', () => {
       const target = button.dataset.mode;
-      modes[target] ??= {...modes[mode]};
-      mode = target;
+      const comparing = target === 'compare';
+      get('compare').hidden = !comparing;
+      get('shared').hidden = comparing;
+      get('mix').hidden = target !== 'mix';
+      get('basis').textContent = (comparing ? '各自累计用量' : '相同基础用量') + '，最长条为最高消耗';
+      if (!comparing) {
+        modes[target] ??= {...modes[mode]};
+        mode = target;
+        if ('tokens' in modes[mode]) get('cached').value = modes[mode].tokens;
+      }
       for (const item of buttons) item.setAttribute('aria-pressed', item === button);
-      get('scenario').textContent = scenarios[mode];
-      get('mix').hidden = mode !== 'mix';
-      if ('tokens' in modes[mode]) get('cached').value = modes[mode].tokens;
+      get('scenario').textContent = scenarios[target];
       render();
     });
   }
   document.addEventListener('input', ({target}) => {
+    if (target.id === 'example') loadExample();
+    else if (get('compare').contains(target)) get('example').value = 'custom';
     if (target.id === 'cached') modes[mode] = {tokens: target.value};
     if (target.id === 'hit') modes[mode] = {percent: target.valueAsNumber};
     render();

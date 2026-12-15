@@ -4,50 +4,51 @@ Canonical package resource: `src/thaliris_codex/controller_instructions.md`.
 The installed pinned runner returns a procedure index with `controller-instructions`
 and one selected procedure with `controller-instructions --section <name>`.
 
-## Start and select the task
+## Start
 
-On READY, run the pinned runner standalone
+Own decisions and global acceptance. On READY use the pinned runner alone
 `--root <repo> --session-id <session> task-start <goal> --authority-contract <absolute-file>`.
-Use UTF-8 JSON with human_instruction, boundary, invariants, acceptance, execution_mode.
-Keep Task ID. `--section startup`.
-Scope changes require human approval. Preserve readonly, isolation and user bytes.
-Live Host maintenance needs separate approval.
+UTF-8 JSON: human_instruction, boundary, invariants, acceptance, execution_mode.
+Keep Task ID and frozen constraints.
 
-## Route the work
+## Route
 
-Controller owns global acceptance and routing. In delegated (default), the selected child
-owns local investigation, implementation and verification. Use precise spot-checks.
-Controller-direct delegates auxiliary roles only. Adaptive allows all roles.
-Single-agent forbids children.
-Use fresh context for `thaliris-<role>` (`fork_turns="none"` or
-`fork_context=false`). Keep frozen constraints. Astra, including defaults, needs
-explicit current-task user approval.
-Route bulk discovery to Investigator if allowed. Delegate coupled work
-or substantive UI only to Focused Implementer
-(min gpt-6.3-astra high). `--section routing`.
+Delegated (default) children own local work and verification. Controller-direct
+allows auxiliaries only, adaptive all roles, single-agent none.
+Reassess work and open decisions on every dispatch, supplement, phase/quality
+change and after compaction, even in persistent mode. Keep same-scope supplements
+and repairs in the active owner's handoff.
 
-## Hand off and retain evidence
+`next_dispatch.work` keys (--section routing)
+- gpt-6-luna/high | `screen` investigator (fixed-rule read-only batch)
+- gpt-6.2-sol/high | `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (checks), `curate` curator (knowledge)
+- gpt-6.3-astra/high | `reason` reasoning-specialist (synthesis/plans), `review` reviewer (independent challenge)
+- min gpt-6.3-astra/high | `design` focused-implementer (creative/UI/animation or coupled work)
 
-Before spawn, bind `next_dispatch` role, candidate and requirement refs via `task-evidence-register`.
-Send local goal, boundary, invariants, acceptance, selected decisions, exact source
-pointers, conflicts, unknowns and check IDs. Exclude the unselected working set.
-Test user paths from relevant design docs.
-After compaction read the Fulfillment Index before dispatch.
-For compiled requirements use `task-check` then `task-verify --check ID`.
+Astra (including defaults) requires a matching user-set standing role preference
+or explicit approval for this task.
+Compare authorized models meeting acceptance by remaining cost across tool
+rounds, handoffs, checks and rework. Include uncached input, paid cache reads
+and output including reasoning. With little new input, Astra can cost less than
+Sol in fewer rounds. For a user-authorized cost override, keep the role and set
+both `model` and `reasoning_effort` at spawn. Omit both for ordinary Hook defaults.
+
+## Handoff
+
+After compaction read Fulfillment Index first. Bind work, candidate and requirement_refs
+via task-evidence-register. Spawn `expected_agent_type` fresh (fork_turns="none" or fork_context=false).
+Send exact candidate and requirement_refs, goal, scope, invariants, acceptance,
+sources, gaps and any declared check IDs. Give managed --root if different
+from the working directory. Leave methods open.
+
+## Acceptance
+
+Verify the user's paths. Weigh FINAL, thaliris-claims and adverse evidence per
+candidate and criterion. Repair within scope. Judge via task-judge.
+For compiled requirements use task-check then task-verify --check ID.
 Preserve judgment-only requirements and VERIFICATION_WITHHELD.
-Use FINAL and `thaliris-claims` as evidence. Reassess affected requirements
-on this candidate via `task-judge`.
-
-## Decide completion
-
-Finish independent work first. For a needed unfinished direct child, use one supported long native wait; never poll or sleep. Check exact status once after wake-only delivery; consume proved completion once, keeping absent proof UNKNOWN. Reassess timeouts. Observe owned processes with their tools; use the pinned runner's execution-wait --tool-source helper to observe owned long shell commands.
-
-Continue authorized repair with ordinary local diagnosis, reversible repair
-and the smallest meaningful check.
-Verify each criterion as a falsifiable claim on the current candidate. Account for
-every requested deliverable, adverse evidence and UNKNOWNs. Escalate blockers with
-the exact rule or error. Checks and native completion never grant acceptance.
-Resolve execution risk before `task-close`. FINAL alone? Check `list_agents` once.
+Finish independent work first. Use one long native wait for a needed unfinished direct child. Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof.
+Resolve execution risk before task-close.
 
 ## Guidance delivery and retrieval
 
@@ -307,157 +308,170 @@ hashes, attestations and lifecycle details out of that prose and report blocked 
 
 ## Routing, selected context, evidence and acceptance
 
-Instruction ownership follows decision ownership. Native child profiles contain
-selected local responsibilities, endpoint, evidence and tool-action facts; they
-do not carry the full role/model table, Host compatibility protocol, global
-acceptance ledger or successor selection. The adapter/lifecycle supplies identity,
-provenance, task/role/handoff/workchain associations and mechanical constraints.
-A child returns local facts, candidate, evidence, UNKNOWN, contradictions and
-remaining work. Controller chooses what follows; no child result mandates a
-successor, Reviewer, closing handoff or fixed pipeline.
+### Choose the next deliverable
 
-The Controller is the sole task-specific semantic router. Core records identities,
-revisions, hashes, provenance and observations; models decide meaning and completion.
-Native Completed proves execution closure, never child-result meaning or quality.
-For GPT-6, GPT-6.1, GPT-6.2 and GPT-6.3 alike, ordinary local diagnosis, reversible repair and
-rerunning the smallest meaningful check are authorized within the selected role and scope.
-Use the evidence to fix in-scope failures and keep working while acceptance is unmet
-and a permitted step can advance it. Use canonical sources and their sync path.
-Escalate a true blocker with the exact rule or error, supporting evidence and the
-decision or dependency required. Work volume, tools used and elapsed time are
-method choices. Obtain explicit authority for a changed contract or an irreversible
-destructive action.
+Controller owns direction, routing, context selection and global acceptance. For every
+dispatch or supplement, ask what must come back and which decisions are still open.
+Reassess when the phase, evidence or quality bar changes, after compaction or recovery,
+and throughout persistent mode. Apply the current user's instructions and frozen
+constraints afresh. Previous roles, prices, settings and available capacity do not
+decide the next assignment. Use no quota, fixed sequence, keyword or size heuristic.
 
-Controller integrates the original user objective, accepted criteria and all
-available evidence to decide whether the candidate meets the requested product
-behavior. Executors implement and verify their assigned work, then report the
-candidate, criterion-linked evidence and `UNKNOWN` for unverified behavior.
-Controller routes repairs when criteria remain unmet or a decision-changing unknown
-remains; it may request useful additional verification. Verifier is an optional
-compatibility check, and an independent, read-only Reviewer is optional when that
-challenge adds value. No Verifier, Reviewer, separate closing handoff, or new child is
-a required final stage. SubagentStop is optional
-observational evidence, not another gate.
-Follow the global startup/authority contract and the selected execution mode.
-In delegated mode, Controller retains the full original goal, direction, scope and acceptance criteria,
-global facts and hard invariants, distilled child conclusions, contradictions and UNKNOWN,
-current candidate judgments, context selection and next routing. The child owns its
-delegated investigation, implementation and local verification working set. Delegate
-broad repository investigation, searches and call-site collection, log cleaning, tests,
-local analysis and implementation to the suitable fresh role. Delegation transfers that
-working set while retaining the Controller's rich global semantic state and reasoning.
-Controller-direct permits Controller execution with useful fresh auxiliary roles;
-single-agent permits ordinary execution without children. Adaptive permits direct
-Controller execution and delegation alike and adds the non-blocking `Advisories` line
-to status and result packets: a check failing twice on distinct trees, changes outside
-`write_surface` or beyond the size threshold, a judgment-only or contract-surface
-requirement, or heavy Controller tool output. When an advisory fires, prefer escalating
-to delegated with `task-mode`; advisories never block. Isolation and readonly
-boundaries hold in every mode. Damaged management does not transfer child duties
-to Controller; diagnose the management failure and keep assurance UNKNOWN.
+For a new top-level dispatch select `next_dispatch.work`. The adapter resolves the
+corresponding role and profile. The Controller makes the semantic choice.
 
-Choose the minimum necessary fresh role for the Workstream's work shape:
+| Work | Role | Deliverable and decision boundary | Default native model/effort |
+| --- | --- | --- | --- |
+| `screen` | `investigator` | Read-only batch screening by explicit rules. Return uncertain cases for judgment. | gpt-6-luna/high |
+| `facts` | `investigator` | Find missing facts and cite sources, or screen a batch by supplied rules. Read only. | gpt-6.2-sol/high |
+| `reason` | `reasoning-specialist` | Synthesize known facts into testable plans or challenge a proposed direction. Read only. | gpt-6.3-astra/high |
+| `implement` | `implementer` | Execute a settled design with known acceptance checks. Return unresolved creative or design choices. | gpt-6.2-sol/high |
+| `design` | `focused-implementer` | Create and iterate on the deliverable when design, layout, animation or coupled behavior needs judgment. | gpt-6.3-astra/high |
+| `verify` | `verifier` | Run specified readiness, synchronization and compatibility checks. Read only. | gpt-6.2-sol/high |
+| `review` | `reviewer` | Independently challenge a finished candidate against requirements and invariants. Read only. | gpt-6.3-astra/high |
+| `curate` | `curator` | Reconcile selected durable knowledge and INDEX entries from supplied evidence. | gpt-6.2-sol/high |
 
-| Role | Responsibility | Default native model/effort |
-| --- | --- | --- |
-| Investigator | Selected factual discovery, including nested Scanner work | gpt-6-luna/max |
-| Curator | Selected durable knowledge and INDEX reconciliation | gpt-6-luna/max |
-| Reasoning Specialist | Independent challenge to the decision basis | gpt-6.3-astra/high |
-| Implementer | Stable direction and deterministic convergence | gpt-6-luna/max |
-| Focused Implementer | Coupled invariants and sustained reasoning/implementation | gpt-6.3-astra/high |
-| Verifier | Optional read-only compatibility and readiness checks | gpt-6-luna/max |
-| Reviewer | Optional independent read-only candidate challenge | gpt-6.3-astra/high |
+Use `screen` only for an explicit rule applied to a read-only batch. Give the rule,
+inputs and handling of exceptions. Its cost preference ends with that dispatch. For
+example, screening sources for dates leaves a separate question about what the
+sources support. Use `facts` for cited findings, `reason` for research synthesis,
+planning, trade-offs or an independent challenge to assumptions, and `design` for
+creating or iterating on an animation. Controller weighs the recommendation.
+One assignment can own a coupled decision and its implementation. Assign `implement`
+only when the behavior is settled and the remaining choices are ordinary execution.
+Use `verify` for independent checks and `review` for independent challenge of a
+converged candidate. Both are optional. Curator owns only selected durable paths.
 
-Choose the working set before the model. Keep a continuing edit, test and repair
-loop with its executor while the decision still depends on that context. Use
-Focused for coupled changes from the start, including an apparently routine edit
-that needs design judgment. Keep deterministic work with Implementer. Give a
-fresh Investigator large independent cold reads, such as many logs or unfamiliar
-modules, when selected facts can replace the raw input. Include the question
-and decisive source pointers. Avoid a new handoff just to reread a warm prefix.
-Account for fresh input, cached input, output and repeated setup separately.
-Cache hits are never guaranteed and do not relax isolation or model constraints.
+For creative work, coupled decisions and substantive frontend work select `design`
+from the start. Delegate only to a fresh, isolated Focused Implementer with
+at least `gpt-6.3-astra` at `high` (or newer Astra at high or above). This includes new UI,
+layout, component architecture, responsive behavior, interaction, animation,
+creative SVG and visual design, even for a few files or little code. Genuinely trivial,
+fully specified text or color changes with no design or behavior choice are mechanical.
+Capacity pressure never lowers this minimum or bypasses Astra opt-in. If a frozen
+constraint prevents it, report the conflict instead of silently downgrading.
 
-When a design affects acceptance, select its exact section and derive a user
-action and observable result. Check the path from the user's actual entry point,
-including failure recovery where relevant. For instructions, try the documented
+Keep ordinary diagnosis, reversible repair and the smallest meaningful check with
+the active executor while the same goal, role and decision boundary hold. Send
+supplementary facts and corrections with `send_message` inside that handoff.
+Leave `next_dispatch` alone for these updates. A new deliverable, incompatible
+role or work after FINAL needs a fresh handoff if delegated.
+Retain evidence and decisions across the change. Give a fresh Investigator separable
+bulk discovery or independent cold reads with precise questions and source pointers.
+Reuse established findings. A fresh child may need to rebuild a warm prefix.
+Cache hits are never guaranteed.
+
+When a design affects acceptance, select its exact section and derive a user action
+and observable result. Check the user's actual entry point, main interaction, narrow
+layout and error recovery where relevant. For instructions, try the documented
 steps. Report conflicting or stale guidance and update the owning source within
 scope. Missing design docs alone require no new file, approval or blocking step.
 
-For every Thaliris auxiliary task, including preparation and discovery before the
-main Workstream, select an exact registered Thaliris `agent_type`. Generic native
-profiles such as `worker` or `explorer` remain ordinary native choices; they do not
-receive Thaliris role defaults. PreToolUse supplies omitted (`null` included)
-`model` and `reasoning_effort` values from this table for exact ordinary role
-profiles after applicable isolation, readonly, fence, Astra, task-control, role and
-execution-constraint guards. In an ACTIVE task, the existing managed freshness,
-owner, delegation and authority checks still precede routing and reservation. In
-NO_TASK or inactive state, routing only updates native spawn arguments; it creates
-no reservation or lifecycle binding. If only `reasoning_effort` is supplied, the
-route adds the role's default model. If only `model` is supplied, it preserves that
-model and Native configured/default effort. Explicit non-empty selections are
-preserved. Empty or non-string values are denied before a reservation. A task's
-explicit execution constraint or a necessary verification exception may select
-another supported value; native choice validation remains with Codex.
+### Apply authority and execution mode
 
-Generated role profiles remain model-free. Codex applies a configured role model
-after spawn arguments, so adding model fields to these profiles would override an
-explicit task selection. Default routing changes only native spawn arguments; it
-does not edit user profiles, Host configuration, or task state. Before routing an
-ordinary target, a read-only check resolves observed standalone TOML names and
-legacy config_file references in personal and project scopes. Fixed profile fields
-must agree with the selected/routed fields; model-free user edits are allowed.
-Unverifiable target definitions or conflicting same-name outcomes are denied as
-UNKNOWN without rewriting profiles; managed dispatch also remains unreserved.
-Model-only selection keeps the Native configured/default effort. This disk compatibility check cannot
-prove the running Host loaded those definitions. The frozen `luna-only`
-constraint is a policy, not frozen bytes: every ordinary role profile must resolve
-to a Luna-family model at high/xhigh/max effort, and it forbids per-spawn
-overrides. Model choice does not change role responsibilities or permissions. This
-path depends on the Host applying the hook's `updatedInput`. A trusted isolated
-Native run on `codex-cli 0.162.0-alpha.17.2` verified managed role contexts,
-nested binding, generic passthrough, and pre-reservation profile conflict refusal.
-Its readonly child contexts and lifecycle observations apply only to this temporary
-candidate. Production Hook and desktop Host activation remain `UNKNOWN`; installed
-Host profiles may also be historical.
-Investigator gathers broad facts, not architecture decisions. Reasoning Specialist
-independently challenges a decision basis when that could change direction.
-Scanner is a nested Investigator discovery working pattern. Executor is a category
-covering Implementer and Focused Implementer; profiles select execution facts for
-those same semantic roles. Stable direction and deterministic convergence use
-ordinary Implementer; coupled invariants requiring sustained reasoning use Focused
-Implementer. Choose one profile per Workstream, not a ladder or size threshold.
-Substantive frontend work uses a stronger minimum: select a fresh, isolated Focused
-Implementer with at least `gpt-6.3-astra` at `high`. This includes new UI or layout,
-component architecture, responsive behavior, interaction, animation, creative SVG
-work and nontrivial visual design, even when only a few files or little code change.
-Only genuinely trivial, fully specified text/color edits or equivalent mechanical
-edits, all of which require no design or behavior decisions, may use a light profile.
-Route by the described work and decisions, not keyword, file-count or code-length
-heuristics. The minimum requires current-task Astra authorization. Preserve
-fresh isolation and selected execution constraints. If a frozen
-constraint prevents the stated minimum, report the conflict for a Controller/human
-decision instead of silently downgrading. Generated role profiles remain model-free.
-Capacity pressure may defer or resequence work; it never lowers this minimum, bypasses
-Astra opt-in or changes frozen constraints.
-Any Astra selection requires current-task user authorization before spawn, including
-when the Hook would supply Astra for an omitted model. Without authorization,
-explicitly select a permitted model that meets the task minimum or report the conflict. Static
-Astra medium/xhigh compatibility profiles retain their fixed bindings (`gpt-6.3-astra`);
-do not use them to bypass that authorization. Ordinary profiles allow native model/effort
-selection within the selected task constraints. Known children cannot choose any
-Astra-family model (`gpt-6-astra`, `gpt-6.2-astra` or a later release)
-for their own delegation. This restriction does not mechanically prove current-task
-human opt-in; preserve that decision in the selected handoff.
-The dedicated luna-only installation requires `execution_constraint: luna-only`
-in the authority contract; it retains semantic roles, restricts ordinary profiles
-to the Luna family, and forbids Astra. Children cannot alter the frozen constraint.
-An edit that leaves the policy refuses managed control until the installation
-satisfies it again; task-abandon, task-close and dependency disposal stay available.
+Controller may select Astra with an explicit user-set standing role/model preference
+applicable to this task or explicit approval for this task. Either supplies current-task
+Astra authorization, including when the Hook would supply Astra for an omitted model.
+Apply a standing personal instruction without asking for repetition each turn.
+Only the user sets this preference. Never infer it from an earlier batch, persistent
+mode, budget willingness, a role default, a profile, or a successful spawn.
+Respect specific task limits and frozen execution constraints. Without authorization
+choose a permitted model meeting the work's minimum or report the conflict.
+Static Astra medium/xhigh profiles also require authorization. Known children cannot
+choose any Astra-family model for their own delegation. Preserve the authorization
+basis and restrictions in the selected handoff. The Hook cannot prove human intent.
 
-Controller owns the full user requirements and global acceptance; children receive only
-selected local goals, acceptance, facts and source pointers. Carry opaque related requirement
-refs and handoff/workchain provenance without projecting global task history into children.
+In delegated mode the selected child owns its investigation, implementation and
+verification working set. Delegate broad searches, call-site collection, log analysis,
+local testing and execution within those boundaries. Controller keeps the full goal,
+global facts and invariants, candidate judgments, contradictions and UNKNOWNs. Use
+precise spot-checks for pending global decisions. Controller-direct permits local
+execution and auxiliary roles only. Single-agent forbids children. Adaptive permits
+local execution and every registered role. Its non-blocking `Advisories` cover repeated
+check failure on distinct trees, changes outside `write_surface` or beyond the size
+threshold, judgment-only or contract requirements and heavy Controller tool output.
+When an advisory fires, prefer escalating
+to delegated with `task-mode` under human authority. The advisories never block.
+Isolation and readonly boundaries hold in every mode. Damaged management does not
+transfer child duties to Controller. Diagnose it and keep assurance UNKNOWN.
+
+### Compare the remaining cost
+
+Role defaults are starting points. Honor explicit choices and filter for authority,
+capability, the design minimum and the user's acceptance criteria first. Where the
+user allows cost-based selection, choose the lowest expected total cost from here
+to the same quality of delivery.
+
+Compare eligible efforts too. When task limits allow, Astra at medium may
+match the quality of Sol at max in fewer tokens or rounds. The `design` minimum
+still applies. Low effort says nothing about the volume of uncached input.
+
+Estimate each model's own token use at the chosen effort. Sum uncached input,
+paid cache reads and generated output (including reasoning), each at its rate,
+across all expected tool rounds, handoffs, verification and rework. Include
+context rebuilt after a switch. Reuse warm context within the active handoff.
+A rough comparison suffices. Use the applicable rate card. The Standard credits
+in `docs/model-cost.html` are distinct from plan allowances and API prices.
+
+- For a settled edit with little uncached input, choose authorized Astra if
+  shorter reasoning or fewer tool rounds make it cheaper than Sol. Keep
+  `implement` and the ordinary Implementer. On the fresh native spawn pass
+  `{"model":"gpt-6.3-astra","reasoning_effort":"high"}` together as overrides.
+  Keep these fields out of `next_dispatch`.
+- For a large cold read with clear factual questions and similar expected
+  output and rounds, Sol can cost less. Use `facts` with its ordinary defaults.
+- Even with little uncached input, repeatedly reading a huge cached prefix
+  can outweigh Astra's output savings. Compare actual volumes as well as hit rates.
+
+### Spawn and verify the route
+
+Use the registered `thaliris-<role>` agent_type for every Thaliris assignment, including
+preparation and discovery. Keep fresh isolation with V2 `fork_turns="none"` or V1
+`fork_context=false`. Omit `model` and `reasoning_effort` to request the table defaults
+for ordinary profiles. Native Codex normally inherits omitted settings from the parent.
+Here PreToolUse supplies defaults through `updatedInput` before native execution.
+Use the returned `next_dispatch.expected_agent_type`. Its sibling `dispatch_hint`
+(model, reasoning_effort, source, boundary) describes the route before any native
+spawn overrides. Compare the resulting choice with actual native
+evidence when selection matters. Report discrepancies or UNKNOWN for missing proof.
+A hint, Hook output or disk configuration cannot establish activation.
+
+- Omitted or null fields use the defaults above. Effort alone keeps that effort and
+  fills the model. Model alone normally preserves native inherited/default effort.
+  For `design`, an allowed explicit Astra model without effort gets high. A lower
+  version, another family, insufficient effort, a fixed medium profile or `luna-only`
+  conflicts with `design`. Do not evade the minimum through role-only dispatch.
+- Explicit supported choices within the authorized constraints prevail. Empty or
+  non-string fields are refused before reservation. Native validation remains with
+  Codex. Generic profiles such as `worker` and `explorer` get no Thaliris defaults.
+- ACTIVE routing follows ownership, delegation, isolation, readonly, fence, Astra,
+  task-control and freshness guards. With NO_TASK or inactive state, role defaults
+  only update native spawn arguments and create no reservation or lifecycle binding.
+- Generated role profiles remain model-free for ordinary roles. Fixed compatibility
+  profiles retain their bindings. Native profile settings can override spawn arguments,
+  so the adapter checks personal and project standalone TOML and legacy config_file
+  references. Conflicting or unverifiable outcomes are refused as UNKNOWN before
+  reservation. Model-free user edits are allowed. Routing never rewrites profiles.
+- On a dedicated `luna-only` installation include `execution_constraint: luna-only`
+  in the authority contract. Every ordinary role must resolve to Luna at high/xhigh/max.
+  The frozen policy forbids Astra and per-spawn overrides. A violation blocks managed
+  control until restored. Abandonment, closure and dependency disposal stay available.
+
+A trusted isolated run on `codex-cli 0.162.0-alpha.17.2` verified managed role
+contexts, nested binding, generic passthrough and pre-reservation profile conflict
+refusal for that temporary candidate only. Production Hook and desktop Host activation
+remain UNKNOWN. Model choice never changes role permissions.
+
+### Retain evidence and judge the candidate
+
+Read the selected facts, checks and claims against the original user criteria.
+Repair unmet criteria or obtain missing decision-changing evidence within scope.
+Escalate a blocker with the exact rule or error, evidence and required decision.
+Native Completed, SubagentStop and a green check cannot decide product acceptance.
+No fresh child or closing handoff is required.
+
+Carry opaque requirement refs and handoff/workchain provenance without projecting
+global task history into children.
 Attribute facts by source: Controller-local observations, imported child history and
 independent review remain distinct; provenance does not change execution mode or permissions.
 Use only the exact Controller-local fact surface provided by the current runner; do not
@@ -506,7 +520,7 @@ for every compiled requirement with `task-check --role controller --base-revisio
 '{"id":"C1","requirement_refs":["R1"],"command":["python","-m","pytest","tests/test_x.py"],"cwd":".","timeout_s":600,"files":["tests/test_x.py"]}'`
 or a batch `{"checks":[...]}`. `command` is an argv list that Core runs without a shell;
 `files` are the check's own files, whose content is pinned at declaration. Name the check
-ids in the handoff. Executors, and the Controller for its own work, run `task-verify --check C1`
+IDs in the handoff. Executors, and the Controller for its own work, run `task-verify --check C1`
 using the bound Hook identity. The explicit form `task-verify --role
 ROLE --check C1` also works. Core executes the declared command and records the result against
 the current tree. A result stays green only while the tree, the command and the check files are
@@ -514,8 +528,7 @@ unchanged. A `satisfied` judgment on a requirement with a declared check, or on 
 requirement with none, and `task-close` on a task with declared checks are refused as
 `VERIFICATION_WITHHELD` until those checks are green. `--override-reason '<why>'` on
 `task-judge` or `task-close` lifts the refusal and is recorded with the checks it overrode.
-A green check grants nothing: the requirement judgment remains yours. A changed check file
-becomes an open mechanical observation; restore it or accept the content with
+A changed check file becomes an open mechanical observation. Restore it or accept it with
 `task-check --supersede`. `task-close` returns every judgment-only and partial requirement
 with its latest judgment as `surfaced`: that list is the judgment no check decided.
 A child's FINAL ends with a `thaliris-claims` block, which the adapter ingests when the
@@ -524,7 +537,7 @@ counted per requirement. The `Claims` line names handoffs that returned no reada
 read those reports directly. Typed claims index a report and never replace reading it.
 
 After compaction, read the Fulfillment Index first for named one-time edits and then
-continue the separate ACTIVE goal. Carry exact request and case refs on writing handoffs.
+reassess the separate ACTIVE goal and next deliverable. Carry exact request and case refs on writing handoffs.
 Ordinary Hook results carry changed evidence grouped by observation. Retrieve older evidence
 with `task-status --view full` or `task-get`. For an Inbox receipt, a capacity continuation or
 an evidenced reopening, retrieve `controller-instructions --section task-recovery`.
@@ -603,14 +616,15 @@ The adapter fills candidate, handoff and requirement refs from the selected asso
 conflicting explicit fields are rejected. For new work, before the owning Controller's
 top-level managed spawn use the existing `task-evidence-register` revision CAS to select
 the next dispatch. It may register requirement refs in the same operation:
-`{"requirements":[{"id":"R1","workchain_ref":"opaque-ref"}],"next_dispatch":{"role":"investigator","candidate":"C1","requirement_refs":["R1"]}}`.
+`{"requirements":[{"id":"R1","workchain_ref":"opaque-ref"}],"next_dispatch":{"work":"facts","candidate":"C1","requirement_refs":["R1"]}}`.
 Use the installed pinned runner with explicit `--root REPO --task-id ID
 task-evidence-register --role controller --base-revision N --input FILE`.
 Hook supplies the existing Controller session association mechanically; persistent task
-authority remains required. The optional
-`next_dispatch` selects exact semantic role and native profile, logical candidate,
-opaque requirement refs and optional Curator `durable_paths`; it does not select model
-or effort. In single-agent mode omit `next_dispatch`. In controller-direct mode
+authority remains required. Prefer `next_dispatch.work` with a logical candidate,
+opaque requirement refs and optional Curator `durable_paths`. A legacy `role` alone
+still selects its ordinary defaults. If both are present they must agree. Conflicting
+roles or profiles are rejected. Do not put model or effort in this selection.
+In single-agent mode omit `next_dispatch`. In controller-direct mode
 implement locally and select only auxiliary roles. If the mode excludes a role,
 registration saves nothing, including any bundled requirements or cancellation.
 Omit `expected_agent_type` for the semantic role's registered default native
@@ -706,29 +720,31 @@ Dispose the exact handoff with the current task revision and lifecycle digest to
 request cancellation. Treat cancellation and process termination as separate
 observations. A repeat uses a new reservation.
 
-Provide a decision-complete handoff: selected local goal and acceptance, confirmed facts,
+### Select the local outcome
+
+Give each child the outcome and room to choose its method. Include the selected
+local goal and acceptance, confirmed facts,
 hard invariants and decided boundaries, authoritative source/derived relationships,
 affected surfaces, usable verification entry, and decision-changing unknowns.
 Include current source locations and covered/uncovered scope from selected discovery.
-Resolve ambiguity from the human request and confirmed facts before handoff; bound
-the specific discrepancy or transformation in cleanup, migration or synchronization.
-Decisions, invariants and acceptance bind; recommendations are non-binding. Methods
-belong to the executor. Reuse established inventory and reopen only decision-critical
-originals; a new Scanner covers a genuinely uncovered evidence gap.
+Pass the registered candidate and exact selected `requirement_refs` to the child,
+along with any relevant declared check IDs. Name the managed `--root` explicitly when
+the child works elsewhere. This example uses the optional readable marker.
 
-A direct Controller read is a precise source spot-check for a pending immediate
-decision. It does not replace delegated investigation. After complete dispatch, reading,
-searching, testing, diff review, runtime probing and implementation analysis within that
-delegated Workstream are the child's work, even when useful to global acceptance.
-They are not independent global decision work. Finish genuinely independent global
-decision work first; when none remains and the necessary child is unfinished, wait
-normally for its decision-changing native event. Do not invent busywork to delay waiting.
-After the result, integrate its distilled conclusions with retained global facts and
-acceptance; reopen a precise original only when a pending immediate decision needs it.
-For example, two independent source-region questions go to fresh investigators with
-selected source pointers. Once dispatched, retain the global acceptance question and
-wait for the needed results; do not repeat their searches or tests. A specific disputed
-source fact in a returned conclusion can justify a targeted post-result spot-check.
+```text
+thaliris-evidence: {"candidate":"csv-v2","requirement_refs":["empty-rows"]}
+Managed --root /work/project. Work in /work/project/parser.
+Fix dropped blank rows in reader.py without changing quoting. Empty rows must
+survive a round trip. Run declared check csv-roundtrip and flag format ambiguities.
+```
+
+Distinguish binding decisions from open questions and optional recommendations.
+Name the evidence that would change the decision. Keep raw history and unrelated
+context out. Reuse established inventory and reopen decision-critical sources.
+
+In delegated mode, keep global decisions and precise spot-checks with Controller.
+Leave local reading, testing, diagnosis and repair to the executor. Finish independent
+work before waiting. A disputed fact in the result can justify a targeted source check.
 
 Use a stable narrative base language and preserve precision-bearing original terms,
 quotations, distinctions and user formulations when translation would materially
@@ -751,35 +767,26 @@ require separate Host maintenance authority under the global contract.
 
 ## Workstream endpoints and review
 
-Controller routes Workstreams; executors close local loops inside them. Semantic dependency,
-decision coupling and independent closure define their boundaries. Ordinary Implementer
-may finish assigned deterministic execution and Git closure in the same Workstream.
-Focused Implementer returns at semantic convergence: core solution/invariants hold,
-direction-changing unknowns are resolved, focused evidence supports core semantics,
-and remaining work cannot materially change causal model, architecture, contract,
-scope, acceptance or direction. A test PASS alone is insufficient. Remaining ordinary
-regression, lint/build, sync, deterministic defects, project/package install-smoke checks and Git closure then
-go to a fresh ordinary Implementer when assigned; shared guidance cannot extend the
-Focused endpoint. FINAL ends a child session; any further work uses a fresh handoff.
-Evidence changing a decided boundary or requiring an unverified external capability
-returns to Controller; ordinary local defects stay within the accepted assignment.
+Keep the edit, test and repair loop together while it informs the same decision.
+An Implementer may finish settled work through assigned Git closure. A Focused
+Implementer reaches semantic convergence when evidence supports core behavior and
+invariants and remaining work cannot change direction, architecture, contract,
+scope or acceptance. A test PASS alone is insufficient. If production behavior and
+historical fixtures disagree about authority, seek decisive evidence or return
+the open decision to Controller. A verified core need not wait for unrelated checks.
 
-Classify remaining work as independently deterministic only when the accepted
-contract uniquely determines the behavior to preserve. Compatibility authority
-ambiguity remains semantic: when production behavior and historical fixtures leave
-authority undecided, Focused must supply representative evidence or return the
-dependency to Controller; this does not mandate full regression. Controller may
-reroute the same semantic closure to a fresh ordinary session when explicit inputs
-and independent acceptance suffice and accumulated debugging state adds no benefit.
-Carry distilled invariants, exact candidate, green evidence, provenance, remaining
-acceptance and blockers, not raw history. FINAL still ends the prior child session.
+Reassess any remaining deliverable. Deterministic changes can go to Implementer
+when the accepted contract uniquely determines behavior. Independent validation may
+call for Verifier. Neither is a required successor. Carry selected decisions, current
+candidate, evidence, provenance and remaining gaps. FINAL ends a child session.
 
 Select a fresh independent non-writing Reviewer only after candidate convergence
 when semantic challenge adds value. It checks original acceptance, invariants and
 cross-boundary behavior. Counterevidence is a finding; insufficient evidence remains
 unverified. READY requires supported critical closure, not absence of blockers.
-Bounded defects with design unchanged go to fresh ordinary correction; changes to
-architecture, contract, invariant, scope, acceptance or decision basis reopen Controller.
+Route bounded defects by the remaining decisions. Keep same-scope repairs with
+the active executor. Changes to architecture, contract, invariant, scope, acceptance
+or decision basis return to Controller.
 Before opportunistic work, account for every explicit user goal as addressed,
 explicitly deferred, or blocked by a decision-changing dependency.
 
@@ -936,7 +943,7 @@ the child's work.
 
 ## Product completion, native completion and mechanical closure
 
-For GPT-6, GPT-6.1, GPT-6.2 and GPT-6.3 alike, ordinary local diagnosis, reversible repair and
+Ordinary local diagnosis, reversible repair and
 rerunning the smallest meaningful check are authorized within the selected role and scope.
 Use the evidence to fix in-scope failures and keep working while acceptance is unmet
 and a permitted step can advance it. Use canonical sources and their sync path.
@@ -978,11 +985,22 @@ status is UNKNOWN. A decision-changing unknown returns the decision to Controlle
 and does not trigger another wait or repeated recovery of the old task. Mechanical
 terminal status is not a result-delivery gate.
 
-Finish independent work first. For a needed unfinished direct child, use one supported long native wait; never poll or sleep. Check exact status once after wake-only delivery; consume proved completion once, keeping absent proof UNKNOWN. Reassess timeouts. Observe owned processes with their tools; use the pinned runner's execution-wait --tool-source helper to observe owned long shell commands.
+Finish independent work first. Use one long native wait for a needed unfinished direct child. Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof.
 
 ### Extended native waiting and execution observation
 
-First continue independent work that should take priority before waiting. After dispatch, finish genuinely independent work that can change the next decision; monitoring, rereading, repeated searching or patrolling the same delegated Workstream is not independent work. When none remains and a necessary direct child is unfinished, wait for a decision-changing native event instead of continuing that patrol. Only call wait_agent for an unfinished direct child whose result is necessary, with no other higher-priority work. This policy applies at every authorized delegation layer, including Implementer or Reviewer waiting for an Investigator Scanner; observe only your direct dependencies. First confirm the current Host's meaningful-event early return, user interruption, child notifications and actual tool maximum; unconfirmed capabilities remain UNKNOWN. With confirmed meaningful-event early return and user interruption and no interim decision, default to the supported 60-minute window (timeout_ms=3600000); completion can wake the parent early. Windows are not execution deadlines. If stage checks are necessary or early return is unreliable, recommend 60 seconds for very short tasks, 10–60 minutes for ordinary tasks, and about 30 minutes for longer-task stage checks. Actual tool limits, explicit applicable higher-level limits and exceptions take precedence; neither fixed 60 seconds nor fixed 60 minutes fits every task. Historical averages must not force early wakes. Wait for decision-changing native events across parallel direct dependencies, without per-child polling loops. Distinguish native completion, ordinary messages, timeout, exceptions and UNKNOWN: messages and timeouts do not prove completion; exceptions do not fabricate terminal evidence. A wake-only result needs one available exact native status check; use valid completion once without repeated confirmation. After timeout, reassess the necessary direct dependency and available independent work before any further wait; do not repeat useless waits indefinitely. Do not substitute sleep, high-frequency queries, heartbeat services or status-only model wakeups. Do not poll a finished child or create repeated status-only reasoning turns solely to observe unchanged state when native waiting is available. Tests, builds, CI and external processes belong to their direct executor: use the corresponding tool's actual waiting capability, not wait_agent parameters.
+Use `wait_agent` across necessary direct dependencies at any authorized layer.
+Rechecking delegated work is not independent work. Confirm actual tool limits,
+child notifications, meaningful-event return and user interruption support.
+With early wake and no interim decision, prefer the supported long window
+(`timeout_ms=3600000` where available). Use a shorter window when needed for
+an actual decision or unreliable wake. Tool limits and explicit higher instructions
+take precedence. A wait window is not a deadline.
+
+Messages, exceptions and timeouts do not prove completion. For a wake-only result
+check exact native status once and use valid completion once. After timeout, reassess
+the dependency and available independent work. Avoid repeated uninformative waits.
+Executors observe their own tests, builds, CI and external processes with their tools.
 
 For your own expected-long, finite, noninteractive command or CI observation, invoke `<installed pinned runner> execution-wait --tool-source`. This command supplies the packaged tool helper and exact usage; keep observation in one functions.exec call. Short, interactive, unsupported or unowned operations use their native tool; missing capability must not block authorized work. A running outer cell is a Host boundary: continue only its exact cell with functions.wait, requesting a supported long yield when no decision is pending. Do not relaunch its command or equate progress, timeout or tool termination with completion. Runtime interruption and automatic recovery remain UNKNOWN without direct evidence.
 

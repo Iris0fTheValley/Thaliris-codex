@@ -214,7 +214,8 @@ def _native_lifecycle_client(codex_home: Path) -> CodexAppServer:
 
 
 def native_spawn_identity(codex_home: Path, payload: dict[str, Any], task_name: str,
-                          *, routing_observation: dict[str, Any] | None = None) -> str | None:
+                          *, routing_observation: dict[str, Any] | None = None,
+                          expected_route: dict[str, str | None] | None = None) -> str | None:
     """Read the official call-to-child edge, without names as identity proof.
 
     A subAgentActivity started item's id is the native spawn call id. Its
@@ -286,6 +287,8 @@ def native_spawn_identity(codex_home: Path, payload: dict[str, Any], task_name: 
                 expected_model = fixed[0] or selected.get("model") or defaults[0]
                 expected_effort = fixed[1] or selected.get("reasoning_effort") or (
                     defaults[1] if selected.get("model") is None else None)
+                if expected_route is not None:
+                    expected_model, expected_effort = expected_route["model"], expected_route["reasoning_effort"]
                 for field, expected in (("model", expected_model), ("reasoningEffort", expected_effort)):
                     actual = item.get(field)
                     status = ("UNKNOWN" if actual is None else "INVALID"

@@ -373,6 +373,7 @@ _KNOWN_GENERATED_MANAGED_INSTRUCTION_HASHES = frozenset({
     # Exact generated span at immutable pre-update revision
     # 3094c0a69a620780558b535cf6aaf0f91ea66b62.
     "febde2dd8181652986a05d27ff9763a57e9cbc21b7916d84616802cdc9c40e9f",
+    "af0649f69f8b80c8e08cdcdbbb1aa4ea09955d450a6532e84a28786cef17013b",  # ad0432a:AGENTS.md, blob 16762456
 })
 # Immutable 6396e138 source witnesses and renders are retained under
 # tests/fixtures/prompt-contract-before. Matching edits and cross-role copies
@@ -746,6 +747,43 @@ for _profile_name, _profile_hash in {
 _KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES |= frozenset({"83d4c033e5340cb6000d5fd3a52a1e9d5f5862be7010c4c8fe39932093615238"})
 
 
+# Exact renderer outputs at ad0432ab61e86e8cc18377553df55f3a7a5be014.
+# The receipt-less fallback must distinguish ordinary profiles from Luna-only
+# installs. Both modes shared the same four fixed Astra variants.
+_ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES = {
+    "default": {
+        "thaliris-investigator.toml": "413f917e7359e77a8157cbbebd75ca9edf24c981ad6ad1a203b79de68e5f7ad0",
+        "thaliris-curator.toml": "c585b1434d7b595232f179160f52955c06426cacd8ec388c76a722d5ac3db125",
+        "thaliris-reasoning-specialist.toml": "874287e02fb9bc40a89bc7219f31660ffaeba67ffc0b7d0cc39238b0d975ab66",
+        "thaliris-implementer.toml": "5bb4689dbe1036dff5e053d8935e37beca137978b1d2d247999fe437d85e9df9",
+        "thaliris-focused-implementer.toml": "f3d950efcbec1bd644d71486ed8b0134622d65fb201d370a32765f3176056100",
+        "thaliris-verifier.toml": "44d927db6dedca3774f4925879aa3d2e769b15ac519cbf3ad9e390f2cf5fac87",
+        "thaliris-reviewer.toml": "796c77d124909b574817d60ceb9dc36a008077506e69bc9bf776d3b3b60882e2",
+        "thaliris-reasoning-specialist-astra-medium.toml": "02644a3e719f6c0fed995bd5afa01a7d4fd0fda78eec1fe4b83de833cf8b10cc",
+        "thaliris-reasoning-specialist-xhigh.toml": "e12795a1cca4ffc5f564b2d699645b0676472c9bf88ffe2ba36670e6b8984199",
+        "thaliris-focused-implementer-astra-medium.toml": "836e2e72091c0845841cb7fe2e74a5106eb0d0f361a8453fae3c9b296f7caa01",
+        "thaliris-focused-implementer-xhigh.toml": "f120bc2555843c49e2b410086eda724700fbd99d36af91fd8d8939ec8be202f3"
+    },
+    "luna-only": {
+        "thaliris-investigator.toml": "d02eeee63292b77d78962c737cdadbff48f3a8e668f22c2d5e0ffbcae0d42fb0",
+        "thaliris-curator.toml": "960b5347a2cded3e91f571615c922c252274a1c1649311a1bf05e7edc15132c1",
+        "thaliris-reasoning-specialist.toml": "340901842b08e8e787e8a56f1630861ec5047ef3d6ba87825a2edfb2eca6d08e",
+        "thaliris-implementer.toml": "9c483d1c655d31b5192303e77488837ae1b516b2e3754248f926d8ce9d1555a5",
+        "thaliris-focused-implementer.toml": "80596fef61829154ad7339c30d41a23804a5f7cef800ff91d2db556b5ba28c27",
+        "thaliris-verifier.toml": "b8489d5a4bd76c0ab1558a3a647aea1b5212cb1204888451ee660ad767212f95",
+        "thaliris-reviewer.toml": "f99142b796ba850e0f6e7dc377fa5fd1c55fe3ff83bcd180396fd93b54a54f23",
+        "thaliris-reasoning-specialist-astra-medium.toml": "02644a3e719f6c0fed995bd5afa01a7d4fd0fda78eec1fe4b83de833cf8b10cc",
+        "thaliris-reasoning-specialist-xhigh.toml": "e12795a1cca4ffc5f564b2d699645b0676472c9bf88ffe2ba36670e6b8984199",
+        "thaliris-focused-implementer-astra-medium.toml": "836e2e72091c0845841cb7fe2e74a5106eb0d0f361a8453fae3c9b296f7caa01",
+        "thaliris-focused-implementer-xhigh.toml": "f120bc2555843c49e2b410086eda724700fbd99d36af91fd8d8939ec8be202f3"
+    }
+}
+for _profile_set in _ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES.values():
+    for _profile_name, _profile_hash in _profile_set.items():
+        _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
+_KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"c9a01c80c528a726bfc3d7fe61bfa2f88adf4afc1dc2577fef9e98e9e3daca34"})
+
+
 def _toml_multiline_basic_string(value: str) -> str:
     """Serialize an exact, readable TOML multiline basic string."""
     escaped: list[str] = []
@@ -778,9 +816,12 @@ def _agent_profile(name: str, role: str, model: str | None, effort: str | None) 
     if spec is None or binding is None or not binding.generated_profile:
         raise ValueError(f"unknown generated role: {role}")
     instructions = roles.profile_instructions(role, name)
+    description = spec.purpose or f"Thaliris {role} execution role"
+    if name in (binding.astra_medium_native_profile, binding.exceptional_native_profile):
+        description = f"Controller only. Fixed Astra {effort}. {description}"
     return (
         f'name = "{name}"\n'
-        f'description = "Thaliris {role} execution role"\n'
+        f'description = {json.dumps(description, ensure_ascii=False)}\n'
         + (f'model = "{model}"\n' if model is not None else "")
         + (f'model_reasoning_effort = "{effort}"\n' if effort is not None else "")
         + "developer_instructions = " + _toml_multiline_basic_string(instructions) + "\n"
@@ -1028,8 +1069,7 @@ def _installed_execution_constraint() -> str | None:
     # installation. Model names alone cannot prove that installation's policy.
     # Use filename-bound immutable default witnesses to avoid inventing a
     # partial frozen constraint after ordinary profiles begin inheriting.
-    historical_defaults = _ROLE_MODEL_PREDECESSOR_PROFILE_HASHES["default"]
-    historical_luna = _ROLE_MODEL_PREDECESSOR_PROFILE_HASHES["luna-only"]
+    predecessors = (_ROLE_MODEL_PREDECESSOR_PROFILE_HASHES, _ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES)
     observed_luna_profiles = 0
     complete_luna_install = True
     for name in profiles:
@@ -1037,10 +1077,10 @@ def _installed_execution_constraint() -> str | None:
             raw = (agents / name).read_bytes()
             current = _agent_profile_state(raw, name, "luna-only") == "current"
             digest = hashlib.sha256(raw).hexdigest()
-            known_luna = current or digest == historical_luna.get(name)
+            known_luna = current or any(digest == prior["luna-only"].get(name) for prior in predecessors)
             proven_default = (
                 raw == _agent_profile(name[:-5], defaults[name][2], *defaults[name][:2])
-                or digest == historical_defaults.get(name)
+                or any(digest == prior["default"].get(name) for prior in predecessors)
             )
         except OSError:
             current = False
@@ -1348,7 +1388,7 @@ def _native_profile_facts() -> str:
 
 
 def render_managed() -> str:
-    """Render marker-owned instructions from the current role registry."""
+    """Render the shared project entry between its ownership markers."""
     return _render_managed()
 
 
@@ -1370,35 +1410,18 @@ def _render_managed() -> str:
     return f"""{MANAGED_START}
 ## Thaliris shared boundaries
 
-The owning Controller is the Thaliris task owner; native execution
-observations never decide semantic acceptance. Authority is persistent Controller-asserted
-intent, not universal Host owner authentication. Children cannot establish, expand,
-rewrite or reactivate it, alter frozen constraints or mutate Controller/security state.
-Isolation and readonly boundaries hold in every mode; damaged management grants no
-additional authority. Effective live Host maintenance needs separate human authority.
-Changed disk files do not prove native activation. Preserve unknown user-owned bytes.
+The owning Controller follows bootstrap guidance and owns the goal, routing and
+acceptance. Authority comes from persistent Controller-asserted human intent.
+Children cannot change authority, frozen constraints or Controller/security state.
+Preserve isolation, readonly limits and unknown user bytes in every mode.
+Live Host maintenance needs separate human approval. Disk edits prove no activation.
 
-Controller owns the full goal, global facts and invariants, acceptance and routing.
-The child owns its selected local assignment and investigation, implementation and
-verification working set. Legal tool capability does not transfer cognitive ownership.
-The adapter/lifecycle binds mechanical identity, provenance, task, role, handoff and
-workchain; children do not reconstruct global state or choose what follows their result.
+Children use their native role and immediate parent's selected handoff in fresh
+context. Own local methods, repair and verification. Return evidence and unknowns
+that could change the decision. Native completion alone cannot establish acceptance.
 
-Assigned children use current-role native instructions and their authorized parent's
-selected spawn handoff without parent conversation history; unselected material stays
-outside the Workstream. Parent means the immediate delegator, not necessarily the
-owning Controller. Methods and ordinary local repair belong to the assigned executor.
-Return decision-changing unknowns to Controller. Rules are retrievable on demand
-within authority; contextual selection is not secrecy.
-
-The owning Controller uses resident guidance delivered by normal bootstrap for
-startup/admission, routing, handoff, waiting, endpoints and product acceptance.
-[Controller instructions](https://github.com/Iris0fTheValley/Thaliris-codex/blob/main/docs/thaliris-controller.md)
-are the canonical full reference; the installed pinned runner's `controller-instructions`
-lists retrieval paths. Rules remain retrievable within existing authority.
-Role responsibilities are in native profiles and
-[role docs](docs/thaliris-role-packs.md); mechanical details are in
-[Codex protocol](https://github.com/Iris0fTheValley/Thaliris-codex/blob/main/adapter/codex/README.md).
+For details use the installed pinned runner's `controller-instructions --section <name>`
+and [role docs](docs/thaliris-role-packs.md).
 {MANAGED_END}
 """
 
@@ -1882,7 +1905,7 @@ def _write_runtime_audit(home: Path, previous: bytes, old_executable: Path) -> P
 
 def _global_agents_block(executable: Path | None = None, executable_sha256: str | None = None,
                          codex_home: Path | None = None) -> bytes:
-    """Cross-role boundaries, shared working principles and one-shot startup entry."""
+    """Shared boundaries and a compact startup and routing reminder for the owner."""
     from . import controller_instructions
     if (executable is None) != (executable_sha256 is None):
         raise ValueError("global instruction executable and SHA-256 must be paired")
@@ -1891,75 +1914,54 @@ def _global_agents_block(executable: Path | None = None, executable_sha256: str 
     return f"""<!-- thaliris:global:begin -->
 ## Thaliris shared entry
 
-Use the installed pinned runner for managed commands; do not substitute unknown
-runtime code. Authority comes from persistent Controller-asserted human intent,
-not session/PID/environment, missing actor fields or universal Host authentication.
-Known child, readonly, abandoned and fenced actors cannot establish, expand, rewrite
-or reactivate it. Goal, scope, acceptance, mode, unfencing and security-baseline
-changes require an actual superior human decision. Isolation and readonly boundaries
-hold in every mode. Live Host maintenance requires separate explicit authority;
-changed disk files do not prove native activation. Preserve unknown user-owned bytes.
+Use only the installed pinned runner for managed commands.
+Authority rests on persistent Controller-asserted human intent. Runtime identity
+and missing actor fields grant nothing. Child, readonly, abandoned or fenced
+actors cannot create, change or restore authority. Only a superior human may
+change goal, scope, acceptance, mode or security baseline, or lift a fence.
+Isolation and readonly always hold. Live Host maintenance needs separate explicit
+approval. Source sync cannot update Host or live security anchors. Disk changes
+cannot prove activation.
 
-For substantive file-changing project work, including README-only changes,
-configuration changes and new project creation, unless the human opts out, the
-owning Controller initiates the normal Thaliris bootstrap once by running
-`{route} --root <repo> codex-bootstrap` directly. It places status
-diagnostics before the resident guidance. Read the whole BEGIN/END frame in
-`controller_guidance`. For `INCLUDED_INCOMPLETE`, read each slice and follow
-`controller_guidance_next_command`, then each `next_command` in order.
-Recover clipped, filtered or changed output even if END remains visible with
-`{route} controller-instructions --resident`. For smaller slices use
-`{route} controller-instructions --resident --offset 0 --limit 1024`.
-Only a complete copy in the same active context allows
-`--controller-guidance-sha256 <digest>` on another workspace bootstrap to suppress
-duplicate text. Omit the digest in a new session, a fresh child or after truncation.
-Follow the complete guidance and the project entry.
-Use `{route} --root <repo> controller-instructions`
-only for a missing-context index or exceptional recovery/Host maintenance;
-`controller-instructions --section <name>` retrieves the exact procedure.
-Chatting and read-only work need no project bootstrap.
+Managed children follow their role and selected handoff. Only the owning
+Controller may bootstrap, start or abandon tasks.
 
-An explicit existing project directory without Git metadata supports bootstrap and
-managed task admission. Bootstrap never runs git init. Create Git metadata only
-when repository creation is within the user's requested scope, independently of
-bootstrap. Native cwd, managed project root and Git worktree root are distinct;
-missing Git capabilities do not revoke task authority or lifecycle.
+### Owning Controller only
 
-Managed children follow their selected handoff and role instructions; they do not
-initiate project bootstrap or task admission, and they do not bootstrap, task-start
-or task-abandon the owning Controller's ACTIVE task. Rules remain retrievable on demand within
-authority. Source synchronization never changes a live task's security anchor or
-installs into Host.
+Unless the user opts out, run `{route} --root <repo> codex-bootstrap`
+directly once for substantive file changes, including README, config and new
+projects. Skip for chat and read-only work. Existing directories support the
+full task lifecycle without Git. Distinguish cwd, project and Git roots.
+Bootstrap never runs git init. Create repositories only within scope.
 
-### Thaliris shared working principles
+Follow the project entry and full `controller_guidance` BEGIN/END frame.
+For `INCLUDED_INCOMPLETE`, follow `controller_guidance_next_command` then each
+`next_command`. Recover clipped, filtered or changed output even with END via
+`controller-instructions --resident` or `controller-instructions --resident --offset 0 --limit 1024`.
+Reuse `--controller-guidance-sha256 <digest>` across roots only with a complete
+copy in this active context. Reserve `--root <repo> controller-instructions`
+for missing context, recovery or Host maintenance.
 
-Role-specific instructions and selected handoffs remain authoritative. These shared
-principles grant no role, task-admission, security-maintenance or Host authority.
+At each permitted dispatch, including after compaction or in persistent mode,
+match role and model to the deliverable and open decisions within frozen
+constraints. Use `thaliris-*` role descriptions (`--section routing` for details).
+Generic agents cannot substitute. For read-only work outside a managed task,
+choose the native role directly without bootstrap or `next_dispatch`.
 
-- Continue necessary independent work before waiting. Prefer meaningful native
-  notifications over repeated status polling. Use available completion evidence
-  without repeated confirmation; messages, timeouts and exceptions do not prove
-  completion. Preserve UNKNOWN when evidence is unavailable.
-- Assign one observation owner to each operation: observe your own tests, builds,
-  processes and CI using their tools. Avoid unchanged-state wakeups and routine
-  agent heartbeats; communicate substantive findings, blockers and final results.
-  User-requested progress reporting remains allowed.
-- Keep working sets private and transfer selected facts, source pointers, unknowns,
-  contradictions and verification. Reuse established discovery; reopen originals
-  when a decision requires them. Do not repeat already covered inventories.
-- Preserve the objective, scope, constraints and acceptance. Resolve in-scope
-  defects; report unrelated anomalies without expanding the modification boundary.
-  Start with the smallest meaningful checks and broaden for concrete risks. A
-  passing check alone does not establish product acceptance. Do not use fixed
-  time, token, call, retry or file thresholds as substitutes for semantic completion.
-- Coordinate overlapping writes or isolate them. ACTIVE alone is not a write
-  conflict. Preserve unknown/user-owned bytes; render derived outputs through
-  canonical sources. Historical ownership needs independent historical evidence.
-- Use a stable primary language and retain precision-bearing original terms.
-  Durable knowledge and INDEX changes belong to the explicitly assigned role;
-  do not add routine memory-management workflows. Synchronize affected repository
-  instruction surfaces within their ownership boundaries; source edits do not
-  authorize installed Host or protected global instruction changes.
+Managed tasks prefer `next_dispatch.work` (`role` supported). Use `screen` only
+for fixed-rule read-only batches. Its model and effort do not carry over.
+`facts` gathers evidence, `reason` synthesizes, plans or challenges direction,
+`implement` executes settled changes, `design` owns creative work, animation or
+coupled decisions, `verify` checks compatibility, `review` challenges a finished
+candidate and `curate` maintains durable knowledge.
+
+### Shared work
+
+Verify outcomes beyond checks or quotas. Repair within scope. Keep working sets
+private and share selected evidence, gaps and conflicts. Coordinate writes,
+preserve unknown and user-owned bytes, and prove historical ownership independently.
+Sync instructions and outputs from canonical sources. Change durable knowledge
+or INDEX only when assigned.
 
 <!-- thaliris:global:end -->
 """.encode("utf-8")
@@ -2611,7 +2613,7 @@ def _check_independent_append_revision(root: Path, task: dict, ledger: dict, bas
 def task_evidence_register(root: Path, role: str, base_revision: int, input_file: str,
                            controller_session_id_hash: str | None = None) -> dict:
     """Extend ordinary registration with one Controller-selected next dispatch."""
-    from . import task_authority
+    from . import dispatch, task_authority
     actor = controller_actor(role)
     payload = core._read_input(input_file)
     if set(payload) - {"requirements", "handoffs", "next_dispatch", "cancel_next_dispatch"}:
@@ -2621,19 +2623,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             or not isinstance(cancel["reason"], str) or not cancel["reason"].strip() or len(cancel["reason"]) > 4096):
         raise ValueError("cancel_next_dispatch requires exactly one nonempty reason")
     payload = {key: value for key, value in payload.items() if key != "cancel_next_dispatch"}
-    selection = payload.get("next_dispatch")
-    if isinstance(selection, dict) and "expected_agent_type" not in selection and isinstance(selection.get("role"), str):
-        binding = roles.get_codex_binding(selection["role"])
-        if binding is not None and binding.native_profile is not None:
-            selection = {**selection, "expected_agent_type": binding.native_profile}
-    if "next_dispatch" in payload and (not isinstance(selection, dict)
-            or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "fulfillment"}
-            or not {"role", "expected_agent_type", "candidate", "requirement_refs"} <= set(selection)
-            or not isinstance(selection["expected_agent_type"], str)
-            or not isinstance(selection["role"], str)
-            or lifecycle._native_agent_roles().get(selection["expected_agent_type"]) != selection["role"]
-            or not roles.delegation_allowed("controller", selection["role"])):
-        raise ValueError("invalid next dispatch evidence selection")
+    selection = dispatch.resolve(payload["next_dispatch"]) if "next_dispatch" in payload else None
     if selection is not None and "fulfillment" in selection:
         from . import recovery_context
         recovery_context.request_ref(selection["fulfillment"])
@@ -2652,6 +2642,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             denial = lifecycle.controller_dispatch_denial(anchor["contract"]["execution_mode"], selection["role"])
             if denial:
                 raise ValueError(f"{denial} No changes saved. To register requirements alone, send only requirements.")
+            hint = dispatch.hint(root, selection, anchor["contract"].get("execution_constraint"))
         cancelled = None
         if cancel is not None:
             # Only the exact owning Controller withdraws its own selection.
@@ -2671,13 +2662,13 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
                 state["revision"] += 1
                 lifecycle._write_evidence_reservation(root, state, path, ledger)
                 return {**core.task_write_response(state, ["evidence_continuity"], appended=[]),
-                        "cancelled_next_dispatch": {key: cancelled[key] for key in ("role", "expected_agent_type", "candidate", "requirement_refs")}}
+                        "cancelled_next_dispatch": {key: cancelled[key] for key in ("work", "role", "expected_agent_type", "candidate", "requirement_refs") if key in cancelled}}
         if selection is None:
             appended = core._append_continuity_state(state, actor, payload, "register")
             lifecycle._write_evidence_reservation(root, state, path, ledger if cancelled is not None else None)
             response = core.task_write_response(state, ["evidence_continuity"], appended=appended)
             if cancelled is not None:
-                response["cancelled_next_dispatch"] = {key: cancelled[key] for key in ("role", "expected_agent_type", "candidate", "requirement_refs")}
+                response["cancelled_next_dispatch"] = {key: cancelled[key] for key in ("work", "role", "expected_agent_type", "candidate", "requirement_refs") if key in cancelled}
             return response
         lifecycle._reconcile_consumed_reservations(ledger)
         reservations = lifecycle._pending_reservations(ledger)
@@ -2689,7 +2680,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
                 recovery=("observe the exact authorized spawn result; retain the reservation, or explicitly dispose its dependency with its handoff and current CAS values"
                           if reserved else "consume the selected profile in a fresh spawn, or explicitly replace this unconsumed selection with cancel_next_dispatch"),
                 details={"kind": "authorized-reservation" if reserved else "unconsumed-selection",
-                         "selection": {key: pending.get(key) for key in ("handoff_id", "role", "expected_agent_type", "candidate", "requirement_refs")},
+                         "selection": {key: pending.get(key) for key in ("handoff_id", "role", "expected_agent_type", "candidate", "requirement_refs", "work") if key != "work" or key in pending},
                          "task_id": task_id, "base_revision": state["revision"],
                          "expected_lifecycle_sha256": task_authority.digest(path),
                          "reservation_cancelled": False})
@@ -2727,7 +2718,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         ledger["next_evidence_dispatch"] = {**selection, "owner_session_id_hash": owner}
         lifecycle._write_evidence_reservation(root, state, path, ledger)
         registered = [str(item["id"]) for field in ("requirements", "handoffs") for item in payload.get(field, []) if isinstance(item, dict) and "id" in item]
-        return {**core.task_write_response(state, ["evidence_continuity"], appended=registered), "next_dispatch": selection}
+        return {**core.task_write_response(state, ["evidence_continuity"], appended=registered), "next_dispatch": selection, "dispatch_hint": hint}
 
 
 def _selected_handoff(root: Path, handoff_id: str) -> dict:

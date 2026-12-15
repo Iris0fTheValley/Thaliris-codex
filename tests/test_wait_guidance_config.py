@@ -22,6 +22,17 @@ PRE_EVENT_FIRST_GUIDANCE = (
     "substantive events."
 )
 
+# Exact developer_instructions value from ad0432ab, independent of today's renderer.
+PRE_DISPATCH_GUIDANCE = (
+    "Continue necessary independent work before waiting. Prefer meaningful native notifications "
+    "over repeated status polling; do not wake models merely to observe unchanged state. "
+    "Messages, timeouts and exceptions do not prove completion; preserve UNKNOWN when "
+    "native completion evidence is unavailable. Use an available completed result without "
+    "confirming the same completion again. Observe your own tests or external processes "
+    "with their corresponding tools. Follow applicable role instructions and the selected handoff "
+    "for authorized delegation and waiting; this guidance grants no role or authority."
+)
+
 
 @pytest.fixture
 def target(tmp_path, monkeypatch, pinned_test_thaliris):
@@ -45,6 +56,14 @@ def uninstall(tmp_path, target):
 
 def receipt(home):
     return json.loads((home / maintenance.RECEIPT_NAME).read_bytes())
+
+
+def test_wait_guidance_stays_focused_on_observation_and_progress():
+    assert len(guidance.GUIDANCE) < len(PRE_DISPATCH_GUIDANCE)
+    for cue in ("native events", "UNKNOWN", "requested updates", "duplicate progress"):
+        assert cue in guidance.GUIDANCE
+    for other_concern in ("next_dispatch", "agent_type", "gpt-", "codex-bootstrap"):
+        assert other_concern not in guidance.GUIDANCE
 
 
 @pytest.mark.parametrize("original", [
@@ -141,7 +160,12 @@ def test_empty_user_edit_to_managed_guidance_is_distinguished_and_preserved(tmp_
     assert tomllib.loads(removed_raw.decode())[guidance.KEY] == ""
 
 
-@pytest.mark.parametrize("old_guidance", [PRE_EVENT_FIRST_GUIDANCE, (Path(__file__).parent / "fixtures/all-layer-wait-predecessor/guidance.txt").read_text(encoding="utf-8"), (Path(__file__).parent / "fixtures/role-wait-scope-predecessor/guidance.txt").read_text(encoding="utf-8")], ids=["pre-event", "41157f5-event-first", "5d65c128-all-layer"])
+@pytest.mark.parametrize("old_guidance", [
+    PRE_EVENT_FIRST_GUIDANCE,
+    (Path(__file__).parent / "fixtures/all-layer-wait-predecessor/guidance.txt").read_text(encoding="utf-8"),
+    (Path(__file__).parent / "fixtures/role-wait-scope-predecessor/guidance.txt").read_text(encoding="utf-8"),
+    PRE_DISPATCH_GUIDANCE,
+], ids=["pre-event", "41157f5-event-first", "5d65c128-all-layer", "ad0432ab-pre-dispatch"])
 @pytest.mark.parametrize("upgrade", [False, True], ids=["direct-old-uninstall", "upgrade-then-uninstall"])
 def test_historical_template_record_remains_owned_across_upgrade_and_uninstall(tmp_path, target, monkeypatch, upgrade, old_guidance):
     home, _ = target
@@ -187,14 +211,14 @@ def test_historical_template_record_remains_owned_across_upgrade_and_uninstall(t
     assert (home / "config.toml").read_bytes() == original
 
 
+@pytest.mark.parametrize("old_guidance", [PRE_EVENT_FIRST_GUIDANCE, PRE_DISPATCH_GUIDANCE],
+                         ids=["pre-event", "ad0432ab-pre-dispatch"])
 def test_user_edit_to_historical_template_is_not_reclaimed_on_upgrade_or_uninstall(
-        tmp_path, target, monkeypatch):
+        tmp_path, target, monkeypatch, old_guidance):
     home, _ = target
     original = b'[features.multi_agent_v2]\nmulti_agent_mode_hint_text = "user"\n'
     (home / "config.toml").write_bytes(original)
-    baseline_guidance = guidance.GUIDANCE
-    old_guidance = PRE_EVENT_FIRST_GUIDANCE
-    current_guidance = baseline_guidance
+    current_guidance = guidance.GUIDANCE
     monkeypatch.setattr(guidance, "GUIDANCE", old_guidance)
     first = install(tmp_path, target)
     assert first["ok"], first
@@ -208,6 +232,11 @@ def test_user_edit_to_historical_template_is_not_reclaimed_on_upgrade_or_uninsta
     assert upgraded["ok"], upgraded
     assert upgraded["controller_wait_guidance_compatibility"]["status"] == "USER_CHANGED_PRESERVED"
     assert (home / "config.toml").read_bytes() == edited
+    catalog_record = receipt(home).get(catalog.RECORD_KEY)
+    removed = uninstall(tmp_path, target)
+    assert removed["ok"], removed
+    assert removed["controller_wait_guidance_compatibility"]["status"] == "USER_CHANGED_PRESERVED"
+    assert (home / "config.toml").read_bytes() == without_managed_fragment(edited, catalog_record)
 
 
 def test_successive_guidance_receipts_keep_exact_history_for_uninstall(tmp_path, target, monkeypatch):

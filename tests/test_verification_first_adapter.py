@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -774,12 +775,34 @@ def test_child_guidance_states_task_verify_and_the_exact_claim_block():
         for name, (model, effort, role) in roles.agent_profiles(policy).items():
             text = tomllib.loads(codex_adapter._agent_profile(name[:-5], role, model, effort).decode())["developer_instructions"]
             assert "task-verify --role <your role> --check <id>" in text
-            assert "A green check grants nothing" in text
+            verify = next(line for line in text.splitlines() if "task-verify" in line)
+            assert {"only", "declared", "ids", "handoff", "none", "evidence"} <= set(re.findall(r"\w+", verify.lower()))
             # The block shown to children is exactly what Core's parser reads.
             parsed = core.parse_claim_block(text)
             assert parsed["status"] == "present" and parsed["total"] == 1
-            assert parsed["claims"][0]["requirement"] == "R1" and parsed["claims"][0]["evidence"] == "<check id or path:line>"
-            assert "at most 5 claims" in text and "body none" in text
+            assert parsed["claims"][0]["requirement"] == "<one value from requirement_refs>"
+            assert parsed["claims"][0]["evidence"] == "<check id or path:line>"
+            instructions, template = text.split("```thaliris-claims\n")
+            assert "requirement_refs" in instructions and "handoff" in instructions
+            assert "at most 5 claims" in instructions and "body none" in instructions
+            empty = core.parse_claim_block(text.replace(template.splitlines()[0], "none"))
+            assert empty["status"] == "present" and empty["total"] == 0
+
+
+def test_handoff_example_and_child_template_assign_support_to_selected_requirement(evidence_task, capsys):
+    root, task_id = evidence_task
+    example = controller_instructions.render(section="handoff").split("```text\n", 1)[1].split("\n```", 1)[0]
+    _register(root, task_id, capsys, {"id": "empty-rows", "workchain_ref": "opaque-ref"})
+    child, handoff = _spawn(root, "implementer", "example-implementer", marker=example)
+    selected = _handoff(root, handoff)
+    assert selected["candidate"] == "csv-v2" and selected["requirement_refs"] == ["empty-rows"]
+    template = roles.get_role("implementer").instructions
+    message = template.replace("<one value from requirement_refs>", selected["requirement_refs"][0]).replace(
+        "<check id or path:line>", "csv-roundtrip")
+    lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+    assert _handoff(root, handoff)["claims"]["supports"] == [
+        {"requirement": "empty-rows", "evidence": "csv-roundtrip", "basis": "check"}]
+    assert not _state(root)["evidence_continuity"]["observations"]
 
 
 def test_controller_guidance_states_the_verification_first_routine():
@@ -793,7 +816,7 @@ def test_controller_guidance_states_the_verification_first_routine():
         "Mechanism may\nwithhold; only a model may grant",
         "`kind` is `compiled`", "`judgment-only` (the default when\nomitted)", "task-check --role controller",
         "task-verify --check C1", "`VERIFICATION_WITHHELD`", "--override-reason '<why>'",
-        "A green check grants nothing", "`task-check --supersede`", "advisories never block",
+        "`task-check --supersede`", "advisories never block",
         "prefer escalating\nto delegated with `task-mode`", "`thaliris-claims` block",
     ):
         assert phrase in details, phrase

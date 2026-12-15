@@ -95,7 +95,7 @@ Controller 明确处置：已满足 / 未知 / 需修复 / 已不再相关
 
 只有一套共享 Core。Core 不运行模型、不调度 Agent、不认证调用者；原生执行由各 Adapter 负责。
 
-## 角色能力与推荐模型
+## 工作类型、角色能力与模型路由
 
 > **绝对不要用小模型或低能力模型做控制层（Controller）。** 省钱应当来自把窄任务交给更便宜的子角色，而不是降级 Controller。Controller 的失误不会被子代理纠正，只会被放大：实测中，弱 Controller 会跳过受管流程、在隔离拒绝后退回单代理，或在审查反证仍未处置时就判定完成。
 
@@ -110,24 +110,28 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | Prospective Reasoning 前瞻推理 | 能不能预测当前决定对后续阶段的影响，主动避免未来的结构性问题？ |
 | Adaptive Replanning 动态重规划 | 当原计划失效、条件变化时，能否重新组织全局工作，而不是机械延续旧计划？ |
 
-各角色需要的能力与推荐模型：
+新工作按交付物选择 `next_dispatch.work`。控制层负责语义选择，Codex adapter 绑定对应角色；Hook 在适用的隔离、权限和冻结约束检查后补齐省略的模型与 effort。Controller 须具备上列六项，由 Host 或用户选择模型；推荐使用 gpt-6.3-astra（high 或以上）。
 
-使用 Astra（包括省略模型时的默认路由）需要用户在当前任务中明确授权。Controller 的模型由 Host 或用户选择。
+| `next_dispatch.work` | 绑定角色 | 交付物与边界 | 默认模型 / effort |
+| --- | --- | --- | --- |
+| `screen` | Investigator | 仅对只读输入按明确规则做窄范围批筛；一次派发只处理所选批次 | gpt-6-luna / high |
+| `facts` | Investigator | 在选定范围收集并引用事实、矛盾和未知项 | gpt-6.2-sol / high |
+| `reason` | Reasoning Specialist | 综合证据、独立质疑方向并策划方案 | gpt-6.3-astra / high |
+| `implement` | Implementer | 按已确定的方向实现，修复普通本地缺陷并验证 | gpt-6.2-sol / high |
+| `design` | Focused Implementer | 在简报内作出设计选择并迭代，包括创意制作、视觉/动画和耦合设计 | gpt-6.3-astra / high 或更高 |
+| `verify` | Verifier（Codex 兼容角色） | 对已知验收标准和证据做独立只读检查 | gpt-6.2-sol / high |
+| `review` | Reviewer | 独立挑战已收敛候选并寻找反证 | gpt-6.3-astra / high |
+| `curate` | Curator | 依据控制层选定的材料整理指定持久知识与 INDEX | gpt-6.2-sol / high |
 
-| 角色 | 需要的能力 | GPT（Codex） |
-| --- | --- | --- |
-| Controller | 上述六项；整合原始目标、验收标准与证据，判定产品验收 | gpt-6.3-astra（high 或以上） |
-| Investigator | 在选定范围内广泛、准确地收集事实与来源，说明已覆盖与未覆盖范围 | gpt-6-luna（max） |
-| Implementer | 在已确定的方向内实现、验证并修复普通缺陷，直到确定性收敛 | gpt-6-luna（max） |
-| Focused Implementer | 持续联调耦合问题。实质前端工作须获本任务授权并使用右列或更高配置 | gpt-6.3-astra（high） |
-| Reviewer | 独立挑战已收敛的候选，跨边界寻找反证，不被作者的框架带偏 | gpt-6.3-astra（high） |
-| Reasoning Specialist | 质疑问题框架、因果模型和决策依据 | gpt-6.3-astra（high） |
-| Curator | 依据选定材料精确整理长期知识与 INDEX | gpt-6-luna（max） |
-| Verifier（Codex 兼容角色） | 只读检查验收证据、修改边界与同步 | gpt-6-luna（max） |
+表中列出默认配置。用户授权按成本选型时，Controller 可保留角色，派发时同时指定 `model` 和 `reasoning_effort`。`design` 仍至少需要 gpt-6.3-astra/high。交付质量相同时，用[计算器的「同一任务」模式](docs/model-cost.html)比较从现在到验收的总成本。估算时按各方案实际新增的未缓存输入、缓存读取和输出（含推理）计算，也要算上重试、交接和验证。新增输入少时，Astra 若能少跑几轮，可能比 Sol 更省。需要大量冷读时，Sol 更有优势。
 
-推荐值是起点，不是质量保证。角色与执行模型相互独立；实际运行的模型以 Host 的观测为准，而不是配置文件。
+例：这不是固定流程。按明确规则批筛时选 `screen`；需要补事实时可选 `facts`，需要综合证据、质疑方向或策划方案时可选 `reason`。根据当前交付物，再由 Controller 选择 `implement`、`design`、`verify` 或 `review`。
 
-这些只是推荐。为每个角色选择模型是 Controller 的职责，在用户写入任务的约束之内可以自由选择。用户也可以让 Controller 独自完成全部工作：是否委派、委派多少，由用户决定。
+`design` 若有效模型低于 gpt-6.3-astra/high、使用其他模型家族、effort 不足，或违反冻结约束，派发会被拒绝。该工作类型显式选择可用的 Astra 模型但省略 effort 时，Hook 补 high。其余模型由 Hook 按工作类型和绑定角色补齐；显式选择仍须符合用户模型选择和冻结约束。
+
+Astra（包括 Hook 补入默认值）仅在适用于当前工作的用户常设角色/模型偏好，或用户对当前任务的明确授权下才能使用。不得从角色默认、旧授权、未回复或成功派发推断授权。冻结约束和用户明确模型选择优先；冲突时拒绝并报告。子代理不能为自己或下一步选择 Astra。旧的 `role`-only 派发继续兼容；若 `work` 与 `role` 同时出现，两者必须匹配，否则拒绝。
+
+这套具体映射是 Thaliris 项目决策。OpenAI 的[子代理指南](https://learn.chatgpt.com/docs/agent-configuration/subagents)介绍按任务配置不同模型和推理设置；[GPT-6.3 指南](https://developers.openai.com/api/docs/guides/latest-model?site_locale=en)将 Astra 描述为适用于编码和视觉设计的模型。文档支持按任务选择模型的原则，表内路由和最低要求属于本项目规则。角色与模型配置都只描述派发意图；需要确认实际模型时，应依据 Host 执行证据。
 
 ## 实测观察
 
@@ -181,7 +185,7 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 ### 怎样选模型
 
-批量读取陌生代码、日志和明确的机械修改交给 Luna。需要反复联调或做实质前端设计时，获授权的 Focused Implementer 用 6.3 Astra high 或更高档位持续跟进。保留明确的模型限制。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
+按交付物切换工作类型：只有只读、范围窄且规则固定的批筛用一次 `screen`（Luna high）；事实调查、已定向实现、验证和整理默认 Sol high；质疑方向、创意/视觉/动画与耦合设计、候选挑战默认选 Astra high，使用前须确认授权。每个交付物完成、质量要求或阶段改变，以及恢复后，Controller 都重新判断下一步。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
 
 ### 项目文件
 
@@ -216,12 +220,7 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks 与 session lifecycle。包依赖为 `thaliris>=0.6.4,<0.7`，而发行和 CI 使用 `release/core.lock.json` 选定的 Core 提交。Core 提供任务记录、证据、跨 Host 子代理和任务授权（authority）API。Codex adapter 负责原生准入、路由、身份关联和生命周期观察。详见[集成协议](adapter/codex/README.md)。
 
-普通角色的模型/effort 默认路由如下；Controller 会在受管派发检查后为精确注册的 Thaliris 角色补齐省略的选择字段，显式选择保留：
-
-| 角色 | 默认模型 | 默认 effort |
-| --- | --- | --- |
-| Investigator、Implementer、Curator、Verifier | gpt-6-luna | max |
-| Reasoning Specialist、Focused Implementer、Reviewer | gpt-6.3-astra | high |
+新派发用 `next_dispatch.work` 描述要完成的工作；Adapter 将它绑定到精确的语义角色和原生 profile，Hook 在检查后补齐省略的模型与 effort。role-only 旧选择仍兼容；`work` 和 `role` 冲突时拒绝。Controller 在每个交付物、质量或阶段变化以及恢复后重判工作类型。上表给出项目默认；派发返回的模型 hint 表示预期，不能证明 Host 实际运行了该模型。
 
 角色与执行模型分离。Fresh Child 是通过选择性 Handoff 创建的新原生角色会话：Codex V2 使用 fork_turns=none，V1 使用 fork_context=false；只传递当前工作所需的事实、约束、来源和验收，不传父级对话历史。已完成调查的来源仍可重新打开，子角色沿用其选定范围，不替 Controller 作架构或全局验收决定。
 

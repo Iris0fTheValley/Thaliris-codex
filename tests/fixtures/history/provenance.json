@@ -855,6 +855,12 @@
     "original_path": ".codex/agents/thaliris-verifier.toml",
     "sha256": "8b1d70c1979319ba6cee33ac5341afa977064b006484f8f1718ba59bc939f419"
   },
+  "ad0432a:AGENTS.md": {
+    "commit": "ad0432ab61e86e8cc18377553df55f3a7a5be014",
+    "git_blob": "16762456f2437b977e38408c8aaab9458770095d",
+    "original_path": "AGENTS.md",
+    "sha256": "831d6c0d531de1b7c02da11ab0069b8431ed29b69aa70e936e69cb90648409f4"
+  },
   "b1d517f:AGENTS.md": {
     "commit": "b1d517f948454c9326ca9a384cd81f54835a3965",
     "git_blob": "09ea649306c37a613f60552b9e4212026f154990",

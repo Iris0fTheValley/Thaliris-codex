@@ -1,0 +1,37 @@
+{
+  "revision": "ad0432ab61e86e8cc18377553df55f3a7a5be014",
+  "roles_git_blob": "30efcbf5be2a17c60298ba14a40598ed2775b60f",
+  "role_procedures_git_blob": "0cb21ac68614dc0272fec51d3e35d0e207683714",
+  "adapter_git_blob": "e74b6b47789b8e3f54b805bcfdc9df18db594495",
+  "renderer_sha256": "b15e7c9e202b947264c438c0a8777793b5aceb46edaf055e09dc138113ed38a6",
+  "role_packs_git_blob": "0a341300d19a87921fc8cd3abaf7460937b90756",
+  "role_packs_sha256": "c9a01c80c528a726bfc3d7fe61bfa2f88adf4afc1dc2577fef9e98e9e3daca34",
+  "profiles": {
+    "default": {
+      "thaliris-investigator.toml": "413f917e7359e77a8157cbbebd75ca9edf24c981ad6ad1a203b79de68e5f7ad0",
+      "thaliris-curator.toml": "c585b1434d7b595232f179160f52955c06426cacd8ec388c76a722d5ac3db125",
+      "thaliris-reasoning-specialist.toml": "874287e02fb9bc40a89bc7219f31660ffaeba67ffc0b7d0cc39238b0d975ab66",
+      "thaliris-implementer.toml": "5bb4689dbe1036dff5e053d8935e37beca137978b1d2d247999fe437d85e9df9",
+      "thaliris-focused-implementer.toml": "f3d950efcbec1bd644d71486ed8b0134622d65fb201d370a32765f3176056100",
+      "thaliris-verifier.toml": "44d927db6dedca3774f4925879aa3d2e769b15ac519cbf3ad9e390f2cf5fac87",
+      "thaliris-reviewer.toml": "796c77d124909b574817d60ceb9dc36a008077506e69bc9bf776d3b3b60882e2",
+      "thaliris-reasoning-specialist-astra-medium.toml": "02644a3e719f6c0fed995bd5afa01a7d4fd0fda78eec1fe4b83de833cf8b10cc",
+      "thaliris-reasoning-specialist-xhigh.toml": "e12795a1cca4ffc5f564b2d699645b0676472c9bf88ffe2ba36670e6b8984199",
+      "thaliris-focused-implementer-astra-medium.toml": "836e2e72091c0845841cb7fe2e74a5106eb0d0f361a8453fae3c9b296f7caa01",
+      "thaliris-focused-implementer-xhigh.toml": "f120bc2555843c49e2b410086eda724700fbd99d36af91fd8d8939ec8be202f3"
+    },
+    "luna-only": {
+      "thaliris-investigator.toml": "d02eeee63292b77d78962c737cdadbff48f3a8e668f22c2d5e0ffbcae0d42fb0",
+      "thaliris-curator.toml": "960b5347a2cded3e91f571615c922c252274a1c1649311a1bf05e7edc15132c1",
+      "thaliris-reasoning-specialist.toml": "340901842b08e8e787e8a56f1630861ec5047ef3d6ba87825a2edfb2eca6d08e",
+      "thaliris-implementer.toml": "9c483d1c655d31b5192303e77488837ae1b516b2e3754248f926d8ce9d1555a5",
+      "thaliris-focused-implementer.toml": "80596fef61829154ad7339c30d41a23804a5f7cef800ff91d2db556b5ba28c27",
+      "thaliris-verifier.toml": "b8489d5a4bd76c0ab1558a3a647aea1b5212cb1204888451ee660ad767212f95",
+      "thaliris-reviewer.toml": "f99142b796ba850e0f6e7dc377fa5fd1c55fe3ff83bcd180396fd93b54a54f23",
+      "thaliris-reasoning-specialist-astra-medium.toml": "02644a3e719f6c0fed995bd5afa01a7d4fd0fda78eec1fe4b83de833cf8b10cc",
+      "thaliris-reasoning-specialist-xhigh.toml": "e12795a1cca4ffc5f564b2d699645b0676472c9bf88ffe2ba36670e6b8984199",
+      "thaliris-focused-implementer-astra-medium.toml": "836e2e72091c0845841cb7fe2e74a5106eb0d0f361a8453fae3c9b296f7caa01",
+      "thaliris-focused-implementer-xhigh.toml": "f120bc2555843c49e2b410086eda724700fbd99d36af91fd8d8939ec8be202f3"
+    }
+  }
+}

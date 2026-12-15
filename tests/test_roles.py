@@ -69,13 +69,13 @@ def test_registry_is_authoritative_for_native_profiles_and_mechanical_facts() ->
         assert definition.default_model is None and definition.reasoning_effort is None
         assert definition.legacy_profile_hashes or definition.id == "focused-implementer"
     assert roles.ROLE_MODEL_ROUTING_DEFAULTS == {
-        "investigator": ("gpt-6-luna", "max"),
-        "implementer": ("gpt-6-luna", "max"),
-        "curator": ("gpt-6-luna", "max"),
+        "investigator": ("gpt-6.2-sol", "high"),
+        "implementer": ("gpt-6.2-sol", "high"),
+        "curator": ("gpt-6.2-sol", "high"),
         "reviewer": ("gpt-6.3-astra", "high"),
         "focused-implementer": ("gpt-6.3-astra", "high"),
         "reasoning-specialist": ("gpt-6.3-astra", "high"),
-        "verifier": ("gpt-6-luna", "max"),
+        "verifier": ("gpt-6.2-sol", "high"),
     }
     assert not set(roles.ROLE_MODEL_ROUTING_DEFAULTS) & {"controller"}
     assert roles.native_agent_roles() == {
@@ -114,7 +114,7 @@ def test_ordinary_profiles_inherit_selection_and_static_astra_profiles_stay_fixe
         assert "model choice follows the current semantic slice" not in value["developer_instructions"]
         assert "Facts unknown route to Investigator" not in value["developer_instructions"]
         if role in {"implementer", "focused-implementer"}:
-            assert "rerun the smallest meaningful check without approval" in value["developer_instructions"]
+            assert "fix local defects and verify the result" in value["developer_instructions"]
     for role in ("focused-implementer", "reasoning-specialist"):
         for effort, suffix in (("medium", "astra-medium"), ("xhigh", "xhigh")):
             name = f"thaliris-{role}-{suffix}.toml"

@@ -95,7 +95,7 @@ From the top down, project identity constrains tasks, task authority constrains 
 
 There is one shared Core. Core does not run models, schedule Agents or authenticate callers; native execution belongs to each Adapter.
 
-## Role capabilities and recommended models
+## Work types, role capabilities and model routing
 
 > **Never use a small or low-capability model as the Controller.** Savings should come from giving narrow work to cheaper child roles, not from downgrading the Controller. A Controller's mistakes are not corrected by its children; they are amplified. In practice, weak Controllers skipped the managed flow, fell back to single-agent work after an isolation refusal, or declared completion while review counterevidence was still unresolved.
 
@@ -110,24 +110,28 @@ The Controller needs all of these capabilities; each one matters:
 | Prospective Reasoning | Can it predict how a current decision affects later stages and avoid future structural problems? |
 | Adaptive Replanning | When the plan fails or conditions change, can it reorganize the overall work instead of mechanically continuing the old plan? |
 
-Capabilities each role needs, and recommended models:
+Choose `next_dispatch.work` from the deliverable. The control layer makes the semantic choice, and the Codex adapter binds the matching role; the Hook fills omitted model and effort after applicable isolation, permission, and frozen-constraint checks. The Controller needs all six capabilities above and is selected by the Host or user; gpt-6.3-astra at high or above is recommended.
 
-Astra requires explicit user authorization for the current task, including when routing fills an omitted model. The Host or user selects the Controller model.
+| `next_dispatch.work` | Bound role | Deliverable and boundary | Default model / effort |
+| --- | --- | --- | --- |
+| `screen` | Investigator | Apply explicit rules to a narrow, read-only batch; one dispatch covers only that batch | gpt-6-luna / high |
+| `facts` | Investigator | Gather and cite facts, contradictions, and unknowns within the selected scope | gpt-6.2-sol / high |
+| `reason` | Reasoning Specialist | Synthesize evidence, independently challenge the direction, and plan options | gpt-6.3-astra / high |
+| `implement` | Implementer | Implement a settled direction, repair ordinary local defects, and verify | gpt-6.2-sol / high |
+| `design` | Focused Implementer | Make and iterate on design choices within the brief, including creative production, visual/animation work, and coupled design | gpt-6.3-astra / high or above |
+| `verify` | Verifier (Codex compatibility role) | Independently check known acceptance criteria and evidence, read-only | gpt-6.2-sol / high |
+| `review` | Reviewer | Independently challenge a converged candidate and seek counterevidence | gpt-6.3-astra / high |
+| `curate` | Curator | Maintain only the durable knowledge selected by the Controller | gpt-6.2-sol / high |
 
-| Role | Capabilities needed | GPT (Codex) |
-| --- | --- | --- |
-| Controller | All six above; integrates the original objective, acceptance criteria and evidence to decide product acceptance | gpt-6.3-astra (high or above) |
-| Investigator | Gathers facts and sources broadly and accurately within the selected scope, stating covered and uncovered scope | gpt-6-luna (max) |
-| Implementer | Implements, verifies and repairs ordinary defects within an accepted direction until deterministic convergence | gpt-6-luna (max) |
-| Focused Implementer | Owns coupled debugging. Substantive frontend work requires task authorization and at least the listed configuration | gpt-6.3-astra (high) |
-| Reviewer | Independently challenges a converged candidate and seeks cross-boundary counterevidence without adopting the author's framing | gpt-6.3-astra (high) |
-| Reasoning Specialist | Challenges the problem framing, causal model and decision basis | gpt-6.3-astra (high) |
-| Curator | Maintains selected durable knowledge and INDEX entries precisely from supplied material | gpt-6-luna (max) |
-| Verifier (Codex compatibility role) | Read-only check of acceptance evidence, modification boundaries and synchronization | gpt-6-luna (max) |
+The table gives defaults. When the user authorizes cost-based selection, the Controller can keep the role and set both `model` and `reasoning_effort` at dispatch. The `design` minimum remains gpt-6.3-astra/high. For equal quality, use the [calculator’s 同一任务 (Same task) mode](docs/model-cost.html) to compare the remaining cost through acceptance. Count the additional uncached input, cache reads and output (including reasoning) each option requires across retries, handoffs and verification. With little new input, Astra can cost less than Sol by finishing in fewer rounds. Sol has an advantage on large cold reads.
 
-Recommendations are a starting point, not a quality guarantee. A role and its execution model are independent; the model that actually ran is what the Host observed, not what a configuration file says.
+Example, not a fixed sequence: use `screen` for a read-only batch with fixed rules; choose `facts` when facts are missing or `reason` to synthesize evidence, challenge the direction, or plan options. The Controller selects `implement`, `design`, `verify`, or `review` according to the current deliverable.
 
-These are recommendations only. Choosing each role's model is the Controller's job, made freely within any constraint the user wrote into the task. A user may also have the Controller do all the work itself: whether and how much to delegate is the user's decision.
+`design` is refused if the effective model is below gpt-6.3-astra/high, uses another model family, has insufficient effort, or conflicts with a frozen constraint. If this work explicitly selects an allowed Astra model but omits effort, the Hook supplies high. The Hook fills other omitted model settings from the work type and bound role; explicit choices remain subject to user model selections and frozen constraints.
+
+Astra, including a Hook-supplied default, requires an applicable standing user role/model preference or explicit authorization for the current task. Do not infer authorization from a role default, an old approval, silence, or a successful dispatch. Frozen constraints and explicit user model choices take precedence; conflicts are refused and reported. A child cannot select Astra for itself or choose the next role. Legacy dispatches with only `role` remain compatible; if `work` and `role` are both present, they must agree or the dispatch is refused.
+
+This specific mapping is a Thaliris project decision. OpenAI's [subagent guide](https://learn.chatgpt.com/docs/agent-configuration/subagents) describes configuring models and reasoning settings by task; the [GPT-6.3 guide](https://developers.openai.com/api/docs/guides/latest-model?site_locale=en) describes Astra for coding and visual design. Those pages support task-specific model selection; the routing and minimums in this table are project policy. Role and model settings describe dispatch intent; confirm the model that actually ran from Host execution evidence.
 
 ## Empirical observations
 
@@ -179,7 +183,7 @@ Open your project and describe a real change and its expected result. For exampl
 
 ### Model choice
 
-Keep large independent cold reads on Luna. Keep deterministic edits there too. For coupled debugging or substantive UI work, keep the edit and test loop with Focused Implementer on authorized 6.3 Astra high or higher. Preserve explicit constraints. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to enter exact total input, cached input and output token counts. Each scenario remembers its cache settings. Mixed handoff shows how many extra uncached tokens the whole workload can absorb without increasing cost. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
+Switch work type with the deliverable: use one `screen` dispatch (Luna high) only for a narrow, read-only batch with fixed rules; ordinary fact gathering, settled implementation, verification, and curation default to Sol high; challenging a direction, creative/visual/animation or coupled design, and candidate review default to Astra high with user authorization. The Controller reconsiders after every deliverable, quality or phase change, and recovery. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to enter exact total input, cached input and output token counts. Each scenario remembers its cache settings. Mixed handoff shows how many extra uncached tokens the whole workload can absorb without increasing cost. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
 
 ### Project files
 
@@ -214,12 +218,7 @@ Removing Thaliris should not make the underlying development process incorrect.
 
 Thaliris-codex connects shared semantics to Codex's native Agents, role profiles, Hooks and session lifecycle. Its package requirement is `thaliris>=0.6.4,<0.7`; CI and release builds select the exact Core commit in `release/core.lock.json`. Core provides task records, evidence, cross-Host child handoffs and the task authority API; the Codex Adapter handles native admission, routing, identity association and lifecycle observation. See the [integration protocol](adapter/codex/README.md).
 
-Default model and effort routing for ordinary roles is shown below. During managed dispatch, the Adapter supplies omitted selection fields only for an exact registered Thaliris role and preserves explicit choices:
-
-| Role | Default model | Default effort |
-| --- | --- | --- |
-| Investigator, Implementer, Curator, Verifier | gpt-6-luna | max |
-| Reasoning Specialist, Focused Implementer, Reviewer | gpt-6.3-astra | high |
+New managed dispatches use `next_dispatch.work` to describe the deliverable. The Adapter binds it to the exact semantic role and native profile, and the Hook fills omitted model and effort after its checks. Legacy role-only selections remain compatible; a mismatch between `work` and `role` is refused. The table above gives the project defaults. A returned model hint describes the intended route and does not prove which model the Host ran.
 
 A role is separate from its execution model. A Fresh Child is a new native role session created with a selective Handoff: Codex V2 uses fork_turns=none and V1 uses fork_context=false. It receives only the facts, constraints, sources and acceptance needed for its work, not the parent's conversation history. Relevant originals can still be reopened, and children stay within their selected scope rather than making architecture or product-acceptance decisions for the Controller.
 

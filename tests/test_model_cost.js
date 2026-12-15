@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const html = fs.readFileSync('docs/model-cost.html', 'utf8');
 const source = html.match(/<script id="pricing">([\s\S]+?)<\/script>/)[1];
-const { models, estimate, handoffBudget } = vm.runInNewContext(source + '\n({models, estimate, handoffBudget})');
+const { models, estimate, handoffBudget, examples, compareTask, validTokens } = vm.runInNewContext(
+  source + '\n({models, estimate, handoffBudget, examples, compareTask, validTokens})');
 const [luna, sol, astra] = models;
 assert.equal(estimate(astra, 56945499, 227021, 55750784).total.toFixed(6), '1023.471840');
 assert.equal(estimate(sol, 1000000, 0, 1000000).total, 2.5);
@@ -13,6 +14,31 @@ assert.equal(handoffBudget(astra, luna, 100000, 0, 5000, 70, 0, 6912500).delta, 
 assert.equal(handoffBudget(luna, astra, 100000, 100000, 0, 100, 0, 0).limit, null);
 assert.equal(handoffBudget(astra, astra, 0, 0, 0, 100, 0, 0).limit, 0n);
 assert.equal(handoffBudget(astra, luna, 1e12, 0, 1e12, 100, 0, 0).limit, 474000000000000n);
+
+// Each plan includes its own verification, retries and rereads. Cached tokens are a subset.
+for (const invalid of [NaN, -1, 0.5, 1.000000001, 1e12 + 1]) assert.equal(validTokens(invalid), false);
+assert.ok(validTokens(0, 0) && validTokens(1e12));
+assert.equal(validTokens(51, 50), false);
+for (const [key, a, s] of [
+  ['efficient', 1.5, 2.13], ['repeated', 21, 7], ['cold', 21, 5.5], ['batch', 5.87, 1.4675]
+]) {
+  const {rows, delta} = compareTask(examples[key]);
+  assert.equal(rows[0].name, astra.name);
+  assert.equal(rows[1].name, sol.name);
+  assert.equal(rows[0].total, a);
+  assert.equal(rows[1].total, s);
+  assert.ok(Math.abs(delta - (a - s)) < 1e-12);
+}
+const zero = {input: 0, cached: 0, output: 0};
+assert.equal(compareTask({astra: zero, sol: zero}).delta, 0);
+assert.equal(compareTask({astra: {...zero, output: 1}, sol: {...zero, input: 20}}).delta, 0);
+assert.equal(compareTask({astra: {...zero, input: 1e12, output: 1e12}, sol: zero}).delta, 1.2e9);
+// A single cached Sol token still matters on a large bill.
+const large = {input: 1e12, cached: 1e12, output: 1e12};
+const quarter = {input: 2.5e11, cached: 2.5e11, output: 2.5e11};
+assert.equal(compareTask({astra: quarter, sol: large}).delta, 0);
+assert.equal(compareTask({astra: quarter,
+  sol: {...large, input: 1e12 - 1, cached: 1e12 - 1}}).delta, 0.0000025);
 
 // Compare the exact integer cut-off with independent direct repricing on both sides.
 for (const first of models) for (const next of models) {

@@ -72,8 +72,8 @@ def test_registered_roles_receive_defaults_without_managed_reservation(project, 
 @pytest.mark.parametrize(
     ("selection", "expected"),
     [
-        ({"model": None, "reasoning_effort": None}, {"model": "gpt-6-luna", "reasoning_effort": "max"}),
-        ({"reasoning_effort": "low"}, {"model": "gpt-6-luna", "reasoning_effort": "low"}),
+        ({"model": None, "reasoning_effort": None}, {"model": "gpt-6.2-sol", "reasoning_effort": "high"}),
+        ({"reasoning_effort": "low"}, {"model": "gpt-6.2-sol", "reasoning_effort": "low"}),
         ({"model": "gpt-5.6-luna"}, None),
         ({"model": "gpt-5.6-luna", "reasoning_effort": "medium"}, None),
     ],
@@ -125,8 +125,8 @@ def test_child_role_routes_only_after_existing_target_delegation_check(project):
     request = spawn(root, "investigator")
     request.update({"agent_id": "implementer-child", "agent_type": "thaliris-implementer"})
     result = json.loads(lifecycle.handle_hook(root, "PreToolUse", request))["hookSpecificOutput"]
-    assert result["updatedInput"]["model"] == "gpt-6-luna"
-    assert result["updatedInput"]["reasoning_effort"] == "max"
+    assert result["updatedInput"]["model"] == "gpt-6.2-sol"
+    assert result["updatedInput"]["reasoning_effort"] == "high"
     assert_no_reservation(root)
 
     denied = spawn(root, "reviewer")
@@ -167,8 +167,8 @@ def test_public_hook_routes_in_gitless_cwd_without_task_state(project, tmp_path,
     result = lifecycle.handle_hook(launch_root, "PreToolUse", request)
     output = json.loads(result)["hookSpecificOutput"]
     assert output["permissionDecision"] == "allow"
-    assert output["updatedInput"]["model"] == "gpt-6-luna"
-    assert output["updatedInput"]["reasoning_effort"] == "max"
+    assert output["updatedInput"]["model"] == "gpt-6.2-sol"
+    assert output["updatedInput"]["reasoning_effort"] == "high"
     assert request["tool_input"] == original
     assert not (projectless / ".git").exists()
     assert not core._state_path(projectless).exists()

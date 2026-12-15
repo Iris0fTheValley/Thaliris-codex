@@ -23,7 +23,7 @@ from typing import Any
 from thaliris import core, fulfillment, recovery
 
 from . import roles, runtime_identity, host_preflight, task_authority, diagnostics, write_detection, foreign_session
-from . import recovery_context
+from . import dispatch, recovery_context
 
 HOOK_COMMAND_PREFIX = "thaliris audit-hook"
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop")
@@ -1805,8 +1805,7 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
                     if mutating and binding is not None and not binding.repo_write_allowed:
                         return _permission_deny("THALIRIS_READONLY_ACTOR: the known handoff role remains readonly despite missing fields or damaged authority")
                     if mutating and known[0].get("parallel_readonly") is True:
-                        return _permission_deny("THALIRIS_READONLY_ACTOR: this parallel dispatch declared no write workstream and was"
-                                                " admitted read-only; repository writes need a declared write workstream")
+                        return _permission_deny("THALIRIS_READONLY_ACTOR: this dispatch was admitted read-only. Repository writes require a separate authorized handoff.")
                     expected = known[0]
                     if mutating and _native_execution_terminal(expected):
                         return _permission_deny("THALIRIS_TERMINAL_ROLE_SESSION: native terminal evidence closes this handoff's execution; later work needs its own authorization")
@@ -2180,8 +2179,7 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
         (first_screen + "\n\n" if first_screen else "") +
         f"Evidence Continuity at task revision {state['revision']} (the next write's --base-revision) before your next requirement/completion judgment. Models decide applicability; "
-        "PASS, READY and Completed do not dispose evidence. Use task-get for exact records, "
-        "task-status --view full --evidence-offset for older evidence, and task-recovery for Inbox and continuation links.\n" +
+        "PASS, READY and Completed do not dispose evidence.\n" +
         ("Selected observations for unassociated handoffs are not durably linked. If selected for this task, "
          "use Controller task-evidence-register with the exact handoff identity, candidate and requirement refs. "
          "An opaque or unmarked Host message supplies no association; do not infer it from role or lineage.\n"
@@ -2860,7 +2858,7 @@ _RESERVATION_FIELDS = frozenset({
     "role", "expected_agent_type", "session_id_hash", "authorized_sequence", "task_name_hash", "handoff_id",
     "task_revision", "producer", "payload_hash", "created_at_ns", "parent_agent_id_hash", "parent_role",
     "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash"})
-_RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly", "role_resolution"})
+_RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly", "role_resolution", "work", "expected_route"})
 _RESERVATION_IDENTITY_FIELDS = frozenset({"native_agent_id_hash", "native_identity_source"})
 # A persisted role or native profile that is unknown to this code even after
 # the rename tables. The record stays visible and disposable; it can never
@@ -2938,6 +2936,9 @@ def _valid_pending_reservation(pending: object) -> bool:
             and (not isinstance(pending["spawn_turn_id_hash"], str) or re.fullmatch(r"[0-9a-f]{64}", pending["spawn_turn_id_hash"]) is None))
         or ("workstream_id" in pending and (not isinstance(pending["workstream_id"], str)
             or not pending["workstream_id"].strip() or len(pending["workstream_id"]) > 256))
+        or (pending.get("work") == "screen" and pending.get("parallel_readonly") is not True)
+        or not dispatch.valid_work(pending, unresolved=unresolved)
+        or ("expected_route" in pending and not dispatch.valid_route(pending["expected_route"]))
         or ("parallel_readonly" in pending and pending["parallel_readonly"] is not True)
         or not (_valid_parent_metadata(pending) if not unresolved
                 else _valid_parent_metadata({**pending, "role": "investigator", "parent_role": "implementer"}
@@ -2966,7 +2967,8 @@ def _load_lifecycle(path: Path, task_id: str, *, verify_authority: bool = True) 
     selection = value.get("next_evidence_dispatch")
     if selection is not None and (
             not isinstance(selection, dict)
-            or set(selection) - {"role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment"}
+            or not dispatch.valid_work(selection, unresolved=selection.get("role_resolution") == _ROLE_UNRESOLVED)
+            or set(selection) - {"work", "role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment"}
             or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
             or (_native_agent_roles().get(selection.get("expected_agent_type")) != selection.get("role")
                 if selection.get("role_resolution") != _ROLE_UNRESOLVED
@@ -3547,7 +3549,7 @@ def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
     remaining = []
     metadata = ("role", "session_id_hash", "task_revision", "producer", "payload_hash",
                 "depth", "root_handoff_id", "parent_agent_id_hash", "parent_role",
-                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash")
+                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work")
     for reservation in pending:
         matches = [child for child in state["children"] if isinstance(child, dict)
                    and child.get("handoff_id") == reservation["handoff_id"]]
@@ -3701,7 +3703,7 @@ def _reserve_managed_spawn(
     nested = payload.get("agent_id") is not None or payload.get("agent_type") is not None
     overrides = {key: tool_input[key] for key in ("model", "reasoning_effort", "thinking", "model_reasoning_effort") if tool_input.get(key) is not None}
     if nested and roles.is_astra_model(tool_input.get("model")):
-        return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: explicit Astra selection is Controller-only and requires the current task's human opt-in.")
+        return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: explicit Astra selection is Controller-only. Respect user model policy and frozen constraints.")
     authority = task_authority.check(root)
     if authority is not None and authority["contract"].get("execution_constraint") == "luna-only":
         if overrides:
@@ -3744,24 +3746,31 @@ def _reserve_managed_spawn(
                 return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: exact bound depth-one Executor/Reviewer parent and Investigator target required.")
             if not nested and not roles.delegation_allowed("controller", role):
                 return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: unsupported Controller target.")
-            route_decision, routed_input = _ordinary_native_role_routing(
-                root,
-                payload,
-                enabled=(authority is None or authority["contract"].get("execution_constraint") != "luna-only"),
-            )
-            if route_decision:
-                return route_decision
             # A Controller-disposed conflict remains history, never authority.
             # Undisposed conflicts still block: name each so only it is disposed.
             blocking = _undisposed_identity_conflicts(state)
             if blocking:
                 return _permission_deny(_identity_conflict_denial(root, task_id, path, blocking))
             _reconcile_consumed_reservations(state)
+            selection = state.get("next_evidence_dispatch") if not nested else None
+            if selection is not None and (
+                    selection["owner_session_id_hash"] != session_id_hash
+                    or active_controller_owner(root, task_id) != session_id_hash
+                    or selection["role"] != role
+                    or selection["expected_agent_type"] != expected_agent_type):
+                return _permission_deny(
+                    "THALIRIS_EVIDENCE_DISPATCH_CONFLICT: selected dispatch requires its exact owning Controller, role and native profile"
+                    f" (selected: {selection['expected_agent_type']}). It stays unconsumed. Spawn that profile, or the owning"
+                    " Controller cancels or replaces it with task-evidence-register input"
+                    ' {"cancel_next_dispatch":{"reason":"<actual decision>"}} (optionally with a new "next_dispatch").')
+            work = selection.get("work") if selection else None
             # Ordinary tasks retain one Scanner slot per exact parent.  A
             # Controller-selected parallel contract permits distinct
             # workstreams while keeping the parent/identity checks intact.
             workstream_id = _dispatch_workstream_id(payload)
-            parallel_readonly = False
+            # Reuse the per-handoff read-only guard even outside parallel tasks.
+            # A named write stream cannot widen rule-based screening.
+            parallel_readonly = work == "screen"
             if parallel_invalid:
                 # The stored contract names parallel_dispatch but Core refuses
                 # it: no writer may fall back to the legacy rules. Read-type
@@ -3772,7 +3781,7 @@ def _reserve_managed_spawn(
                         " fails the current Core validation (for example overlapping write scopes admitted by an older"
                         " Core), so no writing dispatch is authorized under it. Re-admit the task with a valid"
                         " parallel_dispatch contract (or none); read-type roles may still be dispatched read-only.")
-                parallel_readonly = roles.repo_write_allowed(role)
+                parallel_readonly = parallel_readonly or roles.repo_write_allowed(role)
             elif parallel_policy is not None:
                 declared = {item.get("id"): item for item in parallel_policy.get("workstreams", []) if isinstance(item, dict)}
                 executor = _parallel_executor_role(role)
@@ -3788,8 +3797,8 @@ def _reserve_managed_spawn(
                 # A repo-writing role is writing only with a declared write
                 # workstream; otherwise it is admitted read-only and, like
                 # non-writing roles, never refused for count, duplication or overlap.
-                writing = roles.repo_write_allowed(role) and stream is not None and stream.get("mode") == "write"
-                parallel_readonly = roles.repo_write_allowed(role) and not writing
+                writing = not parallel_readonly and roles.repo_write_allowed(role) and stream is not None and stream.get("mode") == "write"
+                parallel_readonly = parallel_readonly or (roles.repo_write_allowed(role) and not writing)
                 if writing:
                     live = _live_parallel_writes(state)
                     if workstream_id in live:
@@ -3814,17 +3823,27 @@ def _reserve_managed_spawn(
                 return _permission_deny("THALIRIS_SCANNER_SLOT_ACTIVE: this exact parent already has a live Scanner; coordinate its result before another same-parent Scanner")
             if _pending_reservations(state) and parallel_policy is None:
                 return _permission_deny("THALIRIS_UNBOUND_DISPATCH_PENDING: associate or cancel this one unbound native dispatch before another same-task dispatch; missing Host identity fields cannot choose between reservations.")
-            selection = state.get("next_evidence_dispatch") if not nested else None
-            if selection is not None and (
-                    selection["owner_session_id_hash"] != session_id_hash
-                    or active_controller_owner(root, task_id) != session_id_hash
-                    or selection["role"] != role
-                    or selection["expected_agent_type"] != expected_agent_type):
-                return _permission_deny(
-                    "THALIRIS_EVIDENCE_DISPATCH_CONFLICT: selected dispatch requires its exact owning Controller, role and native profile"
-                    f" (selected: {selection['expected_agent_type']}). It stays unconsumed. Spawn that profile, or the owning"
-                    " Controller cancels or replaces it with task-evidence-register input"
-                    ' {"cancel_next_dispatch":{"reason":"<actual decision>"}} (optionally with a new "next_dispatch").')
+            constraint = authority["contract"].get("execution_constraint") if authority else None
+            route_decision, routed_input = _ordinary_native_role_routing(
+                root, payload, enabled=constraint != "luna-only", work=work)
+            if route_decision:
+                return route_decision
+            if work is not None:
+                if routed_input is not None and (updated_input is None or not any(
+                        isinstance(payload.get(key), dict) for key in ("tool_input", "input"))):
+                    return _permission_deny(
+                        "THALIRIS_DISPATCH_INPUT_REQUIRED: cannot return the selected defaults for this spawn. "
+                        "Supply native tool_input or input, or specify model and reasoning_effort explicitly.")
+                try:
+                    hint = dispatch.hint(root, selection, constraint)
+                except ValueError as exc:
+                    return _permission_deny(str(exc))
+                if work == "design" and not ordinary_native_profile:
+                    from . import codex_adapter, profile_compatibility
+                    conflict = profile_compatibility.check(root, codex_adapter._codex_home(),
+                        expected_agent_type, hint, cwd=payload.get("cwd"), require_fixed=True)
+                    if conflict:
+                        return _permission_deny(conflict)
             state["sequence"] = int(state.get("sequence", 0)) + 1
             task_state = core._load_state(root, active=True)
             if task_state.get("task_id") != task_id:
@@ -3880,6 +3899,12 @@ def _reserve_managed_spawn(
                 "spawn_tool_use_id_hash": _identity_hash(payload.get("tool_use_id")) if isinstance(payload.get("tool_use_id"), str) else None,
                 "spawn_turn_id_hash": _turn_id_hash(payload),
             }
+            if work is not None:
+                # Compare Host observations with the exact PreToolUse decision,
+                # even if PostToolUse echoes different or incomplete arguments.
+                route = (routed_input or tool_input) if ordinary_native_profile and not constraint else hint
+                new_pending["work"] = work
+                new_pending["expected_route"] = {key: route.get(key) for key in ("model", "reasoning_effort")}
             if parallel_policy is not None and isinstance(workstream_id, str):
                 new_pending["workstream_id"] = workstream_id
             if parallel_readonly:
@@ -4299,7 +4324,7 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
                 "native_terminal_status": None,
                 "task_name_hash": pending.get("task_name_hash") if bound else None,
                 "native_identity_source": pending.get("native_identity_source") if bound else None,
-                **{key: pending.get(key) if bound else None for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly")},
+                **{key: pending.get(key) if bound else None for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")},
             }
             if constrained_model_status is not None:
                 # SubagentStart is a Host observation. A failed check leaves
@@ -4317,7 +4342,7 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
                 "producer": pending["producer"], "payload_hash": pending["payload_hash"],
                 "handoff_created_at_ns": pending["created_at_ns"], "task_name_hash": pending.get("task_name_hash"),
                 "native_identity_source": pending.get("native_identity_source"),
-                **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly")}})
+                **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")}})
             _remove_pending_reservation(state, pending.get("handoff_id"))
         elif (prior.get("managed") is True and prior.get("handoff_bound") is True
                 and prior.get("management_disposition") != "ABANDONED_DEPENDENCY"
@@ -4753,7 +4778,7 @@ def _corroborate_dispatch_identity(root: Path, task_id: str, state: dict[str, An
             "producer": pending["producer"], "payload_hash": pending["payload_hash"],
             "handoff_created_at_ns": pending["created_at_ns"], "task_name_hash": pending.get("task_name_hash"),
             "native_identity_source": source,
-            **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly")}})
+            **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")}})
         _remove_pending_reservation(state, pending.get("handoff_id"))
 
 
@@ -4831,7 +4856,8 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                         from . import codex_app_server
                         routing: dict[str, Any] = {}
                         agent_id = codex_app_server.native_spawn_identity(_host_home_path(), payload, task_name,
-                            routing_observation=routing)
+                            routing_observation=routing,
+                            **({"expected_route": pending["expected_route"]} if "expected_route" in pending else {}))
                         if agent_id is not None:
                             if routing:
                                 observations = state.setdefault("native_routing_observations", [])
@@ -6770,7 +6796,7 @@ def _recovery_command_admitted(root: Path, payload: dict[str, Any], diagnostic: 
 
 
 def _parallel_readonly_actor(root: Path, payload: dict[str, Any]) -> bool:
-    """Deny-only: this native actor was admitted as a read-only parallel dispatch."""
+    """Deny-only: the native dispatch carries an enforced read-only binding."""
     agent_hash = _identity_hash(payload.get("agent_id"))
     task_id = _active_task_id(root)
     if agent_hash is None or task_id is None:
@@ -6826,7 +6852,7 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
         return ""
     if normalized in _DELEGATION_TOOL_NAMES:
         if normalized == "spawn_agent" and roles.is_astra_model(_delegation_input(payload).get("model")):
-            return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: explicit Astra selection is Controller-only and requires the current task's human opt-in.")
+            return _permission_deny("THALIRIS_ROLE_SESSION_DELEGATION: explicit Astra selection is Controller-only. Respect user model policy and frozen constraints.")
         if normalized == "spawn_agent" and native_agent_type is None and not _managed_spawn_requested(payload):
             # An ordinary native child may use native delegation; this never
             # establishes a managed parent or task-control grant.
@@ -6960,8 +6986,7 @@ def _child_pre_tool_output(root: Path, payload: dict[str, Any]) -> str:
             target=normalized,
             blocked=True,
         )
-        return _permission_deny("THALIRIS_READONLY_ACTOR: this parallel dispatch declared no write workstream and was"
-                                " admitted read-only; repository writes need a declared write workstream")
+        return _permission_deny("THALIRIS_READONLY_ACTOR: this dispatch was admitted read-only. Repository writes require a separate authorized handoff.")
     if binding is not None and not binding.repo_write_allowed and _obvious_write_attempt(payload, broad=True):
         _best_effort_record(
             _record_protocol_deviation,
@@ -7764,6 +7789,7 @@ def _ordinary_native_role_routing(
     payload: dict[str, Any],
     *,
     enabled: bool = True,
+    work: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """Select defaults for an exact ordinary Thaliris profile without admission.
 
@@ -7795,8 +7821,16 @@ def _ordinary_native_role_routing(
         ), None
 
     routed_input = None
-    default_model, default_effort = roles.ROLE_MODEL_ROUTING_DEFAULTS[role]
-    if model is None and reasoning_effort is None:
+    default_model, default_effort = dispatch.defaults(role, work)
+    if work == "design":
+        for key in ("reasoning_effort", "model_reasoning_effort", "thinking"):
+            effort = tool_input.get(key)
+            conflict = dispatch.design_conflict(model or default_model, default_effort if effort is None else effort)
+            if conflict:
+                return _permission_deny(conflict), None
+    if work == "design" and model is not None and reasoning_effort is None:
+        routed_input = {**tool_input, "reasoning_effort": default_effort}
+    elif model is None and reasoning_effort is None:
         routed_input = dict(tool_input)
         routed_input["model"] = default_model
         routed_input["reasoning_effort"] = default_effort

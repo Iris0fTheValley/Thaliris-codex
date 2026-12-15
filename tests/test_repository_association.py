@@ -29,7 +29,7 @@ def test_parent_workspace_routes_spawn_start_wait_and_readonly_to_exact_task(evi
     raw = lifecycle.handle_hook(root.parent, "PreToolUse", request)
     assert "updatedInput" in raw, raw
     routed = json.loads(raw)["hookSpecificOutput"]["updatedInput"]
-    assert routed["model"] == "gpt-6-luna" and routed["reasoning_effort"] == "max"
+    assert routed["model"] == "gpt-6.2-sol" and routed["reasoning_effort"] == "high"
     child = {**_identity("investigator", "parent-workspace-child"), "cwd": str(root.parent)}
     lifecycle.handle_hook(root.parent, "PostToolUse", {**request,
         "tool_response": {"agent_id": child["agent_id"], "nickname": None}})
