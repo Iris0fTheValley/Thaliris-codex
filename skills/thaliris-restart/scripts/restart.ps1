@@ -1,7 +1,7 @@
 #requires -Version 7.3
 [CmdletBinding()]
 param(
-    [Parameter(Position=0)][ValidateSet('Save','Check','Arm','Watch','Restart','Finish','Cancel','RepairCli')]
+    [Parameter(Position=0)][ValidateSet('Save','Check','Inspect','Arm','Watch','Restart','Finish','Cancel','RepairCli')]
     [string]$Action = 'Check',
     [string]$Thread = $env:CODEX_THREAD_ID,
     [string]$Next,
@@ -11,30 +11,116 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-function Get-DesktopPair($pkg = (Get-AppxPackage -Name OpenAI.Codex)) {
-    if (!$pkg -or $pkg.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { throw 'Desktop package unavailable' }
-    $app = Join-Path $pkg.InstallLocation 'app/ChatGPT.exe'
-    $cli = Join-Path $pkg.InstallLocation 'app/resources/codex.exe'
-    $session = (Get-Process -Id $PID).SessionId
-    $rows = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='codex.exe'" |
-        Where-Object { $_.SessionId -eq $session })
-    $apps = @($rows | Where-Object { $_.ExecutablePath -eq $app })
-    $roots = @($apps | Where-Object { $_.ParentProcessId -notin $apps.ProcessId })
-    if ($roots.Count -ne 1) { throw 'No unique desktop in this Windows session' }
-    $parents = @($roots[0].ProcessId) + @($apps | Where-Object ParentProcessId -eq $roots[0].ProcessId | Select-Object -ExpandProperty ProcessId)
-    $servers = @($rows | Where-Object {
-        $_.ExecutablePath -eq $cli -and $_.ParentProcessId -in $parents -and $_.CommandLine -match '\sapp-server(?:\s|$)'
-    })
-    if ($servers.Count -ne 1) { throw 'No unique desktop app-server' }
-    @{ app = Get-ProcessKey $roots[0].ProcessId; server = Get-ProcessKey $servers[0].ProcessId }
+function Get-UserString($Name) {
+    $key = Get-Item -LiteralPath 'HKCU:\Environment'
+    if ($Name -in $key.GetValueNames() -and $key.GetValueKind($Name) -eq 'String') {
+        return $key.GetValue($Name)
+    }
 }
 
-function Get-ProcessKey([int]$Id) {
-    $p = Get-Process -Id $Id
-    @{ id = $p.Id; start = $p.StartTime.ToFileTimeUtc().ToString() }
+function Get-RegisteredPatchedCli($profileDir = [Environment]::GetFolderPath('UserProfile')) {
+    # Match only the user's persistent desktop override. Never execute this file here.
+    $expected = Join-Path $profileDir '.codex\core-patched\codex.exe'
+    if ((Get-UserString 'CODEX_CLI_PATH') -ne $expected) { return }
+    foreach ($part in @($profileDir, (Join-Path $profileDir '.codex'), (Split-Path $expected), $expected)) {
+        $entry = Get-Item -LiteralPath $part -Force
+        if ($entry.FullName -ne $part -or $entry.LinkType -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected core-patched link or path'
+        }
+    }
+    if ($entry.PSIsContainer) { throw 'Missing core-patched executable' }
+    return $expected
+}
+
+function Get-ObservedProcessKey($Row) {
+    # Win32_Process reports microseconds. Compare with the same live process at FILETIME precision.
+    $process = Get-Process -Id $Row.ProcessId -ErrorAction Stop
+    $started = $process.StartTime.ToFileTimeUtc()
+    if (!$Row.CreationDate -or $process.Id -ne $Row.ProcessId -or $process.SessionId -ne $Row.SessionId -or
+        $process.Path -ne $Row.ExecutablePath -or
+        [Math]::Abs($started - $Row.CreationDate.ToFileTimeUtc()) -ge 10 -or $process.HasExited) {
+        throw 'Desktop process changed during inspection'
+    }
+    @{ id = $process.Id; start = $started.ToString() }
+}
+
+function Assert-StorePackage($pkg) {
+    if (@($pkg).Count -ne 1 -or $pkg.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0' -or
+        $pkg.SignatureKind -ne 'Store' -or $pkg.IsDevelopmentMode -ne $false -or $pkg.Status -ne 'Ok' -or
+        ![IO.Path]::IsPathFullyQualified($pkg.InstallLocation)) {
+        throw 'No unique healthy Store desktop package'
+    }
+}
+
+function Test-ServerCommand($Row) {
+    # Only the executable and simple desktop -c key=value overrides may precede the verb.
+    # Never search prompts or the trailing configuration for a command.
+    $line = $Row.CommandLine
+    if ([string]::IsNullOrWhiteSpace($line)) { throw 'Unreadable desktop CLI command' }
+    if ($line -notmatch '\A(?:"([^"]+)"|([^" \t]+))(?:[ \t]+|\z)') { throw 'Ambiguous desktop CLI command' }
+    $exe = $Matches[1] ?? $Matches[2]
+    $tail = $line.Substring($Matches[0].Length)
+    while ($tail -cmatch '\A(?:-c|--config)(?:[ \t]+|=)(?:[^" \t=]+=[^" \t]+|"[^"=]+=[^"]*(?<!\\)")[ \t]+') {
+        $tail = $tail.Substring($Matches[0].Length)
+    }
+    if ($tail -cnotmatch '\A(?:app-server|"app-server")(?:[ \t]|\z)') {
+        if ($tail -match '\A(?:\w[\w-]*|"\w[\w-]*")(?:[ \t]|\z)') { return $false }
+        if ($tail -match '\bapp-server\b') { throw 'Ambiguous desktop CLI command' }
+        return $false
+    }
+    if ($exe -ne 'codex.exe' -and $exe -ne $Row.ExecutablePath) { throw 'Unexpected app-server command path' }
+    return $true
+}
+
+function Resolve-DesktopPair($pkg, $rows, [int]$session) {
+    Assert-StorePackage $pkg
+    $app = Join-Path $pkg.InstallLocation 'app\ChatGPT.exe'
+    $cli = Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
+    $rows = @($rows | Where-Object SessionId -eq $session)
+    $apps = @($rows | Where-Object { $_.Name -eq 'ChatGPT.exe' -and $_.ExecutablePath -eq $app })
+    $roots = @($apps | Where-Object { $_.ParentProcessId -notin $apps.ProcessId })
+    if ($roots.Count -ne 1) { throw 'No unique desktop in this Windows session' }
+    $main = $roots[0]
+    $parents = @($main) + @($apps | Where-Object ParentProcessId -eq $main.ProcessId)
+    # Count matching servers before classifying their binary, so mixed or unknown origins cannot win.
+    $servers = @($rows | Where-Object {
+        $_.Name -eq 'codex.exe' -and $_.ParentProcessId -in $parents.ProcessId -and
+        (Test-ServerCommand $_)
+    })
+    if ($servers.Count -ne 1) { throw 'No unique desktop app-server' }
+    $server = $servers[0]
+    $parent = @($parents | Where-Object ProcessId -eq $server.ParentProcessId)
+    if ($parent.Count -ne 1 -or $parent[0].CreationDate -lt $main.CreationDate -or
+        $server.CreationDate -lt $parent[0].CreationDate) { throw 'Invalid desktop process lineage' }
+    $source = 'store'
+    if ($server.ExecutablePath -ne $cli) {
+        $patched = Get-RegisteredPatchedCli
+        if (!$patched -or $server.ExecutablePath -ne $patched) { throw 'Unrecognized desktop app-server path' }
+        $source = 'core-patched'
+    }
+    $appKey = Get-ObservedProcessKey $main
+    if ($parent[0].ProcessId -ne $main.ProcessId) { $null = Get-ObservedProcessKey $parent[0] }
+    $serverKey = Get-ObservedProcessKey $server
+    $serverKey.source = $source
+    return @{app=$appKey;server=$serverKey}
+}
+
+function Get-DesktopPair($pkg = (Get-AppxPackage -Name OpenAI.Codex)) {
+    $session = (Get-Process -Id $PID).SessionId
+    $rows = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='codex.exe'")
+    Resolve-DesktopPair $pkg $rows $session
 }
 
 function Compare-DesktopPair($Old, $Now) {
+    # Format 1 records written before source tracking were Store-only.
+    foreach ($key in $Old.app, $Old.server, $Now.app, $Now.server) {
+        if ($key -isnot [Collections.IDictionary] -or ($key.id -isnot [int] -and $key.id -isnot [long]) -or $key.id -le 0 -or
+            $key.start -isnot [string] -or $key.start -notmatch '\A[1-9][0-9]{0,17}\z') { return 'PARTIAL' }
+    }
+    $oldSource = $Old.server.source
+    if (!$Old.server.Contains('source')) { $oldSource = 'store' }
+    if ($Now.server.source -isnot [string] -or $Now.server.source -cnotin 'store','core-patched' -or
+        $oldSource -isnot [string] -or $oldSource -cne $Now.server.source) { return 'PARTIAL' }
     $sameApp = $Old.app.id -eq $Now.app.id -and $Old.app.start -eq $Now.app.start
     $sameServer = $Old.server.id -eq $Now.server.id -and $Old.server.start -eq $Now.server.start
     if ($sameApp -and $sameServer) { return 'WAITING' }
@@ -81,19 +167,18 @@ function Wait-ForExitAndReopen($Row, $AppProcess) {
 function Open-IfPending($Row) {
     if (!(Test-Path -LiteralPath $file) -or (Read-Checkpoint).ticket -ne $Row.ticket -or
         [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge $Row.until) { return }
-    $app = Join-Path (Get-AppxPackage -Name OpenAI.Codex).InstallLocation 'app/ChatGPT.exe'
-    if (Get-Process -Name ChatGPT -ErrorAction Ignore | Where-Object {
-        $_.SessionId -eq (Get-Process -Id $PID).SessionId -and $_.Path -eq $app
+    $pkg = Get-AppxPackage -Name OpenAI.Codex
+    Assert-StorePackage $pkg
+    $app = Join-Path $pkg.InstallLocation 'app/ChatGPT.exe'
+    $session = (Get-Process -Id $PID).SessionId
+    if (Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop | Where-Object {
+        $_.SessionId -eq $session -and (!$_.ExecutablePath -or $_.ExecutablePath -eq $app)
     }) { return }
     Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -WindowStyle Hidden
 }
 
 function Get-UserCliPin {
-    $key = Get-Item -LiteralPath 'HKCU:\Environment'
-    $name = 'THALIRIS_CODEX_EXECUTABLE'
-    if ($name -in $key.GetValueNames() -and $key.GetValueKind($name) -eq 'String') {
-        return $key.GetValue($name)
-    }
+    Get-UserString 'THALIRIS_CODEX_EXECUTABLE'
 }
 
 function Set-UserCliPin($Path) {
@@ -104,10 +189,7 @@ function Repair-DesktopCli {
     $old = Get-UserCliPin
     if (!$old) { return @{status='PRESERVED'} }
     $pkg = Get-AppxPackage -Name OpenAI.Codex
-    if (@($pkg).Count -ne 1 -or $pkg.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0' -or
-        $pkg.SignatureKind -ne 'Store' -or $pkg.IsDevelopmentMode -or $pkg.Status -ne 'Ok') {
-        throw 'No unique healthy Store desktop package'
-    }
+    Assert-StorePackage $pkg
     $cli = Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
     if ($old -eq $cli) { return @{status='CURRENT'; processMatches=($env:THALIRIS_CODEX_EXECUTABLE -eq $cli)} }
     # Match only a previous version in this exact package family, architecture and library.
@@ -119,7 +201,8 @@ function Repair-DesktopCli {
         $null = Get-Item -LiteralPath $old -Force -ErrorAction Stop
         return @{status='PRESERVED'}
     } catch [System.Management.Automation.ItemNotFoundException] {}
-    $null = Get-DesktopPair $pkg
+    $observed = Get-DesktopPair $pkg
+    if ($observed.server.source -cne 'store') { throw 'Store CLI repair requires a running Store app-server' }
     $plan = @{status='STALE'; previous=$old; current=$cli; processMatches=($env:THALIRIS_CODEX_EXECUTABLE -eq $cli)}
     if (!$Apply) { return $plan }
     $plan.backup = Join-Path $base "cli-$([guid]::NewGuid()).json"
@@ -132,6 +215,7 @@ function Repair-DesktopCli {
 }
 
 function Invoke-RestartStep {
+    if ($Action -eq 'Inspect') { return @{status='OBSERVED'; now=Get-DesktopPair} }
     if ($Thread -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' -or
         ($env:CODEX_THREAD_ID -and $Thread -ne $env:CODEX_THREAD_ID)) { throw 'Select the current Codex thread' }
     $root = (Get-Item -LiteralPath .).FullName

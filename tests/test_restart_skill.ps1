@@ -3,8 +3,26 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../skills/thaliris-restart/scripts/restart.ps1')
 $temp = [IO.Directory]::CreateTempSubdirectory('thaliris-test-').FullName
 function Get-RestartDirectory { $temp }
-function Get-DesktopPair { $pair }
 function Start-Process { throw 'Unexpected launch' }
+function Get-AppxPackage { $package }
+function Get-CimInstance { $snapshot }
+function Get-Process($Id) {
+    if ($Id -eq $PID) { return @{SessionId=5} }
+    if (!$live[$Id]) { throw 'Missing fake process' }
+    return $live[$Id]
+}
+function Get-UserString($Name) {
+    if ($Name -eq 'CODEX_CLI_PATH') { return $settings.override }
+    if ($Name -eq 'THALIRIS_CODEX_EXECUTABLE') { return $settings.pin }
+    throw 'Unexpected setting'
+}
+function Set-UserCliPin($Path) { $settings.pin=$Path; $settings.writes++ }
+function New-TestProcess($Path, [int]$Id, [int]$Parent, $Command = '', $Session = 5) {
+    $time = [datetime]::UtcNow.Date.AddSeconds($Id)
+    $live[$Id] = @{Id=$Id; Path=$Path; SessionId=$Session; StartTime=$time.AddTicks(9); HasExited=$false}
+    [pscustomobject]@{Name=[IO.Path]::GetFileName($Path); ExecutablePath=$Path; SessionId=$Session
+        ProcessId=$Id; ParentProcessId=$Parent; CreationDate=$time; CommandLine=$Command}
+}
 function Step($Action, $Ticket) {
     $Next = 'test'
     Invoke-RestartStep
@@ -20,9 +38,91 @@ function Reject([scriptblock]$Call, $Pattern) {
     throw "Expected failure matching $Pattern"
 }
 if (!$Thread) { $Thread = [guid]::NewGuid().ToString() }
-$pair = @{app=Get-ProcessKey $PID; server=@{id=2; start='3'}}
 $path = Join-Path $temp "$Thread.json"
 try {
+    $package = @{InstallLocation=(Join-Path $temp 'OpenAI.Codex_26.1209.5187.0_x64__2p2nqsd0c76g0')
+        Architecture='X64'; Version='26.1209.5187.0'; Status='Ok'; SignatureKind='Store'
+        PackageFamilyName='OpenAI.Codex_2p2nqsd0c76g0'; IsDevelopmentMode=$false}
+    $desktop = Join-Path $package.InstallLocation 'app\ChatGPT.exe'
+    $current = Join-Path $package.InstallLocation 'app\resources\codex.exe'
+    $profileDir = Join-Path $temp 'Test User'
+    $patched = Join-Path $profileDir '.codex\core-patched\codex.exe'
+    $outside = Join-Path $temp 'other\core-patched\codex.exe'
+    $settings = @{override=$patched; writes=0}
+    $live = @{}
+    $main = New-TestProcess $desktop 10 1
+    $bridge = New-TestProcess $desktop 11 10
+    $store = New-TestProcess $current 20 10 'codex.exe app-server'
+    $server = New-TestProcess $patched 21 11 ('"' + $patched + '" -c features.code_mode_host=true app-server --analytics-default-enabled -c log=true')
+    $foreign = New-TestProcess $outside 22 11 'codex.exe app-server'
+    $unrelated = @(
+        New-TestProcess $patched 23 10 'codex.exe app-server' 6
+        New-TestProcess $patched 24 999 'codex.exe app-server'
+        New-TestProcess $patched 25 10 'codex.exe app-server-test'
+        New-TestProcess $current 26 10 'codex.exe exec "describe app-server here"'
+        New-TestProcess $outside 27 11 'codex.exe -c model=test exec app-server'
+        New-TestProcess $current 29 10 'codex.exe "exec" "app-server"'
+    )
+    # Substitute only the profile location. Exercise link and type checks on temporary files.
+    $resolvePatched = ${function:Get-RegisteredPatchedCli}
+    function Get-RegisteredPatchedCli { & $resolvePatched $profileDir }
+    [void][IO.Directory]::CreateDirectory($patched)
+    Reject { Get-RegisteredPatchedCli } 'Missing core-patched executable'
+    [IO.Directory]::Delete($patched)
+    [IO.File]::WriteAllText($patched, 'placeholder')
+    $link = Join-Path $temp 'alias.exe'
+    $null = New-Item -ItemType HardLink -Path $link -Target $patched
+    Reject { Get-RegisteredPatchedCli } 'link or path'
+    [IO.File]::Delete($link)
+    Expect (Get-RegisteredPatchedCli) $patched
+    $tree = @($main,$bridge) + $unrelated
+    $snapshot = $tree + $server
+    $inspection = Step Inspect
+    Expect $inspection.status OBSERVED
+    Expect (Test-Path -LiteralPath "$path.guard") $false
+    Expect (Test-Path -LiteralPath $path) $false
+    $pair = $inspection.now
+    Expect $pair.server.source core-patched
+    Expect $pair.server.id 21
+    Expect $pair.app.id 10
+    Expect (Resolve-DesktopPair $package ($tree + $store) 5).server.source store
+    Expect (Test-ServerCommand @{CommandLine='codex.exe --config "key=a b" "app-server"'}) $true
+    Reject { Resolve-DesktopPair $package $tree 5 } 'No unique desktop app-server'
+    Reject { Resolve-DesktopPair $package @($main,$server) 5 } 'No unique desktop app-server'
+    Reject { Resolve-DesktopPair $package ($tree + $server + $store) 5 } 'No unique desktop app-server'
+    Reject { Resolve-DesktopPair $package ($tree + $foreign + $store) 5 } 'No unique desktop app-server'
+    Reject { Resolve-DesktopPair $package ($tree + $foreign) 5 } 'Unrecognized'
+    $other = New-TestProcess $desktop 12 1
+    Reject { Resolve-DesktopPair $package ($snapshot + $other) 5 } 'No unique desktop in'
+    $early = New-TestProcess $patched 9 11 'codex.exe app-server'
+    Reject { Resolve-DesktopPair $package ($tree + $early) 5 } 'lineage'
+    $unreadable = New-TestProcess $current 28 10
+    Reject { Resolve-DesktopPair $package ($snapshot + $unreadable) 5 } 'Unreadable'
+    Reject { Test-ServerCommand @{CommandLine='other.exe app-server'; ExecutablePath=$patched} } 'command path'
+    Reject { Test-ServerCommand @{CommandLine='codex.exe --unknown app-server'} } 'Ambiguous'
+    foreach ($candidate in @($null,$outside,"$patched.bak")) {
+        $settings.override=$candidate
+        Reject { Get-DesktopPair } 'Unrecognized'
+    }
+    $settings.override=$patched
+    $live[10].Path=$outside
+    Reject { Get-DesktopPair } 'changed'
+    $live[10].Path=$desktop
+    $live[11].HasExited=$true
+    Reject { Get-DesktopPair } 'changed'
+    $live[11].HasExited=$false
+    $live[21].StartTime=$server.CreationDate.AddTicks(10)
+    Reject { Get-DesktopPair } 'changed'
+    $live[21].StartTime=$server.CreationDate.AddTicks(9)
+    $live[21].SessionId=6
+    Reject { Get-DesktopPair } 'changed'
+    $live[21].SessionId=5
+    $package.IsDevelopmentMode=$true
+    Reject { Get-DesktopPair } 'healthy Store'
+    $package.IsDevelopmentMode=$false
+    Reject { Resolve-DesktopPair @($package,$package) $snapshot 5 } 'healthy Store'
+
+    function Get-DesktopPair { $pair }
     Expect (Step Check).status NONE
     $a = (Step Save).ticket
     Expect (Step Check $a).status WAITING
@@ -33,19 +133,54 @@ try {
     try { Reject { Step Check } 'Wrong thread or project' } finally { Pop-Location }
     $guard = [IO.File]::Open("$path.guard",'Open','ReadWrite','None')
     try { Reject { Step Cancel $a } 'Open' } finally { $guard.Dispose() }
-    [IO.File]::WriteAllText("$path.$a.watch",'1234')
+    function Start-Process($FilePath,$ArgumentList,$WindowStyle) {
+        Expect ([IO.Path]::GetFileName($FilePath)) pwsh.exe
+        Expect $WindowStyle Hidden
+        Expect $ArgumentList[3] Watch
+        Expect $ArgumentList[-1] $a
+        [IO.File]::WriteAllText("$path.$a.watch",'1234')
+        @{Id=1234; HasExited=$false}
+    }
+    $armed = Step Arm $a
+    Expect $armed.status ARMED
+    Expect $armed.closeRequested $false
     Reject { Step Arm $a } 'Already armed'
     Expect (Step Cancel $a).status CANCELLED
     $b = (Step Save).ticket
     Reject { Step Cancel $a } 'replaced'
-    $pair.server.start = '4'
+    $pair.server.start = ([long]$pair.server.start + 1).ToString()
     Expect (Step Check).status PARTIAL
     Reject { Step Finish $b } 'not both'
     $pair.app.start = ([long]$pair.app.start + 1).ToString()
+    foreach ($source in 'store','unknown',$null) {
+        $pair.server.source=$source
+        Expect (Step Check).status PARTIAL
+        Reject { Step Finish $b } 'not both'
+    }
+    $pair.server.source='core-patched'
     Expect (Step Check).status REOPENED
     Reject { Step Finish $a } 'replaced'
     Expect (Step Finish $b).status FINISHED
     Reject { Step Finish $b } 'No pending'
+    $legacy = (Step Save).ticket
+    $data = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
+    $pair.app.start = ([long]$pair.app.start + 1).ToString()
+    $pair.server.start = ([long]$pair.server.start + 1).ToString()
+    $pair.server.source='store'
+    foreach ($badSource in 'core-patched','unknown','',$null) {
+        $data.before.server.source=$badSource
+        [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Depth 5))
+        Expect (Step Check $legacy).status PARTIAL
+        Reject { Step Finish $legacy } 'not both'
+    }
+    $data.before.server.Remove('source')
+    [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Depth 5))
+    $pair.server.source='core-patched'
+    Expect (Step Check $legacy).status PARTIAL
+    Reject { Step Finish $legacy } 'not both'
+    $pair.server.source='store'
+    Expect (Step Check $legacy).status REOPENED
+    Expect (Step Finish $legacy).status FINISHED
     $c = (Step Save).ticket
     $data = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
     $data.until = 1
@@ -59,9 +194,18 @@ try {
     $row = Read-Checkpoint
     $fake = [pscustomobject]@{calls=0; launches=0}
     $fake | Add-Member ScriptMethod WaitForExit { $this.calls++; $this.calls -ge 2 }
-    function Get-AppxPackage { @{InstallLocation=$temp} }
-    function Get-Process { }
-    function Start-Process { $fake.launches++ }
+    function Start-Process($FilePath,$ArgumentList) {
+        Expect ([IO.Path]::GetFileName($FilePath)) explorer.exe
+        Expect $ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
+        $fake.launches++
+    }
+    $snapshot = @($main)
+    Open-IfPending $row
+    Expect $fake.launches 0
+    $snapshot = @()
+    $package.Status='Disabled'
+    Reject { Open-IfPending $row } 'healthy Store'
+    $package.Status='Ok'
     Wait-ForExitAndReopen $row $fake
     Expect $fake.calls 2
     Expect $fake.launches 1
@@ -70,15 +214,8 @@ try {
     Expect $fake.launches 1
     Expect (Step Check).status NONE
     # Test only fake user settings. No registry writes or actual desktop restart.
-    $pkg = @{InstallLocation=(Join-Path $temp 'OpenAI.Codex_26.1209.5187.0_x64__2p2nqsd0c76g0')
-        Architecture='X64'; Version='26.1209.5187.0'; Status='Ok'; SignatureKind='Store'
-        PackageFamilyName='OpenAI.Codex_2p2nqsd0c76g0'; IsDevelopmentMode=$false}
-    $current = Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
     $old = $current.Replace('5187.0_x64','2770.0_x64')
-    $settings = @{pin=$old; writes=0}
-    function Get-AppxPackage { $pkg }
-    function Get-UserCliPin { $settings.pin }
-    function Set-UserCliPin($Path) { $settings.pin=$Path; $settings.writes++ }
+    $settings.pin=$old
     function Get-DesktopPair($pkg) {
         if ($settings.conflict) { $settings.pin='custom' }
         if ($settings.offline) { throw 'No unique desktop' }
@@ -87,6 +224,13 @@ try {
     Expect (Step RepairCli).status STALE
     Expect $settings.writes 0
     $Apply = $true
+    foreach ($source in 'core-patched','unknown',$null) {
+        $pair.server.source=$source
+        Reject { Step RepairCli } 'requires a running Store'
+        Expect $settings.writes 0
+        Expect $settings.pin $old
+    }
+    $pair.server.source='store'
     foreach ($candidate in @($null, 'codex', (Join-Path $temp 'codex.exe'), $old.Replace('_x64','_arm64'),
         $old.Replace('2770.0_x64','6000.0_x64'), $old.Replace('2p2nqsd0c76g0','foreign'))) {
         $settings.pin=$candidate
@@ -97,9 +241,9 @@ try {
     [IO.File]::WriteAllText($old,'retained')
     Expect (Step RepairCli).status PRESERVED
     $settings.pin=$old.Replace('2770.0_x64','2771.0_x64')
-    $pkg.SignatureKind='Developer'
+    $package.SignatureKind='Developer'
     Reject { Step RepairCli } 'Store desktop'
-    $pkg.SignatureKind='Store'
+    $package.SignatureKind='Store'
     $settings.offline=$true
     Reject { Step RepairCli } 'No unique desktop'
     $settings.offline=$false

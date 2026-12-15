@@ -166,12 +166,20 @@ the new process and the pinned runner separately.
 
 On Windows, copy [thaliris-restart](../skills/thaliris-restart/SKILL.md)
 with its enclosing directory to `~/.codex/skills/thaliris-restart` once.
-Invoke `$thaliris-restart` in the original thread. The skill pairs a local
-checkpoint with a temporary thread heartbeat when available. Arm only watches
+Invoke `$thaliris-restart` in the original thread. If the thread resumes on its
+own, check its existing ticket before doing more work. Use a temporary thread
+heartbeat only when a separate wake-up is needed and allowed. Arm only watches
 for normal exit. An independent operator can use Restart instead after confirming
 Host-wide idle. Do not combine them. If the watcher or heartbeat is unavailable,
 open the same thread and run Check. Only Finish consumes a verified restart.
 No permanent background service or scheduled shutdown is required.
+
+Use `& $tool Inspect` for a read-only snapshot without a checkpoint. It identifies
+the Store desktop and its unique app-server in this Windows session. The service
+can come from the package or the current user's `CODEX_CLI_PATH` pointing to
+`%USERPROFILE%\.codex\core-patched\codex.exe`. Check requires the same source on
+both sides of a restart. Older tickets without a source imply Store. A process
+snapshot alone cannot verify Host hooks or routing.
 
 After a Store update, a versioned `THALIRIS_CODEX_EXECUTABLE` may point to a removed
 desktop package even while another CLI on PATH works. In the restart skill, run
@@ -179,7 +187,8 @@ desktop package even while another CLI on PATH works. In the restart skill, run
 an authorized Controller should apply a STALE plan with `& $tool RepairCli -Apply`.
 This backs up the previous value and updates only a missing older executable in
 the same Store family, library and architecture after matching the running desktop
-and app-server. Existing processes retain their environment. An updated adapter
+and its packaged app-server. A core-patched server cannot authorize this repair.
+Existing processes retain their environment. An updated adapter
 can follow the repaired user setting even in a process that inherited the missing
 Store path. It checks the newer package path with Windows before using it.
 Recheck catalog freshness separately with the pinned runner.
