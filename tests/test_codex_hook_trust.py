@@ -251,15 +251,19 @@ def test_pinned_host_command_uses_variable_free_packed_expression_and_recognizes
     assert len(command) < 8191
     packed_expression = command[len(prefix):-1]
     assert "$" not in packed_expression
-    assert packed_expression.startswith(host_preflight._VARIABLE_FREE_PACKED_PREFIX)
+    assert packed_expression.startswith(host_preflight._HOOK_PREFIX)
     source = host_preflight.unpack_literal(packed_expression)
     assert source == lifecycle._pinned_host_source(script, executable, pin, runtime, "PreToolUse")
     assert lifecycle._pinned_host_payload(command) == {
         "script": str(script), "executable": str(executable), "sha": pin,
         "runtime": runtime, "event": "PreToolUse", "abi": lifecycle.MANAGED_HOOK_ABI,
     }
-    altered = prefix + host_preflight.packed_literal_without_variables(source + ";Write-Output 'altered'") + '"'
-    assert lifecycle._pinned_host_payload(altered) is None
+    gzip_command = prefix + host_preflight.packed_literal_without_variables(source) + '"'
+    assert lifecycle._pinned_host_payload(gzip_command) == lifecycle._pinned_host_payload(command)
+    assert lifecycle._pinned_host_payload(gzip_command, current_only=True) is None
+    for pack in (host_preflight.packed_hook_literal, host_preflight.packed_literal_without_variables):
+        altered = prefix + pack(source + ";Write-Output 'altered'") + '"'
+        assert lifecycle._pinned_host_payload(altered) is None
 
     legacy = lifecycle._legacy_pinned_host_command(script, executable, pin, runtime, "PreToolUse")
     assert lifecycle._pinned_host_payload(legacy) == lifecycle._pinned_host_payload(command)

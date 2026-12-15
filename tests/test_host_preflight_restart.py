@@ -98,6 +98,37 @@ def test_plain_payload_round_trips_exactly(path):
     assert lifecycle._pinned_host_payload(altered) is None
 
 
+def test_store_hook_commands_fit_windows_shell_with_full_wrapper():
+    profile = PureWindowsPath(r"C:\Users\sample")
+    home = profile / ".codex"
+    exe = (profile / r"AppData\Local\Packages\Example.Codex_2p2nqsd0c76g0\LocalCache\Local\Thaliris"
+           / r"runtimes\runtime-7b536fb62a5a442bb8d8633bb4ceda3f\Scripts\thaliris.exe")
+    sha = hashlib.sha256(b"launcher").hexdigest()
+    runtime = hashlib.sha256(b"runtime").hexdigest()
+    hooks = lifecycle.host_hook_spec(home, exe, sha, runtime)["hooks"]
+    prefix = 'powershell.exe -NoProfile -NonInteractive -Command "'
+    for event in lifecycle.HOOK_EVENTS:
+        command = hooks[event][0]["hooks"][0]["command"]
+        # subprocess.run(shell=True) includes the full ComSpec path and quotes.
+        shell_line = rf'C:\Windows\System32\cmd.exe /c "{command}"'
+        assert len(shell_line) <= 8191, (event, len(shell_line))
+        assert command.isascii() and "$" not in command
+        assert host_preflight.unpack_literal(command[len(prefix):-1]) == lifecycle._pinned_host_source(
+            home / lifecycle.HOST_HOOK_SCRIPT_NAME, exe, sha, runtime, event)
+        assert lifecycle._pinned_host_payload(command, current_only=True)["event"] == event
+
+
+def test_packed_hook_rejects_incomplete_trailing_and_oversized_data():
+    prefix, suffix = host_preflight._HOOK_PREFIX, host_preflight._HOOK_SUFFIX
+    literal = host_preflight.packed_hook_literal("Write-Output 'safe'")
+    data = base64.b64decode(literal[len(prefix):-len(suffix)])
+    for invalid in (data[:-1], data + b"trailing"):
+        with pytest.raises(ValueError):
+            host_preflight.unpack_literal(prefix + base64.b64encode(invalid).decode() + suffix)
+    with pytest.raises(ValueError):
+        host_preflight.unpack_literal(host_preflight.packed_hook_literal("X" * 65537))
+
+
 @windows
 def test_restricted_execution_policy_still_runs_the_pinned_preflight(tmp_path, pinned_test_thaliris):
     exe, _ = pinned_test_thaliris

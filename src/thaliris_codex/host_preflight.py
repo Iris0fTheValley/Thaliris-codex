@@ -565,6 +565,10 @@ _PACKED_PREFIX = "$r=[IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO
 _PACKED_SUFFIX = "')),[IO.Compression.CompressionMode]::Decompress));try{iex $r.ReadToEnd()}finally{$r.Dispose()};"
 _VARIABLE_FREE_PACKED_PREFIX = "iex ([IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('"
 _VARIABLE_FREE_PACKED_SUFFIX = "')),[IO.Compression.CompressionMode]::Decompress)).ReadToEnd())"
+# DeflateStream takes raw DEFLATE, saving the gzip header and trailer. Keep
+# the enum cast: an untyped 0 is ambiguous with CompressionLevel on PS 5/7.
+_HOOK_PREFIX = "iex ([IO.StreamReader]::new([IO.Compression.DeflateStream]::new([IO.MemoryStream][Convert]::FromBase64String('"
+_HOOK_SUFFIX = "'),[IO.Compression.CompressionMode]0)).ReadToEnd())"
 
 
 def packed_literal(source: str) -> str:
@@ -579,20 +583,37 @@ def packed_literal_without_variables(source: str) -> str:
     return _VARIABLE_FREE_PACKED_PREFIX + data + _VARIABLE_FREE_PACKED_SUFFIX
 
 
+def packed_hook_literal(source: str) -> str:
+    """Give paths and hex pins their own Huffman table on cmd's bounded line."""
+    header, marker, body = source.rpartition("try {$stream=")
+    stream = zlib.compressobj(level=9, wbits=-zlib.MAX_WBITS)
+    data = stream.compress(header.encode()) + stream.flush(zlib.Z_BLOCK)
+    data += stream.compress((marker + body).encode()) + stream.flush()
+    return _HOOK_PREFIX + base64.b64encode(data).decode("ascii") + _HOOK_SUFFIX
+
+
 def unpack_literal(source: str) -> str:
     """Decode for exact ownership comparison, never evaluation or authority."""
     if source.startswith(_PACKED_PREFIX):
         prefix, suffix = _PACKED_PREFIX, _PACKED_SUFFIX
     elif source.startswith(_VARIABLE_FREE_PACKED_PREFIX):
         prefix, suffix = _VARIABLE_FREE_PACKED_PREFIX, _VARIABLE_FREE_PACKED_SUFFIX
+    elif source.startswith(_HOOK_PREFIX):
+        prefix, suffix = _HOOK_PREFIX, _HOOK_SUFFIX
     else:
         return source
     if not source.endswith(suffix):
         raise ValueError("invalid packed Host literal")
     data = base64.b64decode(source[len(prefix):-len(suffix)], validate=True)
     try:
-        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-            raw = stream.read(65537)
+        if prefix == _HOOK_PREFIX:
+            inflater = zlib.decompressobj(wbits=-zlib.MAX_WBITS)
+            raw = inflater.decompress(data, 65537)
+            if not inflater.eof or inflater.unused_data:
+                raise ValueError("invalid packed Host literal")
+        else:
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                raw = stream.read(65537)
     except (OSError, EOFError, zlib.error) as exc:
         raise ValueError("invalid packed Host literal") from exc
     if len(raw) > 65536:

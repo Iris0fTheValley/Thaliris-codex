@@ -705,7 +705,7 @@ def _legacy_pinned_host_command(script: Path, executable: Path, executable_sha25
 def _pinned_host_command(script: Path, executable: Path, executable_sha256: str,
                          runtime_sha256: str | None, event: str) -> str:
     """Keep the packed loader variable-free for nested shells and the Windows line limit."""
-    source = host_preflight.packed_literal_without_variables(
+    source = host_preflight.packed_hook_literal(
         _pinned_host_source(script, executable, executable_sha256, runtime_sha256, event)
     )
     return 'powershell.exe -NoProfile -NonInteractive -Command "' + source + '"'
@@ -744,6 +744,7 @@ def _pinned_host_payload(command: str, *, current_only: bool = False) -> dict[st
         if current_only:
             return None
         if command not in {
+            packed_prefix + host_preflight.packed_literal_without_variables(_pinned_host_source(*args)) + '"',
             packed_prefix + host_preflight.packed_literal_without_variables(_pinned_host_source(*args, pre_scan=True)) + '"',
             _legacy_pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"]),
             _v041_pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"], payload["abi"]),
