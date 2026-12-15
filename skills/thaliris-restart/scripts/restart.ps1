@@ -88,7 +88,7 @@ function Test-ServerCommand($Row) {
             return $false
         }
         if ($arg -cin 'generate-json-schema','generate-ts','daemon','proxy','help') { return $false }
-        if ($arg -cne '--analytics-default-enabled') { throw 'Ambiguous desktop CLI command' }
+        if ($arg -cnotin '--analytics-default-enabled','--stdio') { throw 'Ambiguous desktop CLI command' }
     }
     if (!$server) { return $false }
     if ($exe -ne 'codex.exe' -and $exe -ne $Row.ExecutablePath) { throw 'Unexpected app-server command path' }

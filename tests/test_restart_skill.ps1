@@ -53,7 +53,7 @@ try {
     $main = New-TestProcess $desktop 10 1
     $bridge = New-TestProcess $desktop 11 10
     $store = New-TestProcess $current 20 10 'codex.exe app-server'
-    $server = New-TestProcess $patched 21 11 ('"' + $patched + '" -c features.code_mode_host=true app-server --analytics-default-enabled -c log=true -c model=test')
+    $server = New-TestProcess $patched 21 11 ('"' + $patched + '" -c features.code_mode_host=true app-server --analytics-default-enabled --stdio -c log=true -c model=test')
     $foreign = New-TestProcess $outside 22 11 'codex.exe app-server'
     $unrelated = @(
         New-TestProcess $patched 23 10 'codex.exe app-server' 6
@@ -90,6 +90,7 @@ try {
     Expect $pair.app.id 10
     Expect (Resolve-DesktopPair $package ($tree + $store) 5).server.source store
     Expect (Test-ServerCommand @{CommandLine='codex.exe --config "key=a b" "app-server"'}) $true
+    Expect (Test-ServerCommand @{CommandLine='codex.exe app-server --stdio'}) $true
     Expect (Test-ServerCommand @{CommandLine='codex.exe app-server --listen stdio:// --config="key=--help generate-ts" -c mode=daemon'}) $true
     Expect (Test-ServerCommand @{CommandLine='codex.exe -c "key=\"app-server help\"" app-server -c "key=\"proxy --print-startup-config\""'}) $true
     Expect (Test-ServerCommand @{CommandLine='codex.exe exec "app-server --unknown"'}) $false
@@ -97,9 +98,10 @@ try {
     Expect (Test-ServerCommand @{CommandLine='codex.exe --config=key=help app-server --listen=stdio:// --help'}) $false
     foreach ($command in 'generate-json-schema','generate-ts','daemon','proxy','help','--help','-h','--print-startup-config') {
         Expect (Test-ServerCommand @{CommandLine="codex.exe app-server $command"}) $false
+        Expect (Test-ServerCommand @{CommandLine="codex.exe app-server --stdio $command"}) $false
         Expect (Test-ServerCommand @{CommandLine=('codex.exe app-server --config "key=a b" "' + $command + '"')}) $false
     }
-    foreach ($suffix in '--unknown','future-command','-c','--config missing-value','--listen','-c "key=unterminated','"pro""xy"') {
+    foreach ($suffix in '--unknown','--stdio --unknown','--stdio=true','future-command','-c','--config missing-value','--listen','-c "key=unterminated','"pro""xy"') {
         Reject { Test-ServerCommand @{CommandLine="codex.exe app-server $suffix"} } 'Ambiguous'
     }
     Reject { Resolve-DesktopPair $package $tree 5 } 'No unique desktop app-server'
@@ -115,6 +117,7 @@ try {
     Reject { Resolve-DesktopPair $package ($snapshot + $unreadable) 5 } 'Unreadable'
     Reject { Test-ServerCommand @{CommandLine='other.exe app-server'; ExecutablePath=$patched} } 'command path'
     Reject { Test-ServerCommand @{CommandLine='codex.exe --unknown app-server'} } 'Ambiguous'
+    Reject { Test-ServerCommand @{CommandLine='codex.exe --stdio app-server'} } 'Ambiguous'
     foreach ($candidate in @($null,$outside,"$patched.bak")) {
         $settings.override=$candidate
         Reject { Get-DesktopPair } 'Unrecognized'
