@@ -52,22 +52,45 @@ function Assert-StorePackage($pkg) {
     }
 }
 
+function Read-DesktopArgument([ref]$Tail) {
+    # Consume one argument, including quoted spans. Pairs of backslashes and
+    # escaped quotes cannot open or close a span. Leave unrelated prompts unread.
+    if ($Tail.Value -cnotmatch '\A((?>[^ \t"\\]+|\\[\\"]?|"(?>[^"\\]+|\\[\\"]?)*"(?!"))+)(?:[ \t]+|\z)') {
+        throw 'Ambiguous desktop CLI command'
+    }
+    $Tail.Value = $Tail.Value.Substring($Matches[0].Length)
+    return $Matches[1] -creplace '\\([\\"])|"','$1'
+}
+
 function Test-ServerCommand($Row) {
-    # Only the executable and simple desktop -c key=value overrides may precede the verb.
-    # Never search prompts or the trailing configuration for a command.
     $line = $Row.CommandLine
     if ([string]::IsNullOrWhiteSpace($line)) { throw 'Unreadable desktop CLI command' }
     if ($line -notmatch '\A(?:"([^"]+)"|([^" \t]+))(?:[ \t]+|\z)') { throw 'Ambiguous desktop CLI command' }
     $exe = $Matches[1] ?? $Matches[2]
     $tail = $line.Substring($Matches[0].Length)
-    while ($tail -cmatch '\A(?:-c|--config)(?:[ \t]+|=)(?:[^" \t=]+=[^" \t]+|"[^"=]+=[^"]*(?<!\\)")[ \t]+') {
-        $tail = $tail.Substring($Matches[0].Length)
+    # Only overrides may precede the desktop verb. Consume option values
+    # before inspecting subcommands so configuration text cannot select a mode.
+    $server = $false
+    while ($tail) {
+        $arg = Read-DesktopArgument ([ref]$tail)
+        $name, $value = $arg -split '=', 2
+        if ($name -cin '-c','--config' -or ($server -and $name -ceq '--listen')) {
+            if ($null -eq $value) { $value = Read-DesktopArgument ([ref]$tail) }
+            if (!$value -or $value.StartsWith('-') -or ($name -cne '--listen' -and $value -cnotmatch '\A[^= \t]+=')) {
+                throw 'Ambiguous desktop CLI command'
+            }
+            continue
+        }
+        if ($arg -cin '-h','--help','-V','--version','--print-startup-config') { return $false }
+        if (!$server) {
+            if ($arg -ceq 'app-server') { $server = $true; continue }
+            if ($arg.StartsWith('-') -and $tail -match '\bapp-server\b') { throw 'Ambiguous desktop CLI command' }
+            return $false
+        }
+        if ($arg -cin 'generate-json-schema','generate-ts','daemon','proxy','help') { return $false }
+        if ($arg -cne '--analytics-default-enabled') { throw 'Ambiguous desktop CLI command' }
     }
-    if ($tail -cnotmatch '\A(?:app-server|"app-server")(?:[ \t]|\z)') {
-        if ($tail -match '\A(?:\w[\w-]*|"\w[\w-]*")(?:[ \t]|\z)') { return $false }
-        if ($tail -match '\bapp-server\b') { throw 'Ambiguous desktop CLI command' }
-        return $false
-    }
+    if (!$server) { return $false }
     if ($exe -ne 'codex.exe' -and $exe -ne $Row.ExecutablePath) { throw 'Unexpected app-server command path' }
     return $true
 }
