@@ -1,0 +1,112 @@
+"""Adaptive counters and the per-session evidence cursor, in private fixture tasks."""
+import json
+import uuid
+
+from thaliris import core, recovery
+from thaliris_codex import cli, lifecycle, recovery_context
+from tests.test_evidence_continuity_adapter import _event, _selected_message, _spawn
+from tests.test_verification_first_adapter import (
+    OWNER_HASH, _claim, _claims, _local_fact, _packet, _register, _revision, _run, _stop, adaptive_task,
+)
+
+
+def _output(root, response="next"):
+    return lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response=response))
+
+
+def test_counter_filter_keeps_other_diagnostic_changes(tmp_path):
+    state = {"task_id": str(uuid.uuid4()), "revision": 29, "status": "ACTIVE", "verification_results": []}
+
+    def deliver(count, other=1, **extra):
+        warning = {"code": "CONTROLLER_TOOL_OUTPUT", "threshold": 30_000, "tokens": count, **extra}
+        lines = {"Advisories": {"blocking": False, "items": [warning, {"code": "OTHER", "tokens": other}]}}
+        packet = {"task_revision": state["revision"], "unassociated_handoffs_total": 0, "unassociated_handoffs": []}
+        changed = recovery_context.delivery_delta(tmp_path, state, OWNER_HASH, packet, lines, reset=False)
+        assert "cursor_status" not in packet and "revision_changed" not in packet
+        return changed
+
+    assert deliver(30_001)
+    assert not deliver(31_600)
+    assert deliver(31_601, other=2)
+    assert deliver(31_602, other=2, detail="new diagnostic")
+    assert not deliver(31_603, other=2, detail="new diagnostic")
+    state["verification_results"].append({"id": "new-result-same-standing"})
+    assert deliver(31_604, other=2, detail="new diagnostic")
+
+
+def test_adaptive_output_warns_on_crossing_and_rearms_after_clear(adaptive_task, monkeypatch):
+    root, task_id = adaptive_task
+    limit = core.advisory_thresholds(root)["controller_tool_output_tokens"]
+    assert not _output(root, "x" * (4 * limit))
+    context, first = _packet(_output(root))
+    assert "Delegate broad reads and tests" in context and "No task-mode change needed" in context
+    warning = {"code": "CONTROLLER_TOOL_OUTPUT", "tokens": limit + 1, "threshold": limit}
+    assert first["Advisories"]["items"] == [warning]
+    cursor = recovery._task_file(root, task_id, f"evidence-cursors/{OWNER_HASH}.json")
+    original = cursor.read_bytes()
+    for result in ("a", {"result": "more"}, "x" * 400_000):
+        assert not _output(root, result)
+    assert cursor.read_bytes() == original
+    count = core.lane_counters(root, task_id)["controller_tool_output_tokens"]
+    assert count > 100_000
+    status = cli._task_status(root, suppress_protocol_notice=True)
+    assert status["Advisories"]["items"] == [{**warning, "tokens": count}]
+
+    thresholds = {**core.advisory_thresholds(root), "controller_tool_output_tokens": limit + 5}
+    monkeypatch.setattr(core, "advisory_thresholds", lambda root: thresholds)
+    _, updated = _packet(_output(root))
+    assert updated["Advisories"]["items"] == [{**warning, "threshold": limit + 5, "tokens": count + 1}]
+    assert not _output(root)
+    core.task_lane_counter(root, set_to=limit + 4)
+    assert not _output(root)
+    _, again = _packet(_output(root))
+    assert again["Advisories"]["items"][0]["tokens"] == limit + 6
+    assert not _output(root)
+
+
+def test_adaptive_revision_only_refresh_and_compaction(adaptive_task, capsys):
+    root, task_id = adaptive_task
+    _, initial = _packet(_output(root, "x" * 120_004))
+    assert _run(root, task_id, capsys, "task-update", "--role", "controller",
+                "--base-revision", str(initial["task_revision"]), "--json",
+                json.dumps({"active_work": ["review the changes"]}))[0] == 0
+    current = _revision(root)
+    assert current > initial["task_revision"]
+    refresh = json.loads(_output(root))["hookSpecificOutput"]["additionalContext"]
+    assert refresh == f"Current task revision {current} (next --base-revision)."
+    assert not _output(root)
+    compact = lifecycle.handle_hook(root, "SessionStart", _event(source="compact"))
+    _, recovered = _packet(compact)
+    assert recovered["task_revision"] == current and "task-status" in recovered["on_demand"]
+    assert recovered["Advisories"]["items"][0]["tokens"] == 30_003
+    assert not _output(root)
+
+
+def test_adaptive_old_cursor_preserves_carry_and_fresh_adverse_evidence(adaptive_task, capsys):
+    root, task_id = adaptive_task
+    _register(root, task_id, capsys, {"id": "R1", "workchain_ref": "opaque"})
+    assert "Use task-mode only with explicit user authorization" in _output(root)
+    old_id = _local_fact(root)
+    _, first = _packet(_output(root, "x" * 120_004))
+    assert first["unincorporated"][0]["observation_id"] == old_id
+    # Recreate the old token-sensitive digest and absence of a revision baseline.
+    cursor = recovery._task_file(root, task_id, f"evidence-cursors/{OWNER_HASH}.json")
+    legacy = json.loads(cursor.read_bytes())
+    legacy.pop("task_revision", None)
+    lines = {"Advisories": first["Advisories"]}
+    legacy["diagnostics"] = recovery_context._fingerprint([0, [], None, None, lines, []])
+    cursor.write_bytes(recovery.canonical_json(legacy))
+    _, transition = _packet(_output(root))
+    assert transition["unincorporated"] == [] and transition["unincorporated_total"] == 1
+    assert not _output(root)
+    new_id = _local_fact(root, "O-new")
+    context, fresh = _packet(_output(root))
+    assert fresh["unincorporated"][0]["observation_id"] == new_id
+    assert old_id not in context and "CONTROLLER_TOOL_OUTPUT" not in context
+    child, _ = _spawn(root, "investigator", "new-result", marker=_selected_message("C1"))
+    message = _claims(_claim("contradicts", "Mismatch at the checked boundary."))
+    assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+    _, adverse = _packet(_output(root))
+    assert adverse["unincorporated"][0]["claim"]["polarity"] == "contradicts"
+    assert adverse["task_revision"] == _revision(root)
+    assert not _output(root)

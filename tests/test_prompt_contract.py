@@ -81,8 +81,37 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
     concepts(controller_instructions.render(section="completion"),
              ("ordinary local diagnosis", "reversible repair", "smallest meaningful check", "exact rule or error"),
              ("criteria", "product completion", "evidence", "none alone determines product completion"))
-    assert "human_instruction, boundary, invariants, acceptance, execution_mode" in resident
+    start = resident.split("## Start", 1)[1].split("## Route", 1)[0]
+    assert "human_instruction, boundary, invariants, acceptance." in start
+    assert "Omit execution_mode (default delegated) unless the user explicitly chooses" in start
+    assert start.count("execution_mode") == 1
+    startup = normalized(controller_instructions.render(section="startup"))
+    assert "omit `execution_mode` for the delegated default on every new task" in startup
+    assert "preserve the admitted mode on continuation" in startup
+    route = controller_instructions.render(section="route")
+    concepts(route, ("delegate whole outcomes where allowed", "verification", "repair"),
+             ("keep decisions", "user contact", "spot-check", "no duplicate checks"),
+             ("persistent mode keeps ownership and quality", "same scope", "active owner"))
+    assert "Verify the user's paths with real inputs and outputs" in resident
+    concepts(controller_instructions.render(section="handoff"),
+             ("delivered result", "critical user paths", "boundary cases", "unverified"),
+             ("independent global decision", "wait for the needed unfinished child"),
+             ("rechecking diff logs runtime", "duplicates work", "pending decision"))
     assert prompt("controller") == ""
+
+
+def test_resident_start_fields_admit_delegated_and_preserve_user_choice(tmp_path):
+    from thaliris_codex import task_authority
+
+    start = controller_instructions.render(section="start")
+    keys = re.search(r"UTF-8 JSON (.+)\.", start).group(1).split(", ")
+    contract = dict(zip(keys, ("Fix the heading", "Page title", "Keep links", "Correct title"), strict=True))
+    source = tmp_path / "authority.json"
+    source.write_text(json.dumps(contract), encoding="utf-8")
+    assert task_authority.contract(str(source))["execution_mode"] == "delegated"
+    for mode in ("single-agent", "controller-direct", "adaptive", "delegated"):
+        source.write_text(json.dumps({**contract, "execution_mode": mode}), encoding="utf-8")
+        assert task_authority.contract(str(source))["execution_mode"] == mode
 
 
 def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
@@ -165,6 +194,11 @@ def test_astra_authority_and_native_defaults_are_separate_decisions():
 
 def test_runtime_ownership_has_one_normal_layer_per_concern():
     global_text = adapter._global_agents_block().decode()
+    owner = normalized(global_text.split("### Owning Controller only")[1].split("### Shared work")[0])
+    assert "omit `execution_mode` (default delegated) unless the user explicitly chooses" in owner
+    concepts(owner, ("preserve admitted mode", "ownership and quality", "persistent mode"),
+             ("delegate whole outcomes", "local checks and repair", "active owner"),
+             ("necessary user interaction", "targeted acceptance checks", "wait", "without repeating"))
     assert "verify contiguous offsets" not in global_text
     assert "controller-instructions --resident --offset 0" in global_text
     assert "controller_guidance_next_command" in global_text

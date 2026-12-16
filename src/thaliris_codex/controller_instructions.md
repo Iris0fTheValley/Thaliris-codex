@@ -6,47 +6,52 @@ and one selected procedure with `controller-instructions --section <name>`.
 
 ## Start
 
-Own decisions and global acceptance. On READY use the pinned runner alone
+On READY use pinned runner alone
 `--root <repo> --session-id <session> task-start <goal> --authority-contract <absolute-file>`.
-UTF-8 JSON: human_instruction, boundary, invariants, acceptance, execution_mode.
+UTF-8 JSON human_instruction, boundary, invariants, acceptance.
+Omit execution_mode (default delegated) unless the user explicitly chooses.
 Keep Task ID and frozen constraints.
 
 ## Route
 
-Delegated (default) children own local work and verification. Controller-direct
-allows auxiliaries only, adaptive all roles, single-agent none.
-Reassess work and open decisions on every dispatch, supplement, phase/quality
-change and after compaction, even in persistent mode. Keep same-scope supplements
-and repairs in the active owner's handoff.
+Delegate whole outcomes where allowed. Children own local work, verification
+and repair. Keep decisions, user contact and global acceptance.
+Spot-check for decisions. No duplicate checks.
+Direct modes are controller-direct (auxiliaries only), adaptive (all roles),
+single-agent (none).
+Reassess open decisions at every dispatch, supplement, phase/quality change and
+after compaction. Persistent mode keeps ownership and quality.
+Same scope stays with the active owner.
 
-`next_dispatch.work` keys (--section routing)
-- @SCREEN_DEFAULT@ | `screen` investigator (fixed-rule read-only batch)
-- @FACTS_DEFAULT@ | `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (checks), `curate` curator (knowledge)
-- @REASON_DEFAULT@ | `reason` reasoning-specialist (synthesis/plans), `review` reviewer (independent challenge)
-- min @ASTRA_MODEL@/high | `design` focused-implementer (creative/UI/animation or coupled work)
+`next_dispatch.work`
+- @SCREEN_DEFAULT@ `screen` investigator (fixed-rule read-only batch)
+- @FACTS_DEFAULT@ `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (checks), `curate` curator (knowledge)
+- @REASON_DEFAULT@ `reason` reasoning-specialist (synthesis/plans), `review` reviewer (independent challenge)
+- min @ASTRA_MODEL@/high `design` focused-implementer (creative/UI/animation or coupled work)
 
-Astra (including defaults) requires a matching user-set standing role preference
-or explicit approval for this task.
-Compare authorized models meeting acceptance by remaining cost across tool
-rounds, handoffs, checks and rework. Include uncached input, paid cache reads
-and output including reasoning. With little new input, Astra can cost less than
-Sol in fewer rounds. For a user-authorized cost override, keep the role and set
-both `model` and `reasoning_effort` at spawn. Omit both for ordinary Hook defaults.
+Astra including defaults needs a matching user-set standing role preference
+or explicit task approval.
+Compare authorized models meeting acceptance by remaining cost of tool
+rounds, handoffs, checks, rework, uncached input, paid cache reads and output
+including reasoning. Fewer rounds can favor Astra over Sol.
+For user-authorized cost overrides keep role, set model and reasoning_effort
+at spawn. Omit both for ordinary Hook defaults.
 
 ## Handoff
 
-After compaction read Fulfillment Index first. Bind work, candidate and requirement_refs
-via task-evidence-register. Spawn `expected_agent_type` fresh (fork_turns="none" or fork_context=false).
+After compaction read Fulfillment Index first. Use task-evidence-register.
+Spawn `expected_agent_type` fresh (fork_turns="none" or fork_context=false).
 Send exact candidate and requirement_refs, goal, scope, invariants, acceptance,
-sources, gaps and any declared check IDs. Give managed --root if different
-from the working directory. Leave methods open.
+sources, gaps, declared check IDs and managed --root if different from
+working directory. Leave methods open.
 
 ## Acceptance
 
-Verify the user's paths. Weigh FINAL, thaliris-claims and adverse evidence per
-candidate and criterion. Repair within scope. Judge via task-judge.
-For compiled requirements use task-check then task-verify --check ID.
-Preserve judgment-only requirements and VERIFICATION_WITHHELD.
+Verify the user's paths with real inputs and outputs. Weigh FINAL,
+thaliris-claims and adverse evidence per candidate and criterion.
+Route repair within scope. Use task-judge.
+Run task-check then task-verify --check ID for compiled requirements.
+Keep judgment-only requirements and VERIFICATION_WITHHELD.
 @WAITING_INSTRUCTIONS@
 Resolve execution risk before task-close.
 
@@ -110,10 +115,11 @@ Delegate through Thaliris dispatch only: Thaliris children cannot call MCP tools
 shell or schedule, and a read-only or unverified role may call only read-class MCP tools.
 On READY (or legacy DEFINITION_READY_ACTOR_UNKNOWN), create a separate UTF-8 JSON authority
 contract file selecting the actual human instruction, boundary, invariants,
-acceptance and, when the human chooses, execution_mode: delegated, controller-direct,
-single-agent or adaptive. Omitted mode defaults to delegated; an explicit human choice wins.
-Text fields are nonempty strings. Adaptive is the quick admission: it may omit boundary
-and invariants, which are then recorded as `unspecified`, and may add `write_surface`, a
+and acceptance. Omit `execution_mode` for the delegated default on every new task
+unless the human explicitly selects delegated, controller-direct, single-agent or
+adaptive. Preserve the admitted mode on continuation. Text fields are nonempty
+strings. If the user selects adaptive, the contract may omit boundary and
+invariants, which are then recorded as `unspecified`, and may add `write_surface`, a
 list of repo-relative globs the change is expected to stay inside. Then in a separate standalone direct tool call
 run `@RUNNER@ --root '<repo>' --session-id '<current-native-session-id>' task-start '<goal>' --authority-contract '<absolute-file-path>'`, using the quoted absolute file path.
 The contract argument is a file path, never inline JSON; do not combine invocations.
@@ -244,7 +250,9 @@ does not discard the raw receipt. The hot ledger still caps state at 512 KiB, an
 same authority, provenance and verification gates govern every projection and judgment.
 
 The first screen after compaction shows satisfied or reopened Fulfillment Index cases
-before the separate ACTIVE goal and active work. Use the exact request and case with
+before the separate ACTIVE goal, admitted mode and active work. Recover missing
+authority before routing. Keep the same owner for in-scope work and preserve the
+user's mode and acceptance criteria. Use the exact request and case with
 `task-fulfillment-list --request-id ID --case-id CASE` for one entry, including its
 `entry_sha256` for compare-and-set. Cursor delivery tracks content for the selected
 task and owning session. It prioritizes fresh adverse observations and judgments in
@@ -374,13 +382,16 @@ Static Astra medium/xhigh profiles also require authorization. Known children ca
 choose any Astra-family model for their own delegation. Preserve the authorization
 basis and restrictions in the selected handoff. The Hook cannot prove human intent.
 
-In delegated mode the selected child owns its investigation, implementation and
-verification working set. Delegate broad searches, call-site collection, log analysis,
-local testing and execution within those boundaries. Controller keeps the full goal,
-global facts and invariants, candidate judgments, contradictions and UNKNOWNs. Use
-precise spot-checks for pending global decisions. Controller-direct permits local
-execution and auxiliary roles only. Single-agent forbids children. Adaptive permits
-local execution and every registered role. Its non-blocking `Advisories` cover repeated
+In delegated mode assign whole outcomes. Give each permitted child its investigation,
+execution and verification working set, including broad searches, call-site collection,
+log analysis, local testing and in-scope repair as its role allows. Controller keeps
+the full goal, global facts and invariants, necessary user interaction, candidate
+judgments, contradictions and UNKNOWNs. Use precise spot-checks for pending global
+decisions. Persistent mode preserves this division and the same quality bar.
+Controller-direct permits local execution and auxiliary roles only.
+Single-agent forbids children. Adaptive permits local execution and every
+registered role. Prefer delegating substantial local work end to end in adaptive
+mode. Its non-blocking `Advisories` cover repeated
 check failure on distinct trees, changes outside `write_surface` or beyond the size
 threshold, judgment-only or contract requirements and heavy Controller tool output.
 When an advisory fires, prefer escalating
@@ -735,9 +746,14 @@ Distinguish binding decisions from open questions and optional recommendations.
 Name the evidence that would change the decision. Keep raw history and unrelated
 context out. Reuse established inventory and reopen decision-critical sources.
 
-In delegated mode, keep global decisions and precise spot-checks with Controller.
-Leave local reading, testing, diagnosis and repair to the executor. Finish independent
-work before waiting. A disputed fact in the result can justify a targeted source check.
+After dispatch, leave local reading, testing, diagnosis and repair to the executor.
+Give it the real inputs and acceptance criteria for the delivered result. It checks
+critical user paths and boundary cases, fixes local defects and reports limitations.
+If only a simulation is possible, identify which real behavior remains unverified.
+Rechecking its diff, logs or runtime while waiting duplicates that work. When no
+independent global decision remains, wait for the needed unfinished child.
+Integrate the results against the original goal and spot-check a disputed fact
+for a pending decision.
 
 Use a stable narrative base language and preserve precision-bearing original terms,
 quotations, distinctions and user formulations when translation would materially

@@ -1942,9 +1942,16 @@ Reuse `--controller-guidance-sha256 <digest>` across roots only with a complete
 copy in this active context. Reserve `--root <repo> controller-instructions`
 for missing context, recovery or Host maintenance.
 
-At each permitted dispatch, including after compaction or in persistent mode,
-match role and model to the deliverable and open decisions within frozen
-constraints. Use `thaliris-*` role descriptions (`--section routing` for details).
+For new tasks omit `execution_mode` (default delegated) unless the user explicitly
+chooses. Preserve the admitted mode, ownership and quality through compaction
+and persistent mode. Where allowed, delegate whole outcomes with local checks
+and repair. Keep same-scope work with its active owner. Retain decisions,
+necessary user interaction and targeted acceptance checks. With no independent
+work, wait for needed unfinished children without repeating their work.
+
+At each permitted dispatch match role and model to the deliverable and open
+decisions within frozen constraints. Use `thaliris-*` role descriptions
+(`--section routing` for details).
 Generic agents cannot substitute. For read-only work outside a managed task,
 choose the native role directly without bootstrap or `next_dispatch`.
 

@@ -10,7 +10,7 @@ import uuid
 import pytest
 
 from thaliris import core, fulfillment, recovery
-from thaliris_codex import cli, codex_adapter, lifecycle, roles, task_authority
+from thaliris_codex import cli, codex_adapter, lifecycle, recovery_context, roles, task_authority
 from tests.test_evidence_continuity_adapter import (
     evidence_task, _event, _observation, _preselect, _register_requirement, _selected_message, _spawn,
 )
@@ -53,6 +53,40 @@ def _record(root, request_id, case_id, label, receipt):
 
 def _marker(entry):
     return "\nthaliris-fulfillment: " + json.dumps({key: entry[key] for key in ("request_id", "case_id")})
+
+
+@pytest.mark.parametrize(("mode", "instruction"), [
+    ("delegated", "Delegate whole outcomes"),
+    ("adaptive", "Prefer delegating substantial local work end to end. Direct execution and all roles allowed"),
+    ("controller-direct", "Execute directly. Auxiliary roles only"),
+    ("single-agent", "Execute directly without children"),
+])
+def test_compaction_preserves_admitted_mode_and_work_ownership(evidence_task, mode, instruction):
+    root, _ = evidence_task
+    anchor = task_authority.read(root)
+    anchor["contract"]["execution_mode"] = mode
+    task_authority.write(root, anchor)
+    raw = lifecycle.handle_hook(root, "SessionStart", _event(
+        hook_event_name="SessionStart", cwd=str(root), source="compact"))
+    context, _ = _packet(raw)
+    screen = context.split("Evidence Continuity", 1)[0]
+    assert f"Preserve execution_mode={mode}. {instruction}" in screen
+    assert "Persistent mode preserves ownership, constraints and quality" in screen
+    assert task_authority.check(root)["contract"] == anchor["contract"]
+    if mode == "single-agent":
+        assert "next_dispatch" not in screen and "handoff" not in screen
+    else:
+        assert "local checks on real inputs and outputs, and permitted repairs" in screen
+        assert "necessary user interaction and targeted acceptance checks" in screen
+        assert "Without independent work, wait for needed unfinished children" in screen
+        assert "reselect `next_dispatch.work`" in screen
+
+
+def test_missing_mode_on_recovery_does_not_reapply_new_task_default(evidence_task):
+    root, _ = evidence_task
+    screen = recovery_context.recovery_first_screen(root, core._load_state(root), None)
+    assert "Execution mode UNKNOWN" in screen
+    assert "delegated" not in screen and "next_dispatch" not in screen
 
 
 def test_three_compactions_keep_nine_satisfied_entries_ahead_of_active_goal(evidence_task):

@@ -2163,15 +2163,20 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
             packet["inbox_pending"] = {"refs": pending[:_PACKET_LIST_MAX], "total": len(pending)}
     except (OSError, ValueError):
         packet["inbox_pending"] = {"status": "UNKNOWN"}
-    first_screen = recovery_context.recovery_first_screen(root, state) if compact else ""
+    first_screen = recovery_context.recovery_first_screen(
+        root, state, anchor["contract"]["execution_mode"] if anchor is not None else None) if compact else ""
+    # A revision-only refresh must still see standing diagnostics before the
+    # delivery cursor removes the unchanged lines from the outgoing packet.
+    standing = _lines_actionable(lines) or packet.get("inbox_pending") or pending_stop
     changed = recovery_context.delivery_delta(root, state, session_hash, packet, lines, reset=compact,
                                               pending_stop=pending_stop)
     refresh = packet.pop("refresh_revision", False)
+    revision_only = packet.pop("revision_changed", False)
     actionable = (packet.get("native_completion") or unassociated
                   or packet.get("unassociated_handoffs_status") == "UNKNOWN" or packet.get("inbox_pending")
                   or packet["unincorporated_total"] or packet["unresolved_judgments_total"]
                   or packet["latest_judgments_total"] or _lines_actionable(lines))
-    if refresh and not first_screen and not actionable:
+    if not first_screen and ((refresh and not actionable) or (revision_only and (standing or actionable))):
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
             f"Current task revision {state['revision']} (next --base-revision)."}})
     if not first_screen and (not changed or not actionable):
@@ -2299,8 +2304,12 @@ def _verification_line_text(lines: dict[str, Any]) -> str:
                  " could not be recorded. Read those FINAL reports and record their adverse findings yourself.\n")
     advisories = lines.get("Advisories", {})
     if advisories.get("items"):
-        text += ("Advisories (adaptive mode, non-blocking): " + ", ".join(str(item.get("code")) for item in advisories["items"]) +
-                 ". Consider escalating to delegated with task-mode.\n")
+        codes = [str(item.get("code")) for item in advisories["items"]]
+        text += "Advisories (adaptive mode, non-blocking): " + ", ".join(codes) + ". "
+        if "CONTROLLER_TOOL_OUTPUT" in codes:
+            text += "Delegate broad reads and tests to available roles. Request only key evidence. No task-mode change needed.\n"
+        else:
+            text += "Use task-mode only with explicit user authorization.\n"
     return text
 
 
