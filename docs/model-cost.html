@@ -164,11 +164,12 @@
   </footer>
 </main>
 <script id="pricing">
-  const models = [
-    {name: 'GPT-6 Luna', rates: [2.5, 0.25, 12.5]},
-    {name: 'GPT-6.2 Sol', rates: [50, 2.5, 250]},
-    {name: 'GPT-6.3 Astra', rates: [200, 10, 1000]}
-  ];
+  const models = {
+    luna: {name: 'GPT-6 Luna', rates: [2.5, 0.25, 12.5]},
+    terra: {name: 'GPT-6.1 Terra', rates: [25, 1.25, 125]},
+    sol: {name: 'GPT-6.2 Sol', rates: [50, 2.5, 250]},
+    astra: {name: 'GPT-6.3 Astra', rates: [200, 10, 1000]}
+  };
   // Number input step validation alone can admit near-integers that BigInt rejects.
   function validTokens(n, max = 1e12) {
     return Number.isInteger(n) && n >= 0 && n <= max;
@@ -190,8 +191,8 @@
     batch: {astra: {input: 30000, cached: 27000, output: 5000}, sol: {input: 30000, cached: 27000, output: 5000}}
   };
   function compareTask({astra, sol}) {
-    const a = price(models[2], astra);
-    const s = price(models[1], sol);
+    const a = price(models.astra, astra);
+    const s = price(models.sol, sol);
     return {rows: [a.row, s.row], delta: (a.units - s.units) / 4e6};
   }
 
@@ -216,12 +217,14 @@
     compare: '按同一验收标准分别填入累计 tokens。示例仅为假设，可自行修改。'
   };
   const get = id => document.getElementById(id);
-  for (const {name, rates} of models) {
+  const modelList = Object.values(models);
+  for (const {name, rates} of modelList) {
     for (const id of ['first', 'next']) get(id).add(new Option(name));
     get('rates').insertAdjacentHTML('beforeend',
       `<tr><th scope="row">${name}</th>${rates.map(rate => `<td>${rate}</td>`).join('')}</tr>`);
   }
-  get('first').selectedIndex = 2;
+  get('first').value = models.astra.name;
+  get('next').value = models.luna.name;
   const labels = ['未缓存', '已缓存', '输出', '新增上下文'];
   const formatter = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 6});
   const fmt = n => n > 0 && n < 0.000001 ? '＜0.000001' : formatter.format(n);
@@ -293,11 +296,10 @@
     }
     if (!valid) return;
 
-    const rows = models.map(model => estimate(model, input, output, cached));
+    const rows = modelList.map(model => estimate(model, input, output, cached));
     if (mixing) {
-      const index = get('first').selectedIndex;
-      const first = models[index];
-      const next = models[get('next').selectedIndex];
+      const first = modelList[get('first').selectedIndex];
+      const next = modelList[get('next').selectedIndex];
       const percent = get('share').valueAsNumber;
       const reuse = get('reuse').valueAsNumber;
       const share = percent / 100;
@@ -317,10 +319,11 @@
     } else if (!input) {
       get('insight').textContent = '总输入为零，缓存命中率不影响结果。';
     } else {
-      const savings = models.map(model => cached * (model.rates[0] - model.rates[1]) / 1e6);
+      const savings = modelList.map(({name, rates: [cold, warm]}) =>
+        `${name} 节省 ${fmt(cached * (cold - warm) / 1e6)}`);
       get('insight').textContent = hit
-        ? `相比全部冷读，Luna 节省 ${fmt(savings[0])}，Sol 节省 ${fmt(savings[1])}，Astra 节省 ${fmt(savings[2])} credits。缓存只降低输入成本。`
-        : '同等用量下，冷读时 Sol 的消耗是 Luna 的 20 倍，Astra 是 Luna 的 80 倍。提高缓存命中率，查看复用输入后的差异。';
+        ? `相比全部冷读，${savings.join('，')} credits。缓存只降低输入成本。`
+        : '同等用量下，冷读时 Terra、Sol、Astra 的消耗分别是 Luna 的 10、20、80 倍。提高缓存命中率，查看复用输入后的差异。';
     }
     renderRows(rows);
   }

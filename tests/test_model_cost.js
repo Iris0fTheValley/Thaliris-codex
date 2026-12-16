@@ -6,10 +6,17 @@ const html = fs.readFileSync('docs/model-cost.html', 'utf8');
 const source = html.match(/<script id="pricing">([\s\S]+?)<\/script>/)[1];
 const { models, estimate, handoffBudget, examples, compareTask, validTokens } = vm.runInNewContext(
   source + '\n({models, estimate, handoffBudget, examples, compareTask, validTokens})');
-const [luna, sol, astra] = models;
+const {luna, terra, sol, astra} = models;
 assert.equal(estimate(astra, 56945499, 227021, 55750784).total.toFixed(6), '1023.471840');
 assert.equal(estimate(sol, 1000000, 0, 1000000).total, 2.5);
 assert.equal(estimate(luna, 1000000, 0, 0).total, 2.5);
+const terraEstimate = estimate(terra, 2000000, 1000000, 1000000);
+assert.deepEqual(Array.from(terraEstimate.parts), [25, 1.25, 125]);
+assert.equal(terraEstimate.total, 151.25);
+assert.equal(estimate(astra, 2000000, 1000000, 1000000).total, 8 * terraEstimate.total);
+const terraHandoff = handoffBudget(astra, terra, 2000000, 1000000, 1000000, 100, 50, 42350000);
+assert.equal(terraHandoff.limit, 42350000n);
+assert.equal(terraHandoff.delta, 0);
 assert.equal(handoffBudget(astra, luna, 100000, 0, 5000, 70, 0, 6912500).delta, 0);
 assert.equal(handoffBudget(luna, astra, 100000, 100000, 0, 100, 0, 0).limit, null);
 assert.equal(handoffBudget(astra, astra, 0, 0, 0, 100, 0, 0).limit, 0n);
@@ -41,7 +48,8 @@ assert.equal(compareTask({astra: quarter,
   sol: {...large, input: 1e12 - 1, cached: 1e12 - 1}}).delta, 0.0000025);
 
 // Compare the exact integer cut-off with independent direct repricing on both sides.
-for (const first of models) for (const next of models) {
+const modelList = Object.values(models);
+for (const first of modelList) for (const next of modelList) {
   for (const cached of [0, 3847, 10001]) for (const reuse of [0, 29, 100]) {
     for (const share of [1, 57, 100]) {
       const base = estimate(first, 10001, 93, cached).total;

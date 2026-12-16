@@ -117,6 +117,7 @@ Choose `next_dispatch.work` from the deliverable. The control layer makes the se
 | `screen` | Investigator | Apply explicit rules to a narrow, read-only batch; one dispatch covers only that batch | gpt-6-luna / high |
 | `facts` | Investigator | Gather and cite facts, contradictions, and unknowns within the selected scope | gpt-6.2-sol / high |
 | `reason` | Reasoning Specialist | Synthesize evidence, independently challenge the direction, and plan options | gpt-6.3-astra / high |
+| `operate` | Implementer | Read the screen or follow an established workflow within the specified window and limits | gpt-6.1-terra / medium |
 | `implement` | Implementer | Implement a settled direction, repair ordinary local defects, and verify | gpt-6.2-sol / high |
 | `design` | Focused Implementer | Make and iterate on design choices within the brief, including creative production, visual/animation work, and coupled design | gpt-6.3-astra / high or above |
 | `verify` | Verifier (Codex compatibility role) | Independently check known acceptance criteria and evidence, read-only | gpt-6.2-sol / high |
@@ -125,7 +126,7 @@ Choose `next_dispatch.work` from the deliverable. The control layer makes the se
 
 The table gives defaults. When the user authorizes cost-based selection, the Controller can keep the role and set both `model` and `reasoning_effort` at dispatch. The `design` minimum remains gpt-6.3-astra/high. For equal quality, use the [calculator’s 同一任务 (Same task) mode](docs/model-cost.html) to compare the remaining cost through acceptance. Count the additional uncached input, cache reads and output (including reasoning) each option requires across retries, handoffs and verification. With little new input, Astra can cost less than Sol by finishing in fewer rounds. Sol has an advantage on large cold reads.
 
-Example, not a fixed sequence: use `screen` for a read-only batch with fixed rules; choose `facts` when facts are missing or `reason` to synthesize evidence, challenge the direction, or plan options. The Controller selects `implement`, `design`, `verify`, or `review` according to the current deliverable.
+To look up an order in a browser, give `operate` the entire routine workflow. Name the goal, tab, allowed side effects and stopping point. Keep one operator per surface. The Controller retains steps that require its interaction or a signed-in session the child cannot access. Use `implement` to write the lookup script, `screen` to filter existing records by fixed rules, `verify` to check existing results read-only and `design` to redesign the lookup page.
 
 `design` is refused if the effective model is below gpt-6.3-astra/high, uses another model family, has insufficient effort, or conflicts with a frozen constraint. If this work explicitly selects an allowed Astra model but omits effort, the Hook supplies high. The Hook fills other omitted model settings from the work type and bound role; explicit choices remain subject to user model selections and frozen constraints.
 
@@ -183,7 +184,7 @@ Open your project and describe a real change and its expected result. For exampl
 
 ### Model choice
 
-Switch work type with the deliverable: use one `screen` dispatch (Luna high) only for a narrow, read-only batch with fixed rules; ordinary fact gathering, settled implementation, verification, and curation default to Sol high; challenging a direction, creative/visual/animation or coupled design, and candidate review default to Astra high with user authorization. The Controller reconsiders after every deliverable, quality or phase change, and recovery. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to enter exact total input, cached input and output token counts. Each scenario remembers its cache settings. Mixed handoff shows how many extra uncached tokens the whole workload can absorb without increasing cost. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
+Switch work type with the deliverable: use one `screen` dispatch (Luna high) only for a narrow, read-only batch with fixed rules. Routine computer use defaults to Terra medium via `operate`. Ordinary fact gathering, settled implementation, verification, and curation default to Sol high; challenging a direction, creative/visual/animation or coupled design, and candidate review default to Astra high with user authorization. The Controller reconsiders after every deliverable, quality or phase change, and recovery. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to enter exact total input, cached input and output token counts. Each scenario remembers its cache settings. Mixed handoff shows how many extra uncached tokens the whole workload can absorb without increasing cost. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
 
 ### Project files
 

@@ -16,15 +16,15 @@ Keep Task ID and frozen constraints.
 
 Delegate whole outcomes where allowed. Children own local work, verification
 and repair. Keep decisions, user contact and global acceptance.
-Spot-check for decisions. No duplicate checks.
-Direct modes are controller-direct (auxiliaries only), adaptive (all roles),
-single-agent (none).
-Reassess open decisions at every dispatch, supplement, phase/quality change and
-after compaction. Persistent mode keeps ownership and quality.
-Same scope stays with the active owner.
+Spot-check only. No duplicate checks.
+controller-direct (auxiliaries only), adaptive (all roles), single-agent (none).
+Reassess open decisions every dispatch, supplement, phase/quality change
+and after compaction. Same scope retains active owner.
+Persistent mode keeps ownership and quality.
 
 `next_dispatch.work`
 - @SCREEN_DEFAULT@ `screen` investigator (fixed-rule read-only batch)
+- @OPERATE_DEFAULT@ `operate` implementer (routine computer use)
 - @FACTS_DEFAULT@ `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (checks), `curate` curator (knowledge)
 - @REASON_DEFAULT@ `reason` reasoning-specialist (synthesis/plans), `review` reviewer (independent challenge)
 - min @ASTRA_MODEL@/high `design` focused-implementer (creative/UI/animation or coupled work)
@@ -34,24 +34,24 @@ or explicit task approval.
 Compare authorized models meeting acceptance by remaining cost of tool
 rounds, handoffs, checks, rework, uncached input, paid cache reads and output
 including reasoning. Fewer rounds can favor Astra over Sol.
-For user-authorized cost overrides keep role, set model and reasoning_effort
+User-authorized cost overrides keep role. Set model and reasoning_effort
 at spawn. Omit both for ordinary Hook defaults.
 
 ## Handoff
 
 After compaction read Fulfillment Index first. Use task-evidence-register.
 Spawn `expected_agent_type` fresh (fork_turns="none" or fork_context=false).
-Send exact candidate and requirement_refs, goal, scope, invariants, acceptance,
-sources, gaps, declared check IDs and managed --root if different from
-working directory. Leave methods open.
+Send exact candidate, requirement_refs, goal, scope, invariants, acceptance,
+sources, gaps, declared check IDs, managed --root if working directory differs.
+Leave methods open.
 
 ## Acceptance
 
 Verify the user's paths with real inputs and outputs. Weigh FINAL,
 thaliris-claims and adverse evidence per candidate and criterion.
 Route repair within scope. Use task-judge.
-Run task-check then task-verify --check ID for compiled requirements.
-Keep judgment-only requirements and VERIFICATION_WITHHELD.
+Run task-check then task-verify --check ID for compiled items.
+Keep judgment-only items and VERIFICATION_WITHHELD.
 @WAITING_INSTRUCTIONS@
 Resolve execution risk before task-close.
 
@@ -338,13 +338,22 @@ example, screening sources for dates leaves a separate question about what the
 sources support. Use `facts` for cited findings, `reason` for research synthesis,
 planning, trade-offs or an independent challenge to assumptions, and `design` for
 creating or iterating on an animation. Controller weighs the recommendation.
-One assignment can own a coupled decision and its implementation. Assign `implement`
-only when the behavior is settled and the remaining choices are ordinary execution.
-Use `verify` for independent checks and `review` for independent challenge of a
-converged candidate. Both are optional. Curator owns only selected durable paths.
 
-For creative work, coupled decisions and substantive frontend work select `design`
-from the start. Delegate only to a fresh, isolated Focused Implementer with
+For routine computer use, give `operate` the whole independent workflow, such as
+reading an app screen or following a known page flow. Specify the goal, target
+tab or window, allowed side effects and stopping point. Keep one operator per
+surface. Retain only steps requiring Controller interaction or a signed-in session
+the child cannot access. A dispatch grants no extra permissions.
+
+Choose by outcome even when several roles use the same tool. Use `implement`
+for settled changes such as writing a specified automation script. An independent
+read-only check of existing evidence is `verify`. Use `review` for independent
+challenge of a converged candidate. Both checks are optional. Curator owns only
+selected durable paths.
+
+Keep a coupled decision and its implementation together. For creative work,
+coupled decisions and substantive frontend work select `design` from the start.
+Delegate only to a fresh, isolated Focused Implementer with
 at least `@ASTRA_MODEL@` at `high` (or newer Astra at high or above). This includes new UI,
 layout, component architecture, responsive behavior, interaction, animation,
 creative SVG and visual design, even for a few files or little code. Genuinely trivial,
@@ -417,6 +426,8 @@ context rebuilt after a switch. Reuse warm context within the active handoff.
 A rough comparison suffices. Use the applicable rate card. The Standard credits
 in `docs/model-cost.html` are distinct from plan allowances and API prices.
 
+- For a routine page flow, start with the `operate` default. Include screen
+  reads, expected retries and the cost of handing off session context.
 - For a settled edit with little uncached input, choose authorized Astra if
   shorter reasoning or fewer tool rounds make it cheaper than Sol. Keep
   `implement` and the ordinary Implementer. On the fresh native spawn pass

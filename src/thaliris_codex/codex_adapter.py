@@ -1958,8 +1958,10 @@ choose the native role directly without bootstrap or `next_dispatch`.
 Managed tasks prefer `next_dispatch.work` (`role` supported). Use `screen` only
 for fixed-rule read-only batches. Its model and effort do not carry over.
 `facts` gathers evidence, `reason` synthesizes, plans or challenges direction,
-`implement` executes settled changes, `design` owns creative work, animation or
-coupled decisions, `verify` checks compatibility, `review` challenges a finished
+`operate` owns a routine computer workflow (one operator per surface, specify
+target and allowed effects), `implement` executes settled changes or scripts,
+`design` owns creative work, animation or coupled decisions,
+`verify` checks existing evidence read-only, `review` challenges a finished
 candidate and `curate` maintains durable knowledge.
 
 ### Shared work

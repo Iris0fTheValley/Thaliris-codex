@@ -30,7 +30,9 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         work, role, _purpose, model_effort = (
             cell.strip().strip("`") for cell in line.strip("|").split("|")
         )
-        if work != "screen":
+        if work == "operate":
+            assert (role, model_effort) == ("implementer", "gpt-6.1-terra/medium")
+        elif work != "screen":
             routing_defaults[role] = model_effort
     for role in (*HIGH_ROLES, *SOL_ROLES):
         assert routing_defaults[role] == "/".join(roles.ROLE_MODEL_ROUTING_DEFAULTS[role])

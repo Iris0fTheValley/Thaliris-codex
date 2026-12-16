@@ -4,7 +4,7 @@ import json
 import pytest
 
 from thaliris import core
-from thaliris_codex import codex_adapter, codex_app_server, dispatch, lifecycle, roles
+from thaliris_codex import codex_adapter, codex_app_server, dispatch, lifecycle, roles, task_authority
 from tests.test_evidence_continuity_adapter import (
     evidence_task, _event, _identity, _opaque_request, _protected_evidence_bytes,
     _register_requirement, _spawn,
@@ -33,26 +33,30 @@ def updated(root, request):
 
 @pytest.mark.parametrize("work,role", [
     ("screen", "investigator"), ("facts", "investigator"), ("reason", "reasoning-specialist"),
-    ("implement", "implementer"), ("design", "focused-implementer"), ("verify", "verifier"),
+    ("operate", "implementer"), ("implement", "implementer"), ("design", "focused-implementer"), ("verify", "verifier"),
     ("review", "reviewer"), ("curate", "curator"),
 ])
 def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, work, role):
     root, task_id = evidence_task
     result = register(root, {"work": work}, requirements=[{"id": "R1", "workchain_ref": "opaque"}])
-    expected = ("gpt-6-luna", "high") if work == "screen" else roles.ROLE_MODEL_ROUTING_DEFAULTS[role]
+    special = {"screen": ("gpt-6-luna", "high"), "operate": ("gpt-6.1-terra", "medium")}
+    expected = special.get(work, roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert result["next_dispatch"] == {"work": work, "role": role, "expected_agent_type": "thaliris-" + role,
                                        "candidate": "C1", "requirement_refs": ["R1"]}
     hint = result["dispatch_hint"]
     assert hint["boundary"] and (hint["model"], hint["reasoning_effort"]) == expected
-    assert hint["source"] == ("screen-default" if work == "screen" else "role-default")
+    assert hint["source"] == (f"{work}-default" if work in special else "role-default")
     assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
-    request = _opaque_request(role, message="screen design implement")
+    if work == "operate":
+        assert "routine computer workflow" in hint["boundary"] and "allowed side effects" in hint["boundary"]
+    request = _opaque_request(role, message="operate screen design implement")
     route = updated(root, request)
     assert (route["model"], route["reasoning_effort"]) == expected
     state = ledger(root, task_id)
     assert "next_evidence_dispatch" not in state
     pending = state["pending_authorized_spawn"]
     assert pending["work"] == work
+    assert pending["expected_route"] == {"model": expected[0], "reasoning_effort": expected[1]}
     handoff = core._load_state(root)["evidence_continuity"]["handoffs"][-1]
     assert handoff["id"] == pending["handoff_id"] and "work" not in handoff
     assert "spawn_efforts" not in state  # routed defaults are not evidence of usage
@@ -65,6 +69,8 @@ def test_rejected_replacements_are_atomic_and_cancellation_retains_work(evidence
     before = _protected_evidence_bytes(root, task_id)
     for invalid in [
         *({"work": value, "role": "implementer"} for value in ("", "unknown", None, [], {}, 2)),
+        {"work": "operate", "role": "verifier"},
+        {"work": "operate", "expected_agent_type": "thaliris-focused-implementer"},
         {"work": "design", "role": "implementer"},
         {"work": "design", "expected_agent_type": "thaliris-implementer"},
         {"work": "design", "expected_agent_type": "thaliris-focused-implementer-astra-medium"},
@@ -136,6 +142,69 @@ def test_v1_screen_preserves_explicit_overrides(evidence_task, overrides, expect
     assert (route["model"], route.get("reasoning_effort")) == expected
     assert ledger(root, task_id)["pending_authorized_spawn"]["expected_route"] == {
         "model": expected[0], "reasoning_effort": expected[1]}
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    ({"model": "gpt-6.2-sol"}, ("gpt-6.2-sol", None)),
+    ({"reasoning_effort": "high"}, ("gpt-6.1-terra", "high")),
+    ({"model": "gpt-6.2-sol", "reasoning_effort": "xhigh"}, ("gpt-6.2-sol", "xhigh")),
+])
+def test_operate_preserves_explicit_overrides(evidence_task, overrides, expected):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    register(root, {"work": "operate"})
+    route = updated(root, _opaque_request(**overrides))
+    assert (route["model"], route.get("reasoning_effort")) == expected
+    assert ledger(root, task_id)["pending_authorized_spawn"]["expected_route"] == {
+        "model": expected[0], "reasoning_effort": expected[1]}
+
+
+@pytest.mark.parametrize("mode,denial", [
+    ("controller-direct", "THALIRIS_CONTROLLER_DIRECT_TASK"), ("single-agent", "THALIRIS_SINGLE_AGENT_TASK"),
+])
+def test_operate_cannot_bypass_admitted_mode(evidence_task, mode, denial):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    anchor = task_authority.read(root)
+    anchor["contract"]["execution_mode"] = mode
+    task_authority.write(root, anchor)
+    before = _protected_evidence_bytes(root, task_id)
+    with pytest.raises(ValueError, match=denial):
+        register(root, {"work": "operate"})
+    assert _protected_evidence_bytes(root, task_id) == before
+    assert denial in lifecycle.handle_hook(root, "PreToolUse", _opaque_request())
+
+
+def test_operate_obeys_frozen_binding(constrained):
+    root, _ = constrained
+    _register_requirement(root)
+    hint = register(root, {"work": "operate"}, session="root")["dispatch_hint"]
+    assert (hint["source"], hint["model"], hint["reasoning_effort"]) == ("luna-only", "gpt-6-luna", "xhigh")
+    assert "EXECUTION_CONSTRAINT" in lifecycle.handle_hook(root, "PreToolUse", spawn("implementer", model="gpt-6.1-terra"))
+    assert lifecycle.handle_hook(root, "PreToolUse", spawn("implementer")) == ""
+    assert ledger(root, core._load_state(root)["task_id"])["pending_authorized_spawn"]["expected_route"] == {
+        "model": "gpt-6-luna", "reasoning_effort": "xhigh"}
+
+
+@pytest.mark.parametrize("following", [{"work": "implement"}, {"role": "implementer"}, None])
+def test_operate_survives_compaction_but_never_carries_over_to_same_profile(evidence_task, following):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    register(root, {"work": "operate"})
+    assert "ISOLATION_REQUIRED" in lifecycle.handle_hook(root, "PreToolUse", _opaque_request(fork_turns="all"))
+    assert "DISPATCH_CONFLICT" in lifecycle.handle_hook(root, "PreToolUse", _opaque_request("verifier"))
+    lifecycle.handle_hook(root, "SessionStart", _event(hook_event_name="SessionStart", cwd=str(root), source="compact"))
+    assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == "operate"
+    request = _opaque_request(message="implement")
+    route = updated(root, request)
+    assert (route["model"], route["reasoning_effort"]) == ("gpt-6.1-terra", "medium")
+    lifecycle.handle_hook(root, "PostToolUse", {**request, "tool_response": {"agent_id": "operator", "nickname": None}})
+    assert lifecycle._record_subagent_start(root, _identity("implementer", "operator"))
+    assert ledger(root, task_id)["children"][-1]["work"] == "operate"
+    if following:
+        register(root, following)
+    route = updated(root, _opaque_request(message="operate an app"))
+    assert (route["model"], route["reasoning_effort"]) == ("gpt-6.2-sol", "high")
 
 
 def test_nested_scanner_and_wrong_top_level_target_never_take_screen(evidence_task):

@@ -122,7 +122,7 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     assert 'fork_turns="none"' in resident and 'fork_context=false' in resident
     concepts(resident, ("ordinary Hook defaults", "omit both", "model", "reasoning_effort"),
              ("screen fixed-rule read-only batch", "facts discovery", "reason synthesis/plans"),
-             ("implement settled edits", "design creative/UI/animation or coupled work"),
+             ("operate routine computer use", "implement settled edits", "design creative/UI/animation or coupled work"),
              ("verify checks", "review independent challenge", "curate knowledge"))
     assert "expected_agent_type" in resident
     assert "no quota, fixed sequence, keyword or size heuristic" in routing
@@ -133,14 +133,18 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     assert "research synthesis" in routing
     assert "`role` alone" in routing and "If both are present they must agree" in routing
     rows = [line.split(" | ") for line in routing.splitlines() if line.startswith("| `")]
-    assert len(rows) == len(dispatch.WORK_ROLES) == 8
+    assert len(rows) == len(dispatch.WORK_ROLES) == 9
     for cells, (work, role) in zip(rows, dispatch.WORK_ROLES.items()):
         assert cells[:2] == [f"| `{work}`", f"`{role}`"]
-        assert cells[2] == (dispatch.SCREEN_BOUNDARY if work == "screen" else roles.get_role(role).purpose)
+        assert cells[2] == dispatch.boundary(role, work)
         default = "/".join(dispatch.defaults(role, work))
         assert cells[3] == default + " |"
         # Each copyable key must exclude its description and name the exact role.
         assert any(f"`{work}` {role} (" in line and default in line for line in resident.splitlines()), work
+    concepts(routing, ("whole independent workflow", "reading an app screen", "known page flow",
+                       "goal", "target tab or window", "allowed side effects", "one operator per surface"),
+             ("Controller interaction", "signed-in session", "no extra permissions"),
+             ("specified automation script", "read-only check", "expected retries"))
     selection = json.loads(re.search(r'`({"requirements":.*"next_dispatch":.*})`', routing).group(1))
     assert dispatch.resolve(selection["next_dispatch"])["role"] == "investigator"
     assert selection["next_dispatch"]["work"] == "facts"
@@ -199,6 +203,7 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
     concepts(owner, ("preserve admitted mode", "ownership and quality", "persistent mode"),
              ("delegate whole outcomes", "local checks and repair", "active owner"),
              ("necessary user interaction", "targeted acceptance checks", "wait", "without repeating"))
+    concepts(owner, ("operate routine computer workflow", "one operator per surface", "target and allowed effects"))
     assert "verify contiguous offsets" not in global_text
     assert "controller-instructions --resident --offset 0" in global_text
     assert "controller_guidance_next_command" in global_text

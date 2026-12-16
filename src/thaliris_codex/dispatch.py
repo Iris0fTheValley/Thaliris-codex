@@ -10,6 +10,7 @@ WORK_ROLES = {
     "screen": "investigator",
     "facts": "investigator",
     "reason": "reasoning-specialist",
+    "operate": "implementer",
     "implement": "implementer",
     "design": "focused-implementer",
     "verify": "verifier",
@@ -18,6 +19,16 @@ WORK_ROLES = {
 }
 SCREEN_DEFAULT = ("gpt-6-luna", "high")
 SCREEN_BOUNDARY = "Read-only batch screening by explicit rules. Return uncertain cases for judgment."
+
+# Only these deliverables specialize their ordinary role for one dispatch.
+_WORK_DEFAULTS = {
+    "screen": SCREEN_DEFAULT,
+    "operate": ("gpt-6.1-terra", "medium"),
+}
+_WORK_BOUNDARIES = {
+    "screen": SCREEN_BOUNDARY,
+    "operate": "Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects.",
+}
 
 
 def valid_work(record: dict, *, unresolved: bool) -> bool:
@@ -67,7 +78,11 @@ def resolve(selection: object) -> dict:
 
 
 def defaults(role: str, work: str | None) -> tuple[str, str]:
-    return SCREEN_DEFAULT if work == "screen" else roles.ROLE_MODEL_ROUTING_DEFAULTS[role]
+    return _WORK_DEFAULTS.get(work, roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
+
+
+def boundary(role: str, work: str | None) -> str:
+    return _WORK_BOUNDARIES.get(work, roles.get_role(role).purpose)
 
 
 def design_conflict(model: object, effort: object) -> str:
@@ -98,8 +113,8 @@ def hint(root: Path, selection: dict, constraint: str | None) -> dict:
             model, effort, source = binding["model"], binding["reasoning_effort"], constraint
     elif model is None:
         model, effort = defaults(role, work)
-        source = "screen-default" if work == "screen" else "role-default"
+        source = f"{work}-default" if work in _WORK_DEFAULTS else "role-default"
     if work == "design" and (conflict := design_conflict(model, effort)):
         raise ValueError(conflict)
     return {"model": model, "reasoning_effort": effort, "source": source,
-            "boundary": SCREEN_BOUNDARY if work == "screen" else roles.get_role(role).purpose}
+            "boundary": boundary(role, work)}

@@ -73,6 +73,10 @@ def test_compaction_preserves_admitted_mode_and_work_ownership(evidence_task, mo
     assert f"Preserve execution_mode={mode}. {instruction}" in screen
     assert "Persistent mode preserves ownership, constraints and quality" in screen
     assert task_authority.check(root)["contract"] == anchor["contract"]
+    if mode in ("delegated", "adaptive"):
+        assert "`operate`" in screen and "one operator per surface" in screen
+    else:
+        assert "`operate`" not in screen
     if mode == "single-agent":
         assert "next_dispatch" not in screen and "handoff" not in screen
     else:

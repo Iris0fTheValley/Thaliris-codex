@@ -223,11 +223,18 @@ resolved role and exact dispatch.
 | `screen` | investigator | gpt-6-luna / high, one dispatch |
 | `facts` | investigator | gpt-6.2-sol / high |
 | `reason` | reasoning-specialist | gpt-6.3-astra / high |
+| `operate` | implementer | gpt-6.1-terra / medium, one dispatch |
 | `implement` | implementer | gpt-6.2-sol / high |
 | `design` | focused-implementer | gpt-6.3-astra / high or above |
 | `verify` | verifier | gpt-6.2-sol / high |
 | `review` | reviewer | gpt-6.3-astra / high |
 | `curate` | curator | gpt-6.2-sol / high |
+
+`operate` gives the ordinary `thaliris-implementer` one routine computer workflow.
+Specify the goal, target, permitted side effects and stopping point. Assign one
+operator per window or tab. Keep steps requiring the Controller's own session
+with the Controller. The selection grants no additional permissions. Subsequent
+`implement` and role-only Implementer selections retain their ordinary default.
 
 Controller selects `work` and re-evaluates it after each deliverable, quality or phase
 change and recovery. Hook supplies omitted model and effort after the existing route

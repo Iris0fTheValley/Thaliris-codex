@@ -256,6 +256,10 @@ def recovery_first_screen(root: Path, state: dict | None, execution_mode: str | 
                 "For a new dispatch, reselect `next_dispatch.work` by deliverable and open decisions. "
                 "Compare remaining costs afresh among authorized options meeting acceptance. "
                 "See `--section routing` as needed.")
+        if execution_mode in ("delegated", "adaptive"):
+            output.append(
+                "Use `operate` for independent routine computer workflows. Keep one operator per surface "
+                "and preserve limits on side effects.")
         if state["active_work"]:
             output.append("Active work: " + " | ".join(item[:200] for item in state["active_work"][:4]))
         if "capacity-continuation" in core._known_ids(state, "evidence_refs"):

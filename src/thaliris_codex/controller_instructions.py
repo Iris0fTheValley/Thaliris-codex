@@ -52,7 +52,7 @@ def render(runner: str = "<installed pinned runner>", *, section: str | None = N
     source = Path(__file__).with_suffix(".md").read_text(encoding="utf-8")
     rows = []
     for work, role in dispatch.WORK_ROLES.items():
-        purpose = dispatch.SCREEN_BOUNDARY if work == "screen" else roles.get_role(role).purpose
+        purpose = dispatch.boundary(role, work)
         default = "/".join(dispatch.defaults(role, work))
         source = source.replace(f"@{work.upper()}_DEFAULT@", default)
         rows.append(f"| `{work}` | `{role}` | {purpose} | {default} |")

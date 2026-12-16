@@ -117,6 +117,7 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | `screen` | Investigator | 仅对只读输入按明确规则做窄范围批筛；一次派发只处理所选批次 | gpt-6-luna / high |
 | `facts` | Investigator | 在选定范围收集并引用事实、矛盾和未知项 | gpt-6.2-sol / high |
 | `reason` | Reasoning Specialist | 综合证据、独立质疑方向并策划方案 | gpt-6.3-astra / high |
+| `operate` | Implementer | 在指定窗口或标签页读屏、执行既定流程，遵守约定的操作边界 | gpt-6.1-terra / medium |
 | `implement` | Implementer | 按已确定的方向实现，修复普通本地缺陷并验证 | gpt-6.2-sol / high |
 | `design` | Focused Implementer | 在简报内作出设计选择并迭代，包括创意制作、视觉/动画和耦合设计 | gpt-6.3-astra / high 或更高 |
 | `verify` | Verifier（Codex 兼容角色） | 对已知验收标准和证据做独立只读检查 | gpt-6.2-sol / high |
@@ -125,7 +126,7 @@ Controller 必须同时具备以下能力，每一项都很重要：
 
 表中列出默认配置。用户授权按成本选型时，Controller 可保留角色，派发时同时指定 `model` 和 `reasoning_effort`。`design` 仍至少需要 gpt-6.3-astra/high。交付质量相同时，用[计算器的「同一任务」模式](docs/model-cost.html)比较从现在到验收的总成本。估算时按各方案实际新增的未缓存输入、缓存读取和输出（含推理）计算，也要算上重试、交接和验证。新增输入少时，Astra 若能少跑几轮，可能比 Sol 更省。需要大量冷读时，Sol 更有优势。
 
-例：这不是固定流程。按明确规则批筛时选 `screen`；需要补事实时可选 `facts`，需要综合证据、质疑方向或策划方案时可选 `reason`。根据当前交付物，再由 Controller 选择 `implement`、`design`、`verify` 或 `review`。
+同样在浏览器里工作，按既定步骤查询订单状态可把整段流程交给 `operate`。交接时说清目标、在哪个标签页操作、允许产生哪些变化、在哪里停。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。编写查询脚本用 `implement`，按固定规则批筛已有记录用 `screen`，独立只读核对已有结果用 `verify`，重新设计查询页面用 `design`。
 
 `design` 若有效模型低于 gpt-6.3-astra/high、使用其他模型家族、effort 不足，或违反冻结约束，派发会被拒绝。该工作类型显式选择可用的 Astra 模型但省略 effort 时，Hook 补 high。其余模型由 Hook 按工作类型和绑定角色补齐；显式选择仍须符合用户模型选择和冻结约束。
 
@@ -185,7 +186,7 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 ### 怎样选模型
 
-按交付物切换工作类型：只有只读、范围窄且规则固定的批筛用一次 `screen`（Luna high）；事实调查、已定向实现、验证和整理默认 Sol high；质疑方向、创意/视觉/动画与耦合设计、候选挑战默认选 Astra high，使用前须确认授权。每个交付物完成、质量要求或阶段改变，以及恢复后，Controller 都重新判断下一步。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
+按交付物切换工作类型：只有只读、范围窄且规则固定的批筛用一次 `screen`（Luna high）；常规电脑操作用 `operate`（Terra medium）；事实调查、已定向实现、验证和整理默认 Sol high；质疑方向、创意/视觉/动画与耦合设计、候选挑战默认选 Astra high，使用前须确认授权。每个交付物完成、质量要求或阶段改变，以及恢复后，Controller 都重新判断下一步。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
 
 ### 项目文件
 
