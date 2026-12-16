@@ -119,16 +119,18 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | `reason` | Reasoning Specialist | 综合证据、独立质疑方向并策划方案 | gpt-6.3-astra / high |
 | `operate` | Implementer | 在指定窗口或标签页读屏、执行既定流程，遵守约定的操作边界 | gpt-6.1-terra / medium |
 | `implement` | Implementer | 按已确定的方向实现，修复普通本地缺陷并验证 | gpt-6.2-sol / high |
-| `design` | Focused Implementer | 在简报内作出设计选择并迭代，包括创意制作、视觉/动画和耦合设计 | gpt-6.3-astra / high 或更高 |
+| `design` | Focused Implementer | 解决不涉及创意或审美取舍的耦合工程问题 | gpt-6.3-astra / high 或更高 |
+| `creative` | Focused Implementer | 制作和迭代需要创意或审美判断的作品 | 仅 gpt-6.3-astra，effort 至少 high |
 | `verify` | Verifier（Codex 兼容角色） | 对已知验收标准和证据做独立只读检查 | gpt-6.2-sol / high |
-| `review` | Reviewer | 独立挑战已收敛候选并寻找反证 | gpt-6.3-astra / high |
+| `review` | Reviewer | 独立只读挑战已收敛候选的技术实现 | gpt-6.3-astra / high |
+| `critique` | Reviewer | 只读评审实际作品的创意与审美质量，比较、选稿或评分 | 仅 gpt-6.3-astra，effort 至少 high |
 | `curate` | Curator | 依据控制层选定的材料整理指定持久知识与 INDEX | gpt-6.2-sol / high |
 
-表中列出默认配置。用户授权按成本选型时，Controller 可保留角色，派发时同时指定 `model` 和 `reasoning_effort`。`design` 仍至少需要 gpt-6.3-astra/high。交付质量相同时，用[计算器的「同一任务」模式](docs/model-cost.html)比较从现在到验收的总成本。估算时按各方案实际新增的未缓存输入、缓存读取和输出（含推理）计算，也要算上重试、交接和验证。新增输入少时，Astra 若能少跑几轮，可能比 Sol 更省。需要大量冷读时，Sol 更有优势。
+**创意制作、选稿和审美评审**只走 `creative`、`critique` 两条原生路径，模型须精确匹配 `gpt-6.3-astra`，effort 至少 `high`。外部方案仅限用户允许且实际可用的 Gemini，仍受任务和数据权限约束。其他模型可以读屏、测量溢出或核对时长，不能替作品作审美判断。Hook 检查声明的工作类型和配置，Controller 对工作分类负责。
 
-同样在浏览器里工作，按既定步骤查询订单状态可把整段流程交给 `operate`。交接时说清目标、在哪个标签页操作、允许产生哪些变化、在哪里停。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。编写查询脚本用 `implement`，按固定规则批筛已有记录用 `screen`，独立只读核对已有结果用 `verify`，重新设计查询页面用 `design`。
+例如按既定步骤查订单，把整段流程交给 `operate`，说明目标、标签页、允许的操作和停止条件。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。写查询脚本、适配真实输入、运行测试和修复交给 `implement`。`verify` 可只读核对已有结果。重做页面视觉用 `creative`，比较成稿用 `critique`，解决不涉及审美的组件联动用 `design`。主控依据用户实际看到的结果验收，定向抽查仍会影响决策的缺口。
 
-`design` 若有效模型低于 gpt-6.3-astra/high、使用其他模型家族、effort 不足，或违反冻结约束，派发会被拒绝。该工作类型显式选择可用的 Astra 模型但省略 effort 时，Hook 补 high。其余模型由 Hook 按工作类型和绑定角色补齐；显式选择仍须符合用户模型选择和冻结约束。
+用户授权按成本选型时，保留角色，在派发时同时指定 `model` 和 `reasoning_effort`。`design` 允许同系列更新版本，仍至少需要 gpt-6.3-astra/high。该工作类型显式选择可用的 Astra 模型但省略 effort 时，Hook 补 high。交付质量相同时，用[计算器的「同一任务」模式](docs/model-cost.html)比较从现在到验收的总成本。计入全树的未缓存输入、缓存读取、输出（含推理），以及重试、交接和验证。新增输入少时，Astra 若能少跑几轮，可能比 Sol 更省。需要大量冷读时，Sol 更有优势。
 
 Astra（包括 Hook 补入默认值）仅在适用于当前工作的用户常设角色/模型偏好，或用户对当前任务的明确授权下才能使用。不得从角色默认、旧授权、未回复或成功派发推断授权。冻结约束和用户明确模型选择优先；冲突时拒绝并报告。子代理不能为自己或下一步选择 Astra。旧的 `role`-only 派发继续兼容；若 `work` 与 `role` 同时出现，两者必须匹配，否则拒绝。
 
@@ -186,7 +188,7 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 ### 怎样选模型
 
-按交付物切换工作类型：只有只读、范围窄且规则固定的批筛用一次 `screen`（Luna high）；常规电脑操作用 `operate`（Terra medium）；事实调查、已定向实现、验证和整理默认 Sol high；质疑方向、创意/视觉/动画与耦合设计、候选挑战默认选 Astra high，使用前须确认授权。每个交付物完成、质量要求或阶段改变，以及恢复后，Controller 都重新判断下一步。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
+交付物、质量要求或阶段改变，以及恢复后，Controller 都重新判断下一步。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
 
 ### 项目文件
 

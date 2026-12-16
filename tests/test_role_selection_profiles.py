@@ -30,7 +30,7 @@ def test_selector_exposes_the_deliverable_and_only_fixed_variants_promise_effort
         parsed = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
         spec = roles.get_role(role)
         assert all(term in spec.purpose for term in signals[role])
-        assert parsed["developer_instructions"] == spec.instructions
+        assert parsed["developer_instructions"] == roles.profile_instructions(role, name[:-5], model, effort)
         assert parsed["description"] not in descriptions
         descriptions.add(parsed["description"])
         if name == roles.get_codex_binding(role).profile_filename:

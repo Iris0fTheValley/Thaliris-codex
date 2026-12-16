@@ -77,18 +77,15 @@ def _truncated_delivery(field: str, item: dict, budget: int) -> dict | None:
     return shaped(low)
 
 
-def _diagnostic_identity(lines: dict) -> dict:
+def _advisory_identity(advisories: dict) -> dict:
     """Core emits the output warning only above threshold. Keep its edge, not its running count."""
-    advisories = lines.get("Advisories")
-    if not advisories:
-        return lines
     # Fingerprint a projection only. The delivered packet still has the current reading.
     items = [
         {key: value for key, value in item.items() if key != "tokens"}
         if item.get("code") == "CONTROLLER_TOOL_OUTPUT" else item
         for item in advisories["items"]
     ]
-    return {**lines, "Advisories": {**advisories, "items": items}}
+    return {**advisories, "items": items}
 
 
 def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lines: dict, *, reset: bool,
@@ -184,10 +181,14 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
     for field, items in by_collection.items():
         packet[field] = selected[field]
         packet[field + "_total"] = len(items)
+    # Claims and check runs change independently of the adaptive warnings.
+    advisories = lines.pop("Advisories", None)
+    if advisories is not None:
+        seen["advisories"] = _fingerprint(_advisory_identity(advisories))
     # A newly recorded verification result can have exactly the same standing
     # counts as a previous run. Keep the result identity in the cursor as well.
     seen["diagnostics"] = _fingerprint([packet["unassociated_handoffs_total"], packet["unassociated_handoffs"],
-        packet.get("unassociated_handoffs_status"), packet.get("inbox_pending"), _diagnostic_identity(lines),
+        packet.get("unassociated_handoffs_status"), packet.get("inbox_pending"), lines,
         [row["id"] for row in state["verification_results"]]])
     # Omitted full bodies do not make an unchanged Hook changed. A visible
     # summary advances the content cursor; an item with no room even for that
@@ -205,7 +206,9 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
             core._atomic_write(path, recovery.canonical_json(seen))
         except OSError:
             packet["cursor_status"] = "UNKNOWN"
-    if not reset and previous.get("diagnostics") == seen["diagnostics"]:
+    if advisories is not None and (reset or previous.get("advisories") != seen["advisories"]):
+        lines["Advisories"] = advisories
+    elif not reset and previous.get("diagnostics") == seen["diagnostics"]:
         packet.pop("unassociated_handoffs", None)
         packet.pop("inbox_pending", None)
         lines.clear()
@@ -246,20 +249,22 @@ def recovery_first_screen(root: Path, state: dict | None, execution_mode: str | 
                           "Persistent mode preserves ownership, constraints and quality.")
         else:
             output.append("Execution mode UNKNOWN. Recover task authority before choosing how to proceed.")
-        if execution_mode in ("delegated", "adaptive", "controller-direct"):
-            output.append(
-                "Children own assigned work, local checks on real inputs and outputs, and permitted repairs. "
-                "Keep same-scope supplements in the active handoff. "
-                "Retain decisions, necessary user interaction and targeted acceptance checks. "
-                "Without independent work, wait for needed unfinished children. Avoid duplicate checks.")
-            output.append(
-                "For a new dispatch, reselect `next_dispatch.work` by deliverable and open decisions. "
-                "Compare remaining costs afresh among authorized options meeting acceptance. "
-                "See `--section routing` as needed.")
         if execution_mode in ("delegated", "adaptive"):
             output.append(
-                "Use `operate` for independent routine computer workflows. Keep one operator per surface "
-                "and preserve limits on side effects.")
+                "Keep real inputs, test writing, execution, user-visible results and in-scope repairs "
+                "with the active implementation owner. Use `operate` for independent routine workflows, "
+                "one operator per surface within allowed effects.")
+        if execution_mode in ("delegated", "adaptive", "controller-direct"):
+            output.append(
+                "Send same-scope updates to the active handoff. Keep decisions, necessary user interaction "
+                "and targeted acceptance checks. Wait for needed unfinished children when no independent work remains. "
+                "Reselect `next_dispatch.work` by open decisions and total cost at equal quality.")
+        if execution_mode in modes:
+            output.append(
+                "Creative work or taste judgments only where mode and user authorization allow. "
+                "Use `creative` or `critique` (exactly gpt-6.3-astra, high or above) or available external Gemini. "
+                "After a complete bootstrap read, fetch only missing guidance (e.g. `--section route`). "
+                "Recover the full `--resident` frame for uncertain or clipped delivery.")
         if state["active_work"]:
             output.append("Active work: " + " | ".join(item[:200] for item in state["active_work"][:4]))
         if "capacity-continuation" in core._known_ids(state, "evidence_refs"):

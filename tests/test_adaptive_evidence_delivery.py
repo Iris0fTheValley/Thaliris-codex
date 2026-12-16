@@ -6,12 +6,61 @@ from thaliris import core, recovery
 from thaliris_codex import cli, lifecycle, recovery_context
 from tests.test_evidence_continuity_adapter import _event, _selected_message, _spawn
 from tests.test_verification_first_adapter import (
-    OWNER_HASH, _claim, _claims, _local_fact, _packet, _register, _revision, _run, _stop, adaptive_task,
+    FAILING, OWNER_HASH, _check, _claim, _claims, _declare, _local_fact, _packet, _register, _revision, _run, _stop,
+    adaptive_task,
 )
 
 
 def _output(root, response="next"):
     return lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response=response))
+
+
+def test_adaptive_diagnostic_changes_do_not_repeat_standing_advisories(adaptive_task, capsys):
+    root, task_id = adaptive_task
+    _register(root, task_id, capsys, {"id": "R1", "workchain_ref": "opaque"})
+    _, first = _packet(_output(root, "x" * 120_004))
+    assert [item["code"] for item in first["Advisories"]["items"]] == [
+        "JUDGMENT_ONLY_REQUIREMENT", "CONTROLLER_TOOL_OUTPUT"]
+
+    def changed_packet():
+        context, packet = _packet(_output(root))
+        assert "Advisories" not in context
+        assert packet["task_revision"] == _revision(root)
+        assert not _output(root)
+        return packet
+
+    for index, polarity in enumerate(("contradicts", "unknown"), 1):
+        child, _ = _spawn(root, "investigator", f"change-{index}", marker=_selected_message("C1"))
+        message = _claims(_claim(polarity, "Review the boundary."))
+        assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+        packet = changed_packet()
+        assert packet["Claims"]["handoffs_ingested"] == index
+        assert packet["unincorporated"][0]["claim"]["polarity"] == polarity
+    assert _declare(root, task_id, capsys, _check(command=FAILING))[0] == 0
+    for _ in range(2):
+        assert _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1",
+                    "--controller-session-id-hash", OWNER_HASH)[0] == 0
+        assert changed_packet()["Verification"]["red"] == 1
+    child, handoff = _spawn(root, "investigator", "missing", marker=_selected_message("C1"))
+    assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, "No claim block here."))
+    assert handoff in changed_packet()["Claims"]["without_typed_claims"]["ids"]
+    _register(root, task_id, capsys, {"id": "R2", "workchain_ref": "another"})
+    _, updated = _packet(_output(root))
+    assert updated["Advisories"]["items"][0]["requirements"] == ["R1", "R2"]
+    assert not _output(root)
+
+
+def test_adaptive_green_rerun_remains_visible_with_no_other_evidence(adaptive_task, capsys):
+    root, task_id = adaptive_task
+    _register(root, task_id, capsys, {"id": "R1", "workchain_ref": "opaque"})
+    assert _declare(root, task_id, capsys, _check())[0] == 0
+    assert "JUDGMENT_ONLY_REQUIREMENT" in _output(root)
+    for _ in range(2):
+        assert _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1",
+                    "--controller-session-id-hash", OWNER_HASH)[0] == 0
+        context, packet = _packet(_output(root))
+        assert packet["Verification"]["green"] == 1 and "Advisories" not in context
+        assert not _output(root)
 
 
 def test_counter_filter_keeps_other_diagnostic_changes(tmp_path):
@@ -93,11 +142,13 @@ def test_adaptive_old_cursor_preserves_carry_and_fresh_adverse_evidence(adaptive
     cursor = recovery._task_file(root, task_id, f"evidence-cursors/{OWNER_HASH}.json")
     legacy = json.loads(cursor.read_bytes())
     legacy.pop("task_revision", None)
+    legacy.pop("advisories", None)
     lines = {"Advisories": first["Advisories"]}
     legacy["diagnostics"] = recovery_context._fingerprint([0, [], None, None, lines, []])
     cursor.write_bytes(recovery.canonical_json(legacy))
     _, transition = _packet(_output(root))
     assert transition["unincorporated"] == [] and transition["unincorporated_total"] == 1
+    assert transition["Advisories"]["items"][0]["code"] == "JUDGMENT_ONLY_REQUIREMENT"
     assert not _output(root)
     new_id = _local_fact(root, "O-new")
     context, fresh = _packet(_output(root))

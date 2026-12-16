@@ -13,21 +13,33 @@ WORK_ROLES = {
     "operate": "implementer",
     "implement": "implementer",
     "design": "focused-implementer",
+    "creative": "focused-implementer",
     "verify": "verifier",
     "review": "reviewer",
+    "critique": "reviewer",
     "curate": "curator",
 }
 SCREEN_DEFAULT = ("gpt-6-luna", "high")
 SCREEN_BOUNDARY = "Read-only batch screening by explicit rules. Return uncertain cases for judgment."
 
+_TASTE_WORK = ("creative", "critique")
+GUARDED_WORK = frozenset(("design", *_TASTE_WORK))
+
 # Only these deliverables specialize their ordinary role for one dispatch.
 _WORK_DEFAULTS = {
     "screen": SCREEN_DEFAULT,
     "operate": ("gpt-6.1-terra", "medium"),
+    **{work: (roles.TASTE_MODEL, "high") for work in _TASTE_WORK},
 }
 _WORK_BOUNDARIES = {
     "screen": SCREEN_BOUNDARY,
+    "facts": "Collect objective evidence and cite sources. Read only.",
     "operate": "Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects.",
+    "implement": "Implement a settled design. Return unresolved creative or aesthetic choices.",
+    "design": "Resolve coupled implementation decisions that require no creative or aesthetic judgment.",
+    "creative": "Create or refine work requiring creative or aesthetic judgment.",
+    "review": "Review technical correctness only. Leave aesthetic judgment to critique. Read only.",
+    "critique": "Independently assess creative or aesthetic quality. Read only.",
 }
 
 
@@ -87,12 +99,22 @@ def boundary(role: str, work: str | None) -> str:
 
 def design_conflict(model: object, effort: object) -> str:
     """Compare numeric releases within Astra. Other families have no implied rank."""
-    if roles.is_astra_model(model) and effort in ("high", "xhigh", "max", "ultra", "persistent"):
+    if roles.is_astra_model(model) and effort in roles.HIGH_OR_ABOVE:
         version = model.split("-")[1].split(".")
         if tuple(int(part) for part in version[:2]) >= (6, 3):
             return ""
     return ("THALIRIS_DESIGN_ROUTE_CONFLICT: design requires gpt-6.3-astra or newer Astra at high or above. "
             "Use thaliris-focused-implementer without lower overrides. Resolve any frozen policy conflict with the user.")
+
+
+def route_conflict(work: str | None, model: object, effort: object) -> str:
+    """Enforce the same limits on registration, fixed profiles and spawn overrides."""
+    if work == "design":
+        return design_conflict(model, effort)
+    if work in _TASTE_WORK and (model != roles.TASTE_MODEL or effort not in roles.HIGH_OR_ABOVE):
+        return (f"THALIRIS_TASTE_ROUTE_CONFLICT: {work} requires exactly {roles.TASTE_MODEL} at high or above "
+                "for native dispatch. Remove conflicting overrides or resolve frozen policy conflicts with the user.")
+    return ""
 
 
 def hint(root: Path, selection: dict, constraint: str | None) -> dict:
@@ -114,7 +136,7 @@ def hint(root: Path, selection: dict, constraint: str | None) -> dict:
     elif model is None:
         model, effort = defaults(role, work)
         source = f"{work}-default" if work in _WORK_DEFAULTS else "role-default"
-    if work == "design" and (conflict := design_conflict(model, effort)):
+    if conflict := route_conflict(work, model, effort):
         raise ValueError(conflict)
     return {"model": model, "reasoning_effort": effort, "source": source,
             "boundary": boundary(role, work)}

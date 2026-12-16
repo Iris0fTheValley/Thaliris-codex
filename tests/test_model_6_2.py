@@ -23,7 +23,9 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6.2-sol", "high")
     routing = controller_instructions.render(section="routing")
     assert "at least `gpt-6.3-astra` at `high`" in routing
+    assert "Both require exactly `gpt-6.3-astra`" in routing
     routing_defaults = {}
+    protected = {}
     for line in routing.splitlines():
         if not line.startswith("| `"):
             continue
@@ -32,8 +34,14 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         )
         if work == "operate":
             assert (role, model_effort) == ("implementer", "gpt-6.1-terra/medium")
+        elif work in {"creative", "critique"}:
+            protected[work] = (role, model_effort)
         elif work != "screen":
             routing_defaults[role] = model_effort
+    assert protected == {
+        "creative": ("focused-implementer", "gpt-6.3-astra/high"),
+        "critique": ("reviewer", "gpt-6.3-astra/high"),
+    }
     for role in (*HIGH_ROLES, *SOL_ROLES):
         assert routing_defaults[role] == "/".join(roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert "when the Hook would supply Astra for an omitted model" in routing

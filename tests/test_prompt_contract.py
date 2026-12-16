@@ -57,19 +57,25 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
     # Bound the actual framed JSON payload, including escaping, without enlarging the budget.
     assert len(controller_instructions.resident(runner).encode()) <= 2614
     assert len(json.dumps(resident, ensure_ascii=False).encode()) - 2 <= 2880
+    # The runner path belongs to the detailed procedures, even when it needs shell quoting.
+    long_runner = controller_instructions.runner_command(Path("长路径/'quoted' " * 500), platform="nt")
+    delivery = controller_instructions.guidance_delivery_fields(long_runner)
+    assert delivery["controller_guidance_delivery"] == "INCLUDED"
+    assert delivery["controller_guidance"] == resident
+    assert delivery["controller_guidance_next_command"] is None
     assert "Default native model/effort" not in resident
     assert "Default native model/effort" in controller_instructions.render(section="routing")
     assert roles.ASTRA_DEFAULT_MODEL in resident
     concepts(resident, ("Controller-direct", "auxiliaries only", "adaptive all roles", "single-agent none"),
-             ("Astra including defaults", "explicit approval this task", "user-set standing role preference",
+             ("Astra defaults", "explicit task approval", "matching standing user preference",
               "frozen constraints"), ("task-evidence-register", "task-judge", "execution risk"))
     for name in ("routing", "handoff", "durable", "identity", "diagnosis", "task-recovery"):
         assert controller_instructions.render(runner, section=name).strip() not in resident
-    concepts(resident, ("user's paths", "open decisions", "global acceptance"),
-             ("children own local work and verification", "leave methods open"),
+    concepts(resident, ("verify user paths", "open decisions", "acceptance"),
+             ("implementers adapt real inputs", "write/run tests", "leave methods open"),
              ("scope", "invariants", "acceptance", "sources", "gaps", "checks"),
-             ("send exact candidate and requirement_refs", "managed --root", "working directory", "declared IDs"),
-             ("verify user paths", "adverse evidence per criterion", "candidate", "repair within scope"))
+             ("send exact candidate and requirement_refs", "managed --root", "declared IDs"),
+             ("visible output", "adverse evidence per criterion", "candidate", "repair in scope"))
     # Low-frequency operational detail stays available without prescribing routine methods.
     concepts(controller_instructions.render(section="routing"),
              ("precise spot-checks", "delegated", "local testing", "working set", "fresh isolation"),
@@ -89,14 +95,17 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
     assert "omit `execution_mode` for the delegated default on every new task" in startup
     assert "preserve the admitted mode on continuation" in startup
     route = controller_instructions.render(section="route")
-    concepts(route, ("delegate whole outcomes where allowed", "verification", "repair"),
-             ("keep decisions", "user contact", "spot-check", "no duplicate checks"),
-             ("persistent mode keeps ownership and quality", "same scope", "active owner"))
-    assert "Verify the user's paths with real inputs and outputs" in resident
+    concepts(route, ("delegate whole outcomes where allowed", "implementers", "repair"),
+             ("keep decisions", "user contact", "spot-check gaps only"),
+             ("same scope", "active owner"))
+    assert "Verify user paths and visible output" in resident
     concepts(controller_instructions.render(section="handoff"),
              ("delivered result", "critical user paths", "boundary cases", "unverified"),
              ("independent global decision", "wait for the needed unfinished child"),
-             ("rechecking diff logs runtime", "duplicates work", "pending decision"))
+             ("rechecking diff logs runtime", "duplicates work", "pending decision"),
+             ("real inputs", "writes and runs the tests", "inspects the delivered result", "local defects"),
+             ("read-only verifier", "existing results", "do not assign", "script", "interactive session"),
+             ("observed result", "source", "counterexample", "raw logs local"))
     assert prompt("controller") == ""
 
 
@@ -117,13 +126,14 @@ def test_resident_start_fields_admit_delegated_and_preserve_user_choice(tmp_path
 def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     resident = controller_instructions.resident("runner")
     routing = controller_instructions.render(section="routing")
-    concepts(resident, ("reassess", "every dispatch", "supplement", "phase", "quality change", "after compaction",
-                        "persistent mode", "active owner", "next_dispatch.work"))
+    concepts(resident, ("reassess", "each dispatch", "supplement", "phase", "quality change", "after compaction",
+                        "same scope", "active owner", "next_dispatch.work"))
     assert 'fork_turns="none"' in resident and 'fork_context=false' in resident
-    concepts(resident, ("ordinary Hook defaults", "omit both", "model", "reasoning_effort"),
-             ("screen fixed-rule read-only batch", "facts discovery", "reason synthesis/plans"),
-             ("operate routine computer use", "implement settled edits", "design creative/UI/animation or coupled work"),
-             ("verify checks", "review independent challenge", "curate knowledge"))
+    concepts(resident, ("Hook defaults", "omit both", "model", "reasoning_effort"),
+             ("screen fixed-rule read-only batch", "facts discovery", "reason synthesis"),
+             ("operate routine computer use", "implement settled edits", "design coupled engineering"),
+             ("verify read-only checks", "review technical challenge", "curate knowledge"),
+             ("creative create", "critique choose/rate", "available user-authorized external Gemini"))
     assert "expected_agent_type" in resident
     assert "no quota, fixed sequence, keyword or size heuristic" in routing
     assert "cost preference ends with that dispatch" in routing
@@ -133,7 +143,7 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     assert "research synthesis" in routing
     assert "`role` alone" in routing and "If both are present they must agree" in routing
     rows = [line.split(" | ") for line in routing.splitlines() if line.startswith("| `")]
-    assert len(rows) == len(dispatch.WORK_ROLES) == 9
+    assert len(rows) == len(dispatch.WORK_ROLES) == 11
     for cells, (work, role) in zip(rows, dispatch.WORK_ROLES.items()):
         assert cells[:2] == [f"| `{work}`", f"`{role}`"]
         assert cells[2] == dispatch.boundary(role, work)
@@ -144,20 +154,42 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     concepts(routing, ("whole independent workflow", "reading an app screen", "known page flow",
                        "goal", "target tab or window", "allowed side effects", "one operator per surface"),
              ("Controller interaction", "signed-in session", "no extra permissions"),
-             ("specified automation script", "read-only check", "expected retries"))
+             ("specified automation script", "read-only check", "expected retries"),
+             ("follow-ups", "tool-required documentation recovery", "thread per click", "full tool output"),
+             ("distinct risk", "independent blind judgments"))
     selection = json.loads(re.search(r'`({"requirements":.*"next_dispatch":.*})`', routing).group(1))
     assert dispatch.resolve(selection["next_dispatch"])["role"] == "investigator"
     assert selection["next_dispatch"]["work"] == "facts"
+
+
+def test_taste_is_limited_to_qualified_creation_selection_and_review():
+    resident = controller_instructions.resident("runner")
+    assert "Send work=<key>" in resident
+    assert "exact gpt-6.3-astra/high+ `creative` focused-implementer (create), `critique` reviewer (choose/rate)" in resident
+    for layer in (resident, adapter._global_agents_block().decode()):
+        cue = normalized(layer)
+        assert "available user-authorized external gemini" in cue
+        assert "others may measure, never rate" in cue
+    routing = normalized(controller_instructions.render(section="routing"))
+    assert "`work=creative` or `work=critique` in the brief outside the `thaliris-evidence` json" in routing
+    assert "never append taste work to a technical handoff" in routing
+    assert "discard judgments from conflicting or unverified routes" in routing
+    assert "both require exactly `gpt-6.3-astra` at `high` or above" in routing
+    assert "no other model may recommend, rank or score on taste" in routing
+    assert "sole external alternative is gemini when the user permits it and it is actually available" in routing
+    assert "a technical review of an artistic artifact stays technical" in routing
+    assert "never use a generic review, role-only dispatch or a cost override" in routing
+    assert "a native gemini profile" in routing and "thaliris_taste_route_conflict" in routing
+    assert "work without creative or aesthetic judgment" in controller_instructions.render(section="handoff")
 
 
 def test_cost_comparison_keeps_the_work_and_overrides_only_native_settings(tmp_path, managed_role_profile_home):
     from thaliris_codex import lifecycle
 
     route = controller_instructions.render(section="route")
-    concepts(route, ("authorized models meeting acceptance", "remaining cost", "tool rounds",
-                     "handoffs", "checks", "rework", "uncached input", "paid cache reads",
-                     "output including reasoning", "Astra", "Sol", "fewer rounds"),
-             ("user-authorized cost override", "keep the role", "model", "reasoning_effort", "spawn"))
+    concepts(route, ("equal quality", "total cost", "rounds", "handoffs", "checks", "rework",
+                     "uncached input", "paid cache reads", "output including reasoning"),
+             ("authorized overrides", "keep role", "model", "reasoning_effort", "spawn"))
     routing = controller_instructions.render(section="routing")
     comparison = routing.split("### Compare the remaining cost", 1)[1].split("### ", 1)[0]
     concepts(comparison, ("explicit choices", "authority", "capability", "design minimum",
@@ -201,9 +233,11 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
     owner = normalized(global_text.split("### Owning Controller only")[1].split("### Shared work")[0])
     assert "omit `execution_mode` (default delegated) unless the user explicitly chooses" in owner
     concepts(owner, ("preserve admitted mode", "ownership and quality", "persistent mode"),
-             ("delegate whole outcomes", "local checks and repair", "active owner"),
-             ("necessary user interaction", "targeted acceptance checks", "wait", "without repeating"))
-    concepts(owner, ("operate routine computer workflow", "one operator per surface", "target and allowed effects"))
+             ("delegate whole outcomes", "same-scope work", "active owner"),
+             ("necessary interaction", "spot-checks", "frozen constraints"))
+    concepts(owner, ("operate routine computer use", "one operator per surface", "target and allowed effects"))
+    concepts(global_text.split("### Shared work")[1], ("real inputs", "user-visible results", "repair and recheck"),
+             ("decisive evidence", "sources", "gaps", "conflicts", "working sets private"))
     assert "verify contiguous offsets" not in global_text
     assert "controller-instructions --resident --offset 0" in global_text
     assert "controller_guidance_next_command" in global_text
@@ -225,15 +259,14 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
     assert prompt("implementer") in adapter.render_role_packs()
 
 
-def test_design_reaches_the_executor_without_a_separate_profile_policy():
+def test_technical_design_reaches_every_focused_executor():
     resident = codex_bootstrap.controller_guidance()
-    assert "Verify the user's paths" in resident
+    assert "Verify user paths and visible output" in resident
     assert "`facts` investigator (discovery)" in resident
     routing = controller_instructions.render(section="routing")
     assert "investigator separable bulk discovery" in normalized(routing)
     assert "independent cold reads" in routing and "warm prefix" in routing
     assert "Missing design docs alone require no new file" in routing
-    missions = set()
     for name, (model, effort, role) in roles.agent_profiles().items():
         native = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
         text = native["developer_instructions"]
@@ -242,11 +275,8 @@ def test_design_reaches_the_executor_without_a_separate_profile_policy():
         assert "--source-command 'command'" in text and "including --help" in text
         assert "separate tool call" in text and "no shell variables" in text
         if role == "focused-implementer":
-            missions.add(text)
-    assert len(missions) == 1
-    mission = missions.pop()
-    assert "separable bulk discovery" in mission
-    concepts(mission, ("choose checks", "visual work", "rendered layouts", "transitions in motion", "UI examples"))
+            assert "separable bulk discovery" in text
+            concepts(text, ("choose checks", "visual work", "rendered layouts", "transitions in motion", "UI examples"))
 
 
 def test_reviewer_is_not_repo_writing():
@@ -309,7 +339,7 @@ def test_substantive_frontend_work_uses_strong_semantic_routing():
         ("few files", "little code"),
         ("genuinely trivial", "fully specified", "text", "color", "mechanical changes"),
         ("current-task Astra authorization", "fresh isolation", "execution constraints"),
-        ("frozen constraint", "report the conflict", "silently downgrading"),
+        ("frozen constraint", "report the conflict", "without silently downgrading"),
         ("capacity pressure", "never lowers this minimum", "Astra opt-in", "frozen constraints"),
         ("Generated role profiles remain model-free"),
     )
@@ -332,6 +362,8 @@ def test_controller_workflows_reuse_evidence_and_reconcile_only_decision_changes
     concepts(
         controller_policy,
         ("whole BEGIN/END frame", "INCLUDED_INCOMPLETE", "contiguous offsets", "exact END marker", "keyword filtering", "byte completeness", "semantic reading"),
+        ("after a complete first read", "compaction alone calls for no full replay",
+         "does not authorize digest reuse from a summary"),
         ("Controller-local observations", "imported child history", "independent review", "execution mode", "permissions"),
         ("exact Controller-local fact surface", "do not infer its flags or payload", "historical child-import flow"),
         ("only the selected ledger", "schema 7 to 8", "normal CAS/checkpoint", "New Core reads both", "STATE_SCHEMA_INCOMPATIBLE", "one-way compatibility", "not live-task migration or Host installation"),

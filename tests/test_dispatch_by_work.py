@@ -18,6 +18,9 @@ from tests.test_native_spawn_identity import (
 )
 
 
+TASTE_CASES = [("creative", "focused-implementer"), ("critique", "reviewer")]
+
+
 def register(root, selection, *, session="evidence-controller-session", **extra):
     source = root / "selection.json"
     source.write_text(json.dumps({"next_dispatch": {
@@ -34,12 +37,13 @@ def updated(root, request):
 @pytest.mark.parametrize("work,role", [
     ("screen", "investigator"), ("facts", "investigator"), ("reason", "reasoning-specialist"),
     ("operate", "implementer"), ("implement", "implementer"), ("design", "focused-implementer"), ("verify", "verifier"),
-    ("review", "reviewer"), ("curate", "curator"),
+    ("review", "reviewer"), ("curate", "curator"), *TASTE_CASES,
 ])
 def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, work, role):
     root, task_id = evidence_task
     result = register(root, {"work": work}, requirements=[{"id": "R1", "workchain_ref": "opaque"}])
-    special = {"screen": ("gpt-6-luna", "high"), "operate": ("gpt-6.1-terra", "medium")}
+    special = {"screen": ("gpt-6-luna", "high"), "operate": ("gpt-6.1-terra", "medium"),
+               "creative": ("gpt-6.3-astra", "high"), "critique": ("gpt-6.3-astra", "high")}
     expected = special.get(work, roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert result["next_dispatch"] == {"work": work, "role": role, "expected_agent_type": "thaliris-" + role,
                                        "candidate": "C1", "requirement_refs": ["R1"]}
@@ -49,7 +53,7 @@ def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, wo
     assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
     if work == "operate":
         assert "routine computer workflow" in hint["boundary"] and "allowed side effects" in hint["boundary"]
-    request = _opaque_request(role, message="operate screen design implement")
+    request = _opaque_request(role, message="operate screen design implement creative critique")
     route = updated(root, request)
     assert (route["model"], route["reasoning_effort"]) == expected
     state = ledger(root, task_id)
@@ -74,6 +78,11 @@ def test_rejected_replacements_are_atomic_and_cancellation_retains_work(evidence
         {"work": "design", "role": "implementer"},
         {"work": "design", "expected_agent_type": "thaliris-implementer"},
         {"work": "design", "expected_agent_type": "thaliris-focused-implementer-astra-medium"},
+        {"work": "creative", "role": "implementer"},
+        {"work": "critique", "role": "verifier"},
+        {"work": "critique", "expected_agent_type": "thaliris-focused-implementer-xhigh"},
+        {"work": "creative", "expected_agent_type": "gemini"},
+        {"work": "critique", "model": "gemini"},
         {"work": "facts", "expected_agent_type": []},
         {"work": "reason", "model": "gpt-6-luna"},
     ]:
@@ -89,8 +98,10 @@ def test_rejected_replacements_are_atomic_and_cancellation_retains_work(evidence
 
 
 @pytest.mark.parametrize("effort", ["high", "xhigh", "max", "ultra", "persistent"])
-def test_design_allows_high_and_stronger_efforts(effort):
+def test_guarded_work_allows_high_and_stronger_efforts(effort):
     assert not dispatch.design_conflict("gpt-6.3-astra", effort)
+    for work, _ in TASTE_CASES:
+        assert not dispatch.route_conflict(work, "gpt-6.3-astra", effort)
 
 
 def test_design_floor_rejects_downgrade_before_reserving_and_preserves_newer_model(evidence_task):
@@ -108,6 +119,82 @@ def test_design_floor_rejects_downgrade_before_reserving_and_preserves_newer_mod
     assert (route["model"], route["reasoning_effort"]) == ("gpt-6.10-astra", "high")
 
 
+def test_creative_rejects_fixed_medium_before_replacing_selection(evidence_task):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    register(root, {"work": "critique"})
+    before = _protected_evidence_bytes(root, task_id)
+    with pytest.raises(ValueError, match="TASTE_ROUTE_CONFLICT"):
+        register(root, {"work": "creative", "expected_agent_type": "thaliris-focused-implementer-astra-medium"},
+                 cancel_next_dispatch={"reason": "replacement"}, requirements=[{"id": "R2", "workchain_ref": "new"}])
+    assert _protected_evidence_bytes(root, task_id) == before
+
+
+@pytest.mark.parametrize("work,role", TASTE_CASES)
+def test_taste_rejects_overrides_and_shadow_profiles_before_consuming_selection(evidence_task, work, role):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    register(root, {"work": work})
+    before = _protected_evidence_bytes(root, task_id)
+
+    def request(**overrides):
+        return {**_opaque_request(role, **overrides), "tool_name": "collaborationspawn_agent", "tool_use_id": CALL}
+
+    for override in [
+        *({"model": model} for model in ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra",
+                                         "gpt-6.4-astra", "gpt-6.3-astra-preview", "gpt-6.3-astra ", "gemini")),
+        {"reasoning_effort": "medium"}, {"reasoning_effort": "unknown"}, {"thinking": "low"},
+        {"reasoning_effort": "xhigh", "model_reasoning_effort": "medium"},
+    ]:
+        denial = lifecycle.handle_hook(root, "PreToolUse", request(**override))
+        assert "TASTE_ROUTE_CONFLICT" in denial and "updatedInput" not in denial
+        assert _protected_evidence_bytes(root, task_id) == before
+    for override in ({"model": []}, {"reasoning_effort": " "}):
+        assert "ROLE_MODEL_ARGUMENT_INVALID" in lifecycle.handle_hook(root, "PreToolUse", request(**override))
+        assert _protected_evidence_bytes(root, task_id) == before
+    for model, effort in [("gpt-6.4-astra", "high"), ("gpt-6.3-astra", "low")]:
+        shadow = write_profile(root / ".codex" / "agents", "thaliris-" + role, model=model, effort=effort)
+        assert "ROLE_PROFILE_BINDING_CONFLICT" in lifecycle.handle_hook(root, "PreToolUse", request())
+        assert _protected_evidence_bytes(root, task_id) == before
+        shadow.unlink()
+    route = updated(root, request(model="gpt-6.3-astra"))
+    assert (route["model"], route["reasoning_effort"]) == ("gpt-6.3-astra", "high")
+
+
+@pytest.mark.parametrize("work,role", TASTE_CASES)
+@pytest.mark.parametrize("explicit_model", [False, True])
+def test_taste_survives_compaction_and_keeps_ordinary_role_permissions(
+        evidence_task, monkeypatch, work, role, explicit_model):
+    root, task_id = evidence_task
+    # Simulate a later ordinary role upgrade. It must neither move nor disable the pin.
+    monkeypatch.setitem(roles.ROLE_MODEL_ROUTING_DEFAULTS, role, ("gpt-6.4-astra", "high"))
+    _register_requirement(root)
+    assert register(root, {"work": work})["dispatch_hint"]["model"] == "gpt-6.3-astra"
+    assert "ISOLATION_REQUIRED" in lifecycle.handle_hook(root, "PreToolUse", _opaque_request(role, fork_turns="all"))
+    assert "DISPATCH_CONFLICT" in lifecycle.handle_hook(root, "PreToolUse", _opaque_request("implementer"))
+    lifecycle.handle_hook(root, "SessionStart", _event(hook_event_name="SessionStart", cwd=str(root), source="compact"))
+    assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
+    request = _opaque_request(role, reasoning_effort="xhigh", fork_context=False)
+    del request["tool_input"]["fork_turns"]
+    if explicit_model:
+        request["tool_input"]["model"] = "gpt-6.3-astra"
+    route = updated(root, request)
+    assert (route["model"], route["reasoning_effort"]) == ("gpt-6.3-astra", "xhigh")
+    assert ledger(root, task_id)["pending_authorized_spawn"]["expected_route"] == {
+        "model": "gpt-6.3-astra", "reasoning_effort": "xhigh"}
+    lifecycle.handle_hook(root, "PostToolUse", {**request, "tool_response": {"agent_id": "artist", "nickname": None}})
+    child = _identity(role, "artist")
+    assert lifecycle._record_subagent_start(root, child)
+    assert ledger(root, task_id)["children"][-1]["work"] == work
+    if work == "critique":
+        assert "deny" in lifecycle.handle_hook(root, "PreToolUse", {
+            **child, "tool_name": "Bash", "tool_input": {"command": "Set-Content src/file.py data"}})
+    # Identical profile and matching prose do not make a later dispatch taste work.
+    register(root, {"work": "design" if work == "creative" else "review"})
+    following = updated(root, _opaque_request(role, message="creative critique"))
+    assert following["model"] == "gpt-6.4-astra"
+
+
 def test_frozen_constraint_wins_and_design_cannot_silently_downgrade(constrained):
     root, home = constrained
     profile = home / "agents" / "thaliris-investigator.toml"
@@ -119,6 +206,10 @@ def test_frozen_constraint_wins_and_design_cannot_silently_downgrade(constrained
     with pytest.raises(ValueError, match="DESIGN_ROUTE_CONFLICT"):
         register(root, {"work": "design"}, session="root")
     assert _protected_evidence_bytes(root, task_id) == before
+    for work, _ in TASTE_CASES:
+        with pytest.raises(ValueError, match="TASTE_ROUTE_CONFLICT"):
+            register(root, {"work": work}, session="root")
+        assert _protected_evidence_bytes(root, task_id) == before
     hint = register(root, {"work": "screen"}, session="root")["dispatch_hint"]
     assert (hint["source"], hint["model"], hint["reasoning_effort"]) == ("luna-only", "gpt-7-luna", "max")
     assert "EXECUTION_CONSTRAINT" in lifecycle.handle_hook(root, "PreToolUse", spawn("investigator", reasoning_effort="high"))
@@ -264,15 +355,18 @@ def test_screen_remains_readonly_with_named_write_stream_and_explicit_override(p
     assert lifecycle.handle_hook(parallel, "PreToolUse", parallel_request(workstream="ws-a")) == ""
 
 
-def test_design_fixed_profile_requires_exact_compatible_file(evidence_task, managed_role_profile_home):
+@pytest.mark.parametrize("work", ["design", "creative"])
+def test_guarded_fixed_profile_requires_exact_compatible_file(evidence_task, managed_role_profile_home, work):
     root, task_id = evidence_task
     _register_requirement(root)
     name = "thaliris-focused-implementer-xhigh"
-    register(root, {"work": "design", "expected_agent_type": name})
+    hint = register(root, {"work": work, "expected_agent_type": name})["dispatch_hint"]
+    assert (hint["model"], hint["reasoning_effort"], hint["source"]) == ("gpt-6.3-astra", "xhigh", "fixed-profile")
     request = _opaque_request("focused-implementer-xhigh")
     folder = managed_role_profile_home / "agents"
     path = folder / (name + ".toml")
-    for model, effort in [("gpt-6-luna", "medium"), (None, None), ("gpt-6-luna", "xhigh"), (roles.ASTRA_DEFAULT_MODEL, "medium"),
+    for model, effort in [("gpt-6-luna", "medium"), (None, None), ("gpt-6-luna", "xhigh"), ("gpt-6.4-astra", "xhigh"),
+                          (roles.ASTRA_DEFAULT_MODEL, "medium"),
                           (roles.ASTRA_DEFAULT_MODEL, None), (None, "xhigh")]:
         if model or effort:
             write_profile(folder, name, model=model, effort=effort, filename=path.name)
@@ -281,22 +375,27 @@ def test_design_fixed_profile_requires_exact_compatible_file(evidence_task, mana
         original = path.read_bytes() if path.exists() else None
         assert "ROLE_PROFILE_BINDING" in lifecycle.handle_hook(root, "PreToolUse", request)
         assert (path.read_bytes() if path.exists() else None) == original
-        assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == "design"
+        assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
     write_profile(folder, name, model=roles.ASTRA_DEFAULT_MODEL, effort="xhigh", filename=path.name)
     shadow = write_profile(root / ".codex" / "agents", name, model="gpt-6-luna", effort="medium")
     assert "ROLE_PROFILE_BINDING" in lifecycle.handle_hook(root, "PreToolUse", request)
     shadow.unlink()
+    assert "ROLE_MODEL_OVERRIDE" in lifecycle.handle_hook(
+        root, "PreToolUse", _opaque_request("focused-implementer-xhigh", model="gpt-6-luna"))
     assert lifecycle.handle_hook(root, "PreToolUse", request) == ""
+    assert ledger(root, task_id)["pending_authorized_spawn"]["expected_route"] == {
+        "model": "gpt-6.3-astra", "reasoning_effort": "xhigh"}
 
 
-def test_flat_input_cannot_consume_work_when_defaults_cannot_be_returned(evidence_task):
+@pytest.mark.parametrize("work,role", [("design", "focused-implementer"), *TASTE_CASES])
+def test_flat_input_cannot_consume_work_when_defaults_cannot_be_returned(evidence_task, work, role):
     root, task_id = evidence_task
     _register_requirement(root)
-    register(root, {"work": "design"})
-    request = _event(tool_name="spawn_agent", agentType="thaliris-focused-implementer",
+    register(root, {"work": work})
+    request = _event(tool_name="spawn_agent", agentType="thaliris-" + role,
                      fork_turns="none", message="Design the interaction")
     assert "deny" in lifecycle.handle_hook(root, "PreToolUse", request)
-    assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == "design"
+    assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
     assert lifecycle.handle_hook(root, "PreToolUse", {
         **request, "model": roles.ASTRA_DEFAULT_MODEL, "reasoning_effort": "high"}) == ""
 

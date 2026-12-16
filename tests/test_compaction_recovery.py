@@ -73,17 +73,21 @@ def test_compaction_preserves_admitted_mode_and_work_ownership(evidence_task, mo
     assert f"Preserve execution_mode={mode}. {instruction}" in screen
     assert "Persistent mode preserves ownership, constraints and quality" in screen
     assert task_authority.check(root)["contract"] == anchor["contract"]
+    assert "where mode and user authorization allow" in screen
+    assert "`creative` or `critique` (exactly gpt-6.3-astra, high or above) or available external Gemini" in screen
     if mode in ("delegated", "adaptive"):
         assert "`operate`" in screen and "one operator per surface" in screen
+        assert "real inputs, test writing, execution, user-visible results and in-scope repairs" in screen
+        assert "active implementation owner" in screen
     else:
-        assert "`operate`" not in screen
+        assert "`operate`" not in screen and "active implementation owner" not in screen
     if mode == "single-agent":
         assert "next_dispatch" not in screen and "handoff" not in screen
     else:
-        assert "local checks on real inputs and outputs, and permitted repairs" in screen
+        assert "same-scope updates to the active handoff" in screen
         assert "necessary user interaction and targeted acceptance checks" in screen
-        assert "Without independent work, wait for needed unfinished children" in screen
-        assert "reselect `next_dispatch.work`" in screen
+        assert "Wait for needed unfinished children when no independent work remains" in screen
+        assert "Reselect `next_dispatch.work` by open decisions and total cost at equal quality" in screen
 
 
 def test_missing_mode_on_recovery_does_not_reapply_new_task_default(evidence_task):
@@ -91,6 +95,7 @@ def test_missing_mode_on_recovery_does_not_reapply_new_task_default(evidence_tas
     screen = recovery_context.recovery_first_screen(root, core._load_state(root), None)
     assert "Execution mode UNKNOWN" in screen
     assert "delegated" not in screen and "next_dispatch" not in screen
+    assert "`creative`" not in screen and "`operate`" not in screen
 
 
 def test_three_compactions_keep_nine_satisfied_entries_ahead_of_active_goal(evidence_task):
@@ -117,10 +122,12 @@ def test_three_compactions_keep_nine_satisfied_entries_ahead_of_active_goal(evid
         fulfilled, goal = context.split("ACTIVE goal", 1)
         assert fulfilled.startswith("Fulfilled one-time requests")
         assert all(f"{item['case_id']} (1) {item['label']}" in fulfilled for item in entries), event
-        assert "reselect `next_dispatch.work`" in goal
-        assert "same-scope supplements in the active handoff" in goal
-        assert "Compare remaining costs afresh among authorized options meeting acceptance" in goal
-        assert "`--section routing`" in goal
+        assert "Reselect `next_dispatch.work` by open decisions and total cost at equal quality" in goal
+        assert "same-scope updates to the active handoff" in goal
+        assert "user authorization" in goal and "`critique`" in goal
+        assert "After a complete bootstrap read, fetch only missing guidance" in goal
+        assert "`--section route`" in goal and "full `--resident` frame for uncertain or clipped delivery" in goal
+        assert "THALIRIS CONTROLLER GUIDANCE BEGIN" not in goal
         assert "selected evidence continuity" in goal and packet["task_revision"] == revision
         for item in entries:
             assert "THALIRIS_FULFILLMENT_SATISFIED" in _decision(_dispatch(root, _selected_message() + _marker(item)))

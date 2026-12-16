@@ -783,6 +783,41 @@ for _profile_set in _ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES.values():
         _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"c9a01c80c528a726bfc3d7fe61bfa2f88adf4afc1dc2577fef9e98e9e3daca34"})
 
+# Re-rendered from bdbafe5f9447abc41df77de00fc7e6b9fac96041 (roles and adapter).
+# Default bytes and role pack match that commit's tracked TOMLs and Markdown.
+_DELIVERY_PREDECESSOR_PROFILE_HASHES = {
+    "default": {
+        "thaliris-investigator.toml": "7efef47ee36741a3c4c72dd63c1fffbc403eb8967dcccc7adf2b6325685293ff",
+        "thaliris-curator.toml": "c2ddd586cfd2dbf5f620aad96101355375bd1f90f8fe0ce31c00b7918e671920",
+        "thaliris-reasoning-specialist.toml": "f96b714c0f89087ad1f17674ee7eafb4ec510218254744d93b3a614e527ce845",
+        "thaliris-implementer.toml": "2bcb0038de08fa46ef16c6f9a03bb606f5099ddc9f552da2e6d0ce4eaf3336fa",
+        "thaliris-focused-implementer.toml": "9cd876f657fcc09e8b93caf52010013d22b748eeaab16e127fc5918cfa0867f0",
+        "thaliris-verifier.toml": "bfe63f8100293b5d1e77db3236c2c6a85402369946c7582a5f9ba50a43daef79",
+        "thaliris-reviewer.toml": "8b7b32b73a73aae67594c1289515d4bc2f5ca678d67659fa499a3ef77ac73141",
+        "thaliris-reasoning-specialist-astra-medium.toml": "c170cc6523685b29dab8c0dfef588e81e26f006e9cf0b5234d6af66a4bb4287e",
+        "thaliris-reasoning-specialist-xhigh.toml": "5bd5b0575165548c0cc7865337b09a9a138742fbafe4cbbad2abf90675366f99",
+        "thaliris-focused-implementer-astra-medium.toml": "ea04ffefa2f88217c8c8620865257122c86411c9a50e208828409ec95ddd7bf3",
+        "thaliris-focused-implementer-xhigh.toml": "7283fbb30141f92e38ad121f98dbd3b59a285504e1e7f13cf036128049a29ac8"
+    },
+    "luna-only": {
+        "thaliris-investigator.toml": "7a657798356666daa90aaf3473038f4087ce8fe54be03655fb153e3cf182029c",
+        "thaliris-curator.toml": "df4bf1143053ceb7b8bfe8d8ac245f1420fa0e21a7e869f15ea01f142e0ef768",
+        "thaliris-reasoning-specialist.toml": "84cba49eb5aaea5d4ec0a4ba64033bd59c070d72d04c038d39a6b334b1297b95",
+        "thaliris-implementer.toml": "5010ecafc8bf87611f21370ce9509a9b58813ca77f3f449217d52367a56403e8",
+        "thaliris-focused-implementer.toml": "111b21fdb77a6b740a77439b2f4f6173988430773d6a0e4778e591bdea9dc363",
+        "thaliris-verifier.toml": "d817d58d5a8f75c77f6128104f4032f6796bbe4320e5050dbe30a537a9537a0f",
+        "thaliris-reviewer.toml": "9e1bbae74fbd0150043f2340648c39d38a8a0f2bd9a23d658da86e4b51c0a999",
+        "thaliris-reasoning-specialist-astra-medium.toml": "c170cc6523685b29dab8c0dfef588e81e26f006e9cf0b5234d6af66a4bb4287e",
+        "thaliris-reasoning-specialist-xhigh.toml": "5bd5b0575165548c0cc7865337b09a9a138742fbafe4cbbad2abf90675366f99",
+        "thaliris-focused-implementer-astra-medium.toml": "ea04ffefa2f88217c8c8620865257122c86411c9a50e208828409ec95ddd7bf3",
+        "thaliris-focused-implementer-xhigh.toml": "7283fbb30141f92e38ad121f98dbd3b59a285504e1e7f13cf036128049a29ac8"
+    }
+}
+for _profile_set in _DELIVERY_PREDECESSOR_PROFILE_HASHES.values():
+    for _profile_name, _profile_hash in _profile_set.items():
+        _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
+_KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5"})
+
 
 def _toml_multiline_basic_string(value: str) -> str:
     """Serialize an exact, readable TOML multiline basic string."""
@@ -815,7 +850,7 @@ def _agent_profile(name: str, role: str, model: str | None, effort: str | None) 
     binding = roles.get_codex_binding(role)
     if spec is None or binding is None or not binding.generated_profile:
         raise ValueError(f"unknown generated role: {role}")
-    instructions = roles.profile_instructions(role, name)
+    instructions = roles.profile_instructions(role, name, model, effort)
     description = spec.purpose or f"Thaliris {role} execution role"
     if name in (binding.astra_medium_native_profile, binding.exceptional_native_profile):
         description = f"Controller only. Fixed Astra {effort}. {description}"
@@ -1069,7 +1104,11 @@ def _installed_execution_constraint() -> str | None:
     # installation. Model names alone cannot prove that installation's policy.
     # Use filename-bound immutable default witnesses to avoid inventing a
     # partial frozen constraint after ordinary profiles begin inheriting.
-    predecessors = (_ROLE_MODEL_PREDECESSOR_PROFILE_HASHES, _ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES)
+    predecessors = (
+        _ROLE_MODEL_PREDECESSOR_PROFILE_HASHES,
+        _ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES,
+        _DELIVERY_PREDECESSOR_PROFILE_HASHES,
+    )
     observed_luna_profiles = 0
     complete_luna_install = True
     for name in profiles:
@@ -1929,48 +1968,47 @@ Controller may bootstrap, start or abandon tasks.
 ### Owning Controller only
 
 Unless the user opts out, run `{route} --root <repo> codex-bootstrap`
-directly once for substantive file changes, including README, config and new
-projects. Skip for chat and read-only work. Existing directories support the
-full task lifecycle without Git. Distinguish cwd, project and Git roots.
-Bootstrap never runs git init. Create repositories only within scope.
+directly once for substantive file changes including README, config and new
+projects. Skip chat and read-only work. Existing directories need no Git.
+Distinguish cwd, project and Git roots. Bootstrap never runs git init.
+Create repositories only within scope.
 
-Follow the project entry and full `controller_guidance` BEGIN/END frame.
-For `INCLUDED_INCOMPLETE`, follow `controller_guidance_next_command` then each
+Read the project entry and full `controller_guidance` BEGIN/END frame.
+For `INCLUDED_INCOMPLETE` follow `controller_guidance_next_command` then each
 `next_command`. Recover clipped, filtered or changed output even with END via
 `controller-instructions --resident` or `controller-instructions --resident --offset 0 --limit 1024`.
 Reuse `--controller-guidance-sha256 <digest>` across roots only with a complete
-copy in this active context. Reserve `--root <repo> controller-instructions`
-for missing context, recovery or Host maintenance.
+copy in this active context. Use `--root <repo> controller-instructions` for
+missing context, recovery or Host maintenance.
 
 For new tasks omit `execution_mode` (default delegated) unless the user explicitly
-chooses. Preserve the admitted mode, ownership and quality through compaction
-and persistent mode. Where allowed, delegate whole outcomes with local checks
-and repair. Keep same-scope work with its active owner. Retain decisions,
-necessary user interaction and targeted acceptance checks. With no independent
-work, wait for needed unfinished children without repeating their work.
+chooses. Preserve admitted mode, ownership and quality through compaction and
+persistent mode. Delegate whole outcomes where allowed. Keep same-scope work
+with its active owner. Retain decisions, necessary interaction and spot-checks.
 
-At each permitted dispatch match role and model to the deliverable and open
-decisions within frozen constraints. Use `thaliris-*` role descriptions
-(`--section routing` for details).
-Generic agents cannot substitute. For read-only work outside a managed task,
-choose the native role directly without bootstrap or `next_dispatch`.
+Match `thaliris-*` role descriptions to the deliverable and open decisions
+within frozen constraints. Generic agents cannot substitute. For read-only
+work outside a managed task select directly without bootstrap or `next_dispatch`.
+Managed tasks prefer `next_dispatch.work` (`role` supported).
+- `screen` fixed-rule read-only batches, `facts` evidence, `reason` synthesis.
+- `operate` routine computer use, one operator per surface. Specify target
+  and allowed effects. Batch and operator defaults do not carry over.
+- `implement` settled edits, `design` coupled engineering, `curate` knowledge.
+- `verify` read-only checks, `review` technical challenge.
+- Creative work or taste only via `creative` (make) or `critique` (select or
+  assess) on exactly Astra 6.3 at high or above, or available user-authorized
+  external Gemini. Others may measure, never rate.
 
-Managed tasks prefer `next_dispatch.work` (`role` supported). Use `screen` only
-for fixed-rule read-only batches. Its model and effort do not carry over.
-`facts` gathers evidence, `reason` synthesizes, plans or challenges direction,
-`operate` owns a routine computer workflow (one operator per surface, specify
-target and allowed effects), `implement` executes settled changes or scripts,
-`design` owns creative work, animation or coupled decisions,
-`verify` checks existing evidence read-only, `review` challenges a finished
-candidate and `curate` maintains durable knowledge.
+Astra defaults too need matching standing user preference or explicit task
+approval. See `--section routing` for details.
 
 ### Shared work
 
-Verify outcomes beyond checks or quotas. Repair within scope. Keep working sets
-private and share selected evidence, gaps and conflicts. Coordinate writes,
-preserve unknown and user-owned bytes, and prove historical ownership independently.
-Sync instructions and outputs from canonical sources. Change durable knowledge
-or INDEX only when assigned.
+Within role and scope, check user-visible results with real inputs. Repair
+and recheck defects. Share decisive evidence, sources, gaps and conflicts.
+Keep working sets private. Coordinate writes, preserve unknown and user-owned
+bytes and prove historical ownership independently. Sync from canonical sources.
+Change durable knowledge or INDEX only when assigned.
 
 <!-- thaliris:global:end -->
 """.encode("utf-8")

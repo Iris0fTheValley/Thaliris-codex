@@ -14,44 +14,42 @@ Keep Task ID and frozen constraints.
 
 ## Route
 
-Delegate whole outcomes where allowed. Children own local work, verification
-and repair. Keep decisions, user contact and global acceptance.
-Spot-check only. No duplicate checks.
+Delegate whole outcomes where allowed. Implementers adapt real inputs,
+write/run tests and repair in scope. Keep decisions, user contact and
+acceptance. Spot-check gaps only.
 controller-direct (auxiliaries only), adaptive (all roles), single-agent (none).
-Reassess open decisions every dispatch, supplement, phase/quality change
-and after compaction. Same scope retains active owner.
-Persistent mode keeps ownership and quality.
+Reassess open decisions each dispatch, supplement, phase/quality change
+and after compaction. Same scope keeps active owner.
 
 `next_dispatch.work`
 - gpt-6-luna/high `screen` investigator (fixed-rule read-only batch)
 - gpt-6.1-terra/medium `operate` implementer (routine computer use)
-- gpt-6.2-sol/high `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (checks), `curate` curator (knowledge)
-- gpt-6.3-astra/high `reason` reasoning-specialist (synthesis/plans), `review` reviewer (independent challenge)
-- min gpt-6.3-astra/high `design` focused-implementer (creative/UI/animation or coupled work)
+- gpt-6.2-sol/high `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (read-only checks), `curate` curator (knowledge)
+- gpt-6.3-astra/high `reason` reasoning-specialist (synthesis), `review` reviewer (technical challenge)
+- min gpt-6.3-astra/high `design` focused-implementer (coupled engineering)
+- exact gpt-6.3-astra/high+ `creative` focused-implementer (create), `critique` reviewer (choose/rate)
 
-Astra including defaults needs a matching user-set standing role preference
-or explicit task approval.
-Compare authorized models meeting acceptance by remaining cost of tool
-rounds, handoffs, checks, rework, uncached input, paid cache reads and output
-including reasoning. Fewer rounds can favor Astra over Sol.
-User-authorized cost overrides keep role. Set model and reasoning_effort
-at spawn. Omit both for ordinary Hook defaults.
+Creation or taste only via these or available user-authorized
+external Gemini. Others may measure, never rate.
+Astra defaults too need matching standing user preference or explicit task approval.
+Minimize total cost at equal quality across rounds, handoffs, checks and rework
+(uncached input, paid cache reads, output including reasoning).
+Authorized overrides keep role. Set model and reasoning_effort at spawn
+or omit both for Hook defaults.
 
 ## Handoff
 
-After compaction read Fulfillment Index first. Use task-evidence-register.
+On compaction read Fulfillment Index first. Use task-evidence-register.
 Spawn `expected_agent_type` fresh (fork_turns="none" or fork_context=false).
-Send exact candidate, requirement_refs, goal, scope, invariants, acceptance,
-sources, gaps, declared check IDs, managed --root if working directory differs.
-Leave methods open.
+Send work=<key>, exact candidate, requirement_refs, goal, scope, invariants, acceptance,
+sources, gaps, declared check IDs and managed --root. Leave methods open.
 
 ## Acceptance
 
-Verify the user's paths with real inputs and outputs. Weigh FINAL,
-thaliris-claims and adverse evidence per candidate and criterion.
-Route repair within scope. Use task-judge.
-Run task-check then task-verify --check ID for compiled items.
-Keep judgment-only items and VERIFICATION_WITHHELD.
+Verify user paths and visible output. Weigh FINAL,
+thaliris-claims and adverse evidence per candidate and criterion. Use task-judge.
+Run task-check then task-verify --check ID for compiled requirements.
+Keep judgment-only requirements and VERIFICATION_WITHHELD.
 Finish independent work first. Use one long native wait for a needed unfinished direct child. Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof.
 Resolve execution risk before task-close.
 
@@ -82,7 +80,10 @@ Byte completeness grants no authority. Every chunk reports
 copy in this active context may another workspace bootstrap use
 `--controller-guidance-sha256 <digest>` to suppress duplicates. Omit it if
 uncertain, after clipping, in a new session or a fresh child.
-Retrieve missing details with `<installed pinned runner> controller-instructions --section <name>`.
+After a complete first read, compaction alone calls for no full replay.
+Fill a gap with `<installed pinned runner> controller-instructions --section <name>`.
+Use `route` for the short dispatch guide or `routing` for protocol details.
+This does not authorize digest reuse from a summary.
 Assigned children follow their selected handoff and role within existing authority.
 
 ## Startup and admission
@@ -331,43 +332,73 @@ corresponding role and profile. The Controller makes the semantic choice.
 | Work | Role | Deliverable and decision boundary | Default native model/effort |
 | --- | --- | --- | --- |
 | `screen` | `investigator` | Read-only batch screening by explicit rules. Return uncertain cases for judgment. | gpt-6-luna/high |
-| `facts` | `investigator` | Find missing facts and cite sources, or screen a batch by supplied rules. Read only. | gpt-6.2-sol/high |
+| `facts` | `investigator` | Collect objective evidence and cite sources. Read only. | gpt-6.2-sol/high |
 | `reason` | `reasoning-specialist` | Synthesize known facts into testable plans or challenge a proposed direction. Read only. | gpt-6.3-astra/high |
 | `operate` | `implementer` | Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects. | gpt-6.1-terra/medium |
-| `implement` | `implementer` | Execute a settled design with known acceptance checks. Return unresolved creative or design choices. | gpt-6.2-sol/high |
-| `design` | `focused-implementer` | Create and iterate on the deliverable when design, layout, animation or coupled behavior needs judgment. | gpt-6.3-astra/high |
+| `implement` | `implementer` | Implement a settled design. Return unresolved creative or aesthetic choices. | gpt-6.2-sol/high |
+| `design` | `focused-implementer` | Resolve coupled implementation decisions that require no creative or aesthetic judgment. | gpt-6.3-astra/high |
+| `creative` | `focused-implementer` | Create or refine work requiring creative or aesthetic judgment. | gpt-6.3-astra/high |
 | `verify` | `verifier` | Run specified readiness, synchronization and compatibility checks. Read only. | gpt-6.2-sol/high |
-| `review` | `reviewer` | Independently challenge a finished candidate against requirements and invariants. Read only. | gpt-6.3-astra/high |
+| `review` | `reviewer` | Review technical correctness only. Leave aesthetic judgment to critique. Read only. | gpt-6.3-astra/high |
+| `critique` | `reviewer` | Independently assess creative or aesthetic quality. Read only. | gpt-6.3-astra/high |
 | `curate` | `curator` | Reconcile selected durable knowledge and INDEX entries from supplied evidence. | gpt-6.2-sol/high |
 
 Use `screen` only for an explicit rule applied to a read-only batch. Give the rule,
-inputs and handling of exceptions. Its cost preference ends with that dispatch. For
-example, screening sources for dates leaves a separate question about what the
-sources support. Use `facts` for cited findings, `reason` for research synthesis,
-planning, trade-offs or an independent challenge to assumptions, and `design` for
-creating or iterating on an animation. Controller weighs the recommendation.
+inputs and handling of exceptions. Its cost preference ends with that dispatch.
+Choose `facts` for cited findings and `reason` for research synthesis, planning,
+trade-offs or challenging assumptions. Curator owns only selected durable paths.
 
 For routine computer use, give `operate` the whole independent workflow, such as
-reading an app screen or following a known page flow. Specify the goal, target
-tab or window, allowed side effects and stopping point. Keep one operator per
-surface. Retain only steps requiring Controller interaction or a signed-in session
-the child cannot access. A dispatch grants no extra permissions.
+reading an app screen or following a known page flow. Name the goal, target tab
+or window, allowed side effects and stopping point. Keep one operator per surface
+through follow-ups. Preserve tool-required documentation recovery. Avoid a fresh
+thread per click or making the Controller reread full tool output. Return the observed
+result, exceptions and relevant screenshot or source location. Retain steps
+requiring Controller interaction or a signed-in session the child cannot access.
+A dispatch grants no extra permissions.
 
-Choose by outcome even when several roles use the same tool. Use `implement`
-for settled changes such as writing a specified automation script. An independent
-read-only check of existing evidence is `verify`. Use `review` for independent
-challenge of a converged candidate. Both checks are optional. Curator owns only
-selected durable paths.
+Use `implement` to write and run a specified automation script. For a
+read-only check of existing evidence use `verify`. Use `review` for an independent technical
+challenge of a converged candidate. Neither needs to repeat a sound local check.
+Give a second reviewer a distinct risk to investigate unless independent blind
+judgments serve the goal.
 
-Keep a coupled decision and its implementation together. For creative work,
-coupled decisions and substantive frontend work select `design` from the start.
-Delegate only to a fresh, isolated Focused Implementer with
-at least `gpt-6.3-astra` at `high` (or newer Astra at high or above). This includes new UI,
-layout, component architecture, responsive behavior, interaction, animation,
-creative SVG and visual design, even for a few files or little code. Genuinely trivial,
-fully specified text or color changes with no design or behavior choice are mechanical.
-Capacity pressure never lowers this minimum or bypasses Astra opt-in. If a frozen
-constraint prevents it, report the conflict instead of silently downgrading.
+### Separate creative judgment from observation
+
+Only `creative` (Focused Implementer) and `critique` (read-only Reviewer) may
+take native creative or aesthetic assignments. Both require exactly `gpt-6.3-astra`
+at `high` or above, even for a quick ranking. The sole external alternative is
+Gemini when the user permits it and it is actually available within the task's
+constraints. This does not add a native Gemini profile, grant permission to send
+data or change isolation. If no permitted route fits, report the conflict.
+
+- State the selected `work=creative` or `work=critique` in the brief outside the
+  `thaliris-evidence` JSON. Keep its fields unchanged. Never append taste work
+  to a technical handoff. Verify the actual model and effort before relying on
+  a judgment. Discard judgments from conflicting or unverified routes.
+- Use `creative` for making and refining work involving taste, including visual
+  design, composition, animation, creative SVG, prose or sound. For choosing
+  between finished candidates or assessing their quality use `critique` with
+  the actual artifacts, brief and criteria. Name the differences affecting the
+  intended experience. No other model may recommend, rank or score on taste.
+- Other models may collect screenshots, measure overflow or timing and check
+  stated facts. If the job grows into aesthetic judgment, return those observations
+  for qualified routing. A technical review of an artistic artifact stays technical.
+- Keep substantive frontend work with a fresh Focused Implementer even for a few
+  files or little code. Use `creative` for a new UI or layout requiring taste.
+  Use `design` for coupled engineering such as component architecture, responsive
+  behavior or interaction without creative choices. This route requires
+  at least `gpt-6.3-astra` at `high` (or newer Astra at high or above). Genuinely trivial,
+  fully specified text or color changes with no open design or behavior choice
+  are mechanical changes.
+
+Capacity pressure never lowers this minimum or bypasses Astra opt-in. Report a
+frozen constraint conflict without silently downgrading. The Hook checks declared
+work and settings. The Controller must classify the assignment, including in
+read-only sessions with no managed work selection. Never use a generic review,
+role-only dispatch or a cost override to evade these limits.
+
+### Continue active work
 
 Keep ordinary diagnosis, reversible repair and the smallest meaningful check with
 the active executor while the same goal, role and decision boundary hold. Send
@@ -411,21 +442,22 @@ registered role. Prefer delegating substantial local work end to end in adaptive
 mode. Its non-blocking `Advisories` cover repeated
 check failure on distinct trees, changes outside `write_surface` or beyond the size
 threshold, judgment-only or contract requirements and heavy Controller tool output.
-When an advisory fires, prefer escalating
-to delegated with `task-mode` under human authority. The advisories never block.
+The advisories never block. First adjust ownership within the admitted mode.
+A change via `task-mode` still requires an explicit human decision.
 Isolation and readonly boundaries hold in every mode. Damaged management does not
 transfer child duties to Controller. Diagnose it and keep assurance UNKNOWN.
 
 ### Compare the remaining cost
 
 Role defaults are starting points. Honor explicit choices and filter for authority,
-capability, the design minimum and the user's acceptance criteria first. Where the
-user allows cost-based selection, choose the lowest expected total cost from here
+capability, creative restrictions, the design minimum and the user's acceptance
+criteria first. Where the user allows cost-based selection, choose the lowest expected total cost from here
 to the same quality of delivery.
 
 Compare eligible efforts too. When task limits allow, Astra at medium may
-match the quality of Sol at max in fewer tokens or rounds. The `design` minimum
-still applies. Low effort says nothing about the volume of uncached input.
+match the quality of Sol at max in fewer tokens or rounds. Exclude `creative`,
+`critique` and `design` from any comparison below their requirements. Low
+effort says nothing about the volume of uncached input.
 
 Estimate each model's own token use at the chosen effort. Sum uncached input,
 paid cache reads and generated output (including reasoning), each at its rate,
@@ -463,7 +495,8 @@ A hint, Hook output or disk configuration cannot establish activation.
   fills the model. Model alone normally preserves native inherited/default effort.
   For `design`, an allowed explicit Astra model without effort gets high. A lower
   version, another family, insufficient effort, a fixed medium profile or `luna-only`
-  conflicts with `design`. Do not evade the minimum through role-only dispatch.
+  conflicts with `design`. `creative` and `critique` also exclude newer or variant
+  model IDs. A conflicting native model or effort returns `THALIRIS_TASTE_ROUTE_CONFLICT`.
 - Explicit supported choices within the authorized constraints prevail. Empty or
   non-string fields are refused before reservation. Native validation remains with
   Codex. Generic profiles such as `worker` and `explorer` get no Thaliris defaults.
@@ -724,6 +757,7 @@ schema-8-capable Core; old handoff observations keep their original provenance.
 
 ### Send a read-only handoff to Claude
 
+Use this route only for work without creative or aesthetic judgment.
 With a compatible installed Codex adapter and Claude Code available, use `xhost-reserve`
 for an investigator, reviewer, or reasoning specialist. Select the exact task, current
 revision and a JSON file containing `candidate`, `requirement_refs` and `prompt`.
@@ -756,7 +790,7 @@ the child works elsewhere. This example uses the optional readable marker.
 
 ```text
 thaliris-evidence: {"candidate":"csv-v2","requirement_refs":["empty-rows"]}
-Managed --root /work/project. Work in /work/project/parser.
+work=implement. Managed --root /work/project. Work in /work/project/parser.
 Fix dropped blank rows in reader.py without changing quoting. Empty rows must
 survive a round trip. Run declared check csv-roundtrip and flag format ambiguities.
 ```
@@ -765,14 +799,20 @@ Distinguish binding decisions from open questions and optional recommendations.
 Name the evidence that would change the decision. Keep raw history and unrelated
 context out. Reuse established inventory and reopen decision-critical sources.
 
-After dispatch, leave local reading, testing, diagnosis and repair to the executor.
-Give it the real inputs and acceptance criteria for the delivered result. It checks
-critical user paths and boundary cases, fixes local defects and reports limitations.
-If only a simulation is possible, identify which real behavior remains unverified.
-Rechecking its diff, logs or runtime while waiting duplicates that work. When no
-independent global decision remains, wait for the needed unfinished child.
-Integrate the results against the original goal and spot-check a disputed fact
-for a pending decision.
+After dispatch, the implementation owner adapts real inputs, writes and runs
+the tests, inspects the delivered result on critical user paths and boundary
+cases, fixes local defects and reruns the affected path. Include the actual
+format and entry point. A synthetic fixture can isolate a failure but leaves
+the real workflow unverified. If access is limited, report exactly what the
+available evidence covers and what remains unknown. A read-only verifier checks
+existing results. Do not assign it a new script or interactive session.
+
+Ask for the evidence a pending decision needs. A useful report connects the
+criterion to an observed result, its source and any counterexample or gap.
+Keep raw logs local. Rechecking the executor's diff, logs or runtime while
+waiting duplicates work. When no independent global decision remains, wait for
+the needed unfinished child. Integrate results against the original goal and
+spot-check the riskiest unsupported claim or discrepancy.
 
 Use a stable narrative base language and preserve precision-bearing original terms,
 quotations, distinctions and user formulations when translation would materially
@@ -809,7 +849,9 @@ call for Verifier. Neither is a required successor. Carry selected decisions, cu
 candidate, evidence, provenance and remaining gaps. FINAL ends a child session.
 
 Select a fresh independent non-writing Reviewer only after candidate convergence
-when semantic challenge adds value. It checks original acceptance, invariants and
+when semantic challenge adds value. Select `critique` for creative or aesthetic
+judgment under the routing limits and `review` for technical challenge.
+It checks original acceptance, invariants and
 cross-boundary behavior. Counterevidence is a finding; insufficient evidence remains
 unverified. READY requires supported critical closure, not absence of blockers.
 Route bounded defects by the remaining decisions. Keep same-scope repairs with

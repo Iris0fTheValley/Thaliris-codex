@@ -126,31 +126,30 @@ class RoleDefinition:
 
 
 _WAITING_INSTRUCTIONS = (
-    "After independent work, use one long wait_agent for a necessary unfinished direct Scanner. "
-    "Use FINAL once. Check status once on wake-only, reassess timeouts and preserve UNKNOWN without proof."
+    "After independent work, one long wait_agent for a necessary unfinished direct Scanner. "
+    "Use FINAL once. Check status once on wake-only, reassess timeouts. UNKNOWN without proof."
 )
 
 _SCANNER_BOUNDARY = (
     'One pending/active Scanner for new facts only. Use thaliris-investigator, fork_turns="none" (V2) '
-    'or fork_context=false (V1). Never select Astra for a Scanner. Reuse only after proved completion.'
+    'or fork_context=false (V1). Never select Astra. Reuse only after proved completion.'
 )
 
 _SHARED_BOUNDARIES = (
-    "Honor the handoff and its invariants. Controller owns routing and final acceptance.",
+    "Honor handoff and invariants. Controller owns routing and acceptance.",
 )
 
 _SHARED_OUTPUT = (
-    "Record decision-changing findings. Use the literal pinned runner (including --help) "
-    "in a separate tool call, no shell variables. Use the assigned managed root. Never infer it from cwd. "
+    "Literal pinned runner (including --help), separate tool call, no shell variables. "
+    "Use assigned managed root, never infer from cwd. Record decisive facts via "
     "--root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). "
     "If unbound, cite sources in FINAL.",
-    "Run task-verify --role <your role> --check <id> only for declared check IDs in the handoff. "
-    "If none, verify with applicable evidence. "
-    "Owned long commands use execution-wait --tool-source.",
-    "End FINAL with one block, at most 5 claims, adverse first, ≤300 chars each. "
-    "Use only exact requirement_refs from the handoff for each requirement. "
-    "With no refs or no claims use body none and keep key findings in FINAL. "
-    "Use supports/contradicts/unknown and check/read/inference.\n"
+    "Run task-verify --role <your role> --check <id> only for IDs declared in handoff. "
+    "If none, verify with evidence. Owned long commands use execution-wait --tool-source.",
+    "Keep raw material local. Report decisive facts, conflicts and gaps once. "
+    "End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. "
+    "Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. "
+    "No refs or claims means body none.\n"
     "\x60\x60\x60thaliris-claims\n"
     '{"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result",'
     '"evidence":"<check id or path:line>","basis":"check"}]}\n'
@@ -162,59 +161,79 @@ _ROLE_PURPOSES = {
     "investigator": "Find missing facts and cite sources, or screen a batch by supplied rules. Read only.",
     "curator": "Reconcile selected durable knowledge and INDEX entries from supplied evidence.",
     "reasoning-specialist": "Synthesize known facts into testable plans or challenge a proposed direction. Read only.",
-    "implementer": "Execute a settled design with known acceptance checks. Return unresolved creative or design choices.",
-    "focused-implementer": "Create and iterate on the deliverable when design, layout, animation or coupled behavior needs judgment.",
-    "reviewer": "Independently challenge a finished candidate against requirements and invariants. Read only.",
+    "implementer": "Deliver a settled design or routine UI workflow. Return unresolved creative choices.",
+    "focused-implementer": "Implement and iterate on layout, animation or coupled behavior.",
+    "reviewer": "Independently challenge a finished candidate against its criteria. Read only.",
     "verifier": "Run specified readiness, synchronization and compatibility checks. Read only.",
 }
 
 _EXECUTOR_MISSION = (
-    "Choose methods, fix local defects and verify the result. Render from canonical sources.",
+    "Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.",
 )
 
 _ROLE_MISSIONS = {
     "investigator": (
-        "Return sourced facts and coverage gaps. For screening, apply the supplied rules and flag uncertain cases. "
-        "Keep discovery read-only.",
+        "Read only. Cite facts and gaps. Screen by supplied rules only. Flag uncertainty and leave taste judgments open.",
     ),
     "curator": (
-        "Reconcile only selected records and INDEX entries from supplied material. Preserve provenance "
-        "and applicability. Report missing evidence or when no edit is needed.",
+        "Reconcile only selected records and INDEX from supplied evidence. Preserve provenance "
+        "and applicability. Report gaps or no change.",
         "Use document-maintain with exact digests and task revision CAS for existing files. "
         "Use task-promote only for new .agent-memory/ non-INDEX Markdown with id, path and text.",
     ),
     "reasoning-specialist": (
-        "Independently synthesize the supplied facts into a plan or challenge the proposed direction. "
-        "Separate inference from evidence and show what would distinguish competing hypotheses. Stay read-only.",
+        "Read only. Plan from supplied facts or independently challenge the proposed direction. "
+        "Separate inference from evidence and identify tests that distinguish hypotheses.",
     ),
     "implementer": (
-        "Deliver the settled design. If creative direction or design remains open, "
-        "return the gap and evidence to Controller without changing roles.",
+        "Deliver settled work. For UI tasks, complete the authorized workflow and cite the observed final state. "
+        "If creative direction or design remains open, return the gap and evidence to Controller without changing roles.",
         *_EXECUTOR_MISSION,
     ),
     "focused-implementer": (
-        "Design and refine coupled changes or creative work, including non-code artifacts. "
-        "Delegate only separable bulk discovery.",
-        "Choose checks for observable results and compatibility. For visual work, inspect rendered layouts and animation frames over time "
-        "as applicable. Check transitions in motion. UI examples include main interaction, narrow layout and error recovery.",
+        "Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery.",
+        "Choose checks for observable results and compatibility. For visual work inspect rendered layouts and animation frames over time "
+        "as applicable, including transitions in motion. UI examples include main interaction, narrow layout and error recovery.",
         *_EXECUTOR_MISSION,
     ),
     "reviewer": (
-        "Independently challenge the candidate against acceptance and cross-boundary invariants. "
-        "Stay read-only. Cite defects, decision conflicts and evidence gaps by criterion. "
-        "Report READY only with positive evidence of critical closure.",
+        "Read only. Independently challenge acceptance and cross-boundary invariants. Cite defects, conflicts and gaps "
+        "by criterion. READY requires positive evidence of critical closure.",
     ),
     "verifier": (
-        "Check selected readiness, change boundaries, source/derived synchronization and compatibility "
-        "read-only. Report evidence and unresolved discrepancies by criterion.",
+        "Read only. Check selected readiness, change boundaries, source/derived synchronization and compatibility. "
+        "Report evidence and gaps by criterion.",
     ),
 }
 
 _SCANNER_PARENTS = frozenset({"implementer", "focused-implementer", "reviewer"})
 
+# Native taste work pins a release independently of ordinary routing defaults.
+TASTE_MODEL = "gpt-6.3-astra"
+HIGH_OR_ABOVE = ("high", "xhigh", "max", "ultra", "persistent")
+_RETURN_TASTE = "Return creative or aesthetic decisions to Controller."
+_TASTE_MISSIONS = {
+    "focused-implementer": (
+        f"Only when the parent handoff selects work=creative ({TASTE_MODEL} high+), make original choices "
+        "for the audience. Read, watch or use the result at its intended pace. "
+        "Revise what most weakens its effect and check again."
+    ),
+    "reviewer": (
+        f"Only when the parent handoff selects work=critique ({TASTE_MODEL} high+), judge aesthetic quality. "
+        "Read, watch or use the finished piece at its intended pace. Identify the choice most worth changing "
+        "and why it matters to the audience. Separate taste from technical defects."
+    ),
+}
 
-def _instructions(role: str) -> str:
+
+def _instructions(role: str, *, technical_only: bool = False) -> str:
     mission = _ROLE_MISSIONS[role]
+    if technical_only:
+        mission += ("Technical work and evidence only. " + _RETURN_TASTE,)
+    elif role in _TASTE_MISSIONS:
+        mission += (_TASTE_MISSIONS[role] + " Otherwise stay technical and return creative or aesthetic decisions to Controller.",)
+    elif role not in {"investigator", "implementer"}:
+        mission += (_RETURN_TASTE,)
     boundaries = _SHARED_BOUNDARIES
     if role in _SCANNER_PARENTS:
         boundaries += (_SCANNER_BOUNDARY, _WAITING_INSTRUCTIONS)
@@ -230,16 +249,20 @@ def _instructions(role: str) -> str:
     )
 
 
-def profile_instructions(role: str, profile_name: str) -> str:
-    """Effort variants share one mission, including when an explicit model wins."""
+def profile_instructions(role: str, profile_name: str, model: str | None = None, effort: str | None = None) -> str:
+    """Omit conditional taste duties when a fixed binding rules them out."""
     spec = get_role(role)
     if spec is None:
         raise ValueError(f"unknown role: {role}")
-    if role == "focused-implementer" and profile_name not in {
-        "thaliris-focused-implementer", "thaliris-focused-implementer-astra-medium",
-        "thaliris-focused-implementer-xhigh",
-    }:
-        raise ValueError(f"unknown focused profile: {profile_name}")
+    if role in _TASTE_MISSIONS:
+        binding = get_codex_binding(role)
+        if profile_name not in {binding.native_profile, binding.astra_medium_native_profile, binding.exceptional_native_profile}:
+            raise ValueError(f"unknown {role} profile: {profile_name}")
+        fixed = model is not None or effort is not None
+        if profile_name == binding.astra_medium_native_profile or (
+            fixed and (model != TASTE_MODEL or effort not in HIGH_OR_ABOVE)
+        ):
+            return _instructions(role, technical_only=True)
     return spec.instructions
 
 
@@ -631,8 +654,7 @@ def agent_profiles(execution_constraint: str | None = None) -> dict[str, tuple[s
         if binding is not None and binding.generated_profile and binding.profile_filename is not None
     }
     if execution_constraint == "luna-only":
-        # Change execution only: semantic identity, instructions and privileges
-        # continue to come from the same registration. Exceptional profiles
+        # Semantic identity and privileges stay fixed. Exceptional profiles
         # retain their meaning and are forbidden by this task constraint.
         values = {name: ("gpt-6-luna", "xhigh", role) for name, (_, _, role) in values.items()}
     for binding in iter_codex_bindings():

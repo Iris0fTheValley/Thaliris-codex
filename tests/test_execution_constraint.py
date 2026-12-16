@@ -60,7 +60,14 @@ def test_all_semantic_roles_share_constrained_execution_only():
         default = codex_adapter._agent_profile(name[:-5], binding.role_id, *defaults[name][:2])
         value = codex_adapter._agent_profile(name[:-5], binding.role_id, *constrained[name][:2])
         parsed = tomllib.loads(value.decode())
-        assert parsed["developer_instructions"] == tomllib.loads(default.decode())["developer_instructions"]
+        ordinary = tomllib.loads(default.decode())["developer_instructions"].splitlines()
+        frozen = parsed["developer_instructions"].splitlines()
+        if binding.role_id in {"focused-implementer", "reviewer"}:
+            # Only the conditional creative/critique assignment changes.
+            index = next(i for i, line in enumerate(ordinary) if "Only when the parent handoff selects" in line)
+            assert frozen[index].startswith("- Technical work and evidence only.")
+            ordinary[index] = frozen[index]
+        assert ordinary == frozen
         assert roles.resolve_native_profile(parsed["name"]).id == binding.role_id
         assert codex_adapter._agent_profile_state(value, name, "luna-only") == "current"
         assert codex_adapter._agent_profile_state(value + b"\n# user change", name, "luna-only") == "user"

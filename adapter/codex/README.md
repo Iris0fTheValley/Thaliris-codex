@@ -226,8 +226,10 @@ resolved role and exact dispatch.
 | `operate` | implementer | gpt-6.1-terra / medium, one dispatch |
 | `implement` | implementer | gpt-6.2-sol / high |
 | `design` | focused-implementer | gpt-6.3-astra / high or above |
+| `creative` | focused-implementer | exactly gpt-6.3-astra, effort high or above |
 | `verify` | verifier | gpt-6.2-sol / high |
 | `review` | reviewer | gpt-6.3-astra / high |
+| `critique` | reviewer | exactly gpt-6.3-astra, effort high or above |
 | `curate` | curator | gpt-6.2-sol / high |
 
 `operate` gives the ordinary `thaliris-implementer` one routine computer workflow.
@@ -235,6 +237,23 @@ Specify the goal, target, permitted side effects and stopping point. Assign one
 operator per window or tab. Keep steps requiring the Controller's own session
 with the Controller. The selection grants no additional permissions. Subsequent
 `implement` and role-only Implementer selections retain their ordinary default.
+
+Keep follow-ups in the active handoff. Give the implementation owner real inputs,
+tests, execution, repair and inspection of the actual delivered result. A verifier
+can check existing results read-only. Ask for decisive evidence and discrepancies
+with sources. Avoid repeating the full run without a decision it would change.
+
+For creative or aesthetic work the Controller selects `creative` for production
+and iteration, `critique` for read-only evaluation, selection or ranking. Both
+pin the native model release even if a newer one is available. A conflicting
+model or effort can return `THALIRIS_TASTE_ROUTE_CONFLICT`. The Hook checks
+declared work and settings. The Controller must classify the request and avoid
+substitution through generic work or legacy role selection. External Gemini is
+the only alternative when actually available and user-authorized within existing
+limits. No native Gemini profile or external permission is created.
+
+Other models can gather screenshots or verify timing without judging aesthetics.
+Use `design` for coupled engineering and `review` for technical challenges.
 
 Controller selects `work` and re-evaluates it after each deliverable, quality or phase
 change and recovery. Hook supplies omitted model and effort after the existing route

@@ -817,7 +817,8 @@ def test_controller_guidance_states_the_verification_first_routine():
         "`kind` is `compiled`", "`judgment-only` (the default when\nomitted)", "task-check --role controller",
         "task-verify --check C1", "`VERIFICATION_WITHHELD`", "--override-reason '<why>'",
         "`task-check --supersede`", "advisories never block",
-        "prefer escalating\nto delegated with `task-mode`", "`thaliris-claims` block",
+        "adjust ownership within the admitted mode",
+        "A change via `task-mode` still requires an explicit human decision", "`thaliris-claims` block",
     ):
         assert phrase in details, phrase
     assert "returns the\n`surfaced` judgment-only and partial requirements" in completion

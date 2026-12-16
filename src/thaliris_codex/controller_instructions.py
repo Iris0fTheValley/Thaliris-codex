@@ -53,8 +53,10 @@ def render(runner: str = "<installed pinned runner>", *, section: str | None = N
     rows = []
     for work, role in dispatch.WORK_ROLES.items():
         purpose = dispatch.boundary(role, work)
-        default = "/".join(dispatch.defaults(role, work))
+        model, effort = dispatch.defaults(role, work)
+        default = f"{model}/{effort}"
         source = source.replace(f"@{work.upper()}_DEFAULT@", default)
+        source = source.replace(f"@{work.upper()}_MODEL@", model)
         rows.append(f"| `{work}` | `{role}` | {purpose} | {default} |")
     rendered = (source.replace("@ASTRA_MODEL@", roles.ASTRA_DEFAULT_MODEL)
                 .replace("@RUNNER@", runner)

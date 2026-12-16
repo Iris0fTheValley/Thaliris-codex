@@ -2167,7 +2167,8 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
         root, state, anchor["contract"]["execution_mode"] if anchor is not None else None) if compact else ""
     # A revision-only refresh must still see standing diagnostics before the
     # delivery cursor removes the unchanged lines from the outgoing packet.
-    standing = _lines_actionable(lines) or packet.get("inbox_pending") or pending_stop
+    standing_lines = _lines_actionable(lines)
+    standing = standing_lines or packet.get("inbox_pending") or pending_stop
     changed = recovery_context.delivery_delta(root, state, session_hash, packet, lines, reset=compact,
                                               pending_stop=pending_stop)
     refresh = packet.pop("refresh_revision", False)
@@ -2175,7 +2176,9 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     actionable = (packet.get("native_completion") or unassociated
                   or packet.get("unassociated_handoffs_status") == "UNKNOWN" or packet.get("inbox_pending")
                   or packet["unincorporated_total"] or packet["unresolved_judgments_total"]
-                  or packet["latest_judgments_total"] or _lines_actionable(lines))
+                  # Keep changed claims and check results eligible even when a
+                  # standing advisory was the only actionable line before filtering.
+                  or packet["latest_judgments_total"] or (lines and standing_lines))
     if not first_screen and ((refresh and not actionable) or (revision_only and (standing or actionable))):
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
             f"Current task revision {state['revision']} (next --base-revision)."}})
@@ -3848,7 +3851,7 @@ def _reserve_managed_spawn(
                     hint = dispatch.hint(root, selection, constraint)
                 except ValueError as exc:
                     return _permission_deny(str(exc))
-                if work == "design" and not ordinary_native_profile:
+                if work in dispatch.GUARDED_WORK and not ordinary_native_profile:
                     from . import codex_adapter, profile_compatibility
                     conflict = profile_compatibility.check(root, codex_adapter._codex_home(),
                         expected_agent_type, hint, cwd=payload.get("cwd"), require_fixed=True)
@@ -7832,13 +7835,13 @@ def _ordinary_native_role_routing(
 
     routed_input = None
     default_model, default_effort = dispatch.defaults(role, work)
-    if work == "design":
+    if work in dispatch.GUARDED_WORK:
         for key in ("reasoning_effort", "model_reasoning_effort", "thinking"):
             effort = tool_input.get(key)
-            conflict = dispatch.design_conflict(model or default_model, default_effort if effort is None else effort)
+            conflict = dispatch.route_conflict(work, model or default_model, default_effort if effort is None else effort)
             if conflict:
                 return _permission_deny(conflict), None
-    if work == "design" and model is not None and reasoning_effort is None:
+    if work in dispatch.GUARDED_WORK and model is not None and reasoning_effort is None:
         routed_input = {**tool_input, "reasoning_effort": default_effort}
     elif model is None and reasoning_effort is None:
         routed_input = dict(tool_input)
