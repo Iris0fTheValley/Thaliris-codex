@@ -140,6 +140,81 @@ try {
     $package.IsDevelopmentMode=$false
     Reject { Resolve-DesktopPair @($package,$package) $snapshot 5 } 'healthy Store'
 
+    # Exercise the Watch handshake and its actual guard, with simulated exit, time and launch.
+    & {
+        $live[10] | Add-Member ScriptMethod WaitForExit {
+            $this.calls++
+            return $this.calls -ge 2
+        }
+        function Test-Expired { return $events.expired }
+        $openPending = ${function:Open-IfPending}
+        function Open-IfPending($Row, $Helpers, $Timer) {
+            if ($scenario -eq 'timeout') { $Timer = @{ElapsedMilliseconds=15000} }
+            & $openPending $Row $Helpers $Timer
+        }
+        function Start-Sleep($Milliseconds) {
+            Expect $Milliseconds 500
+            $events.sleeps++
+            if ($scenario -eq 'unlock') { $busy.Dispose() }
+            if ($scenario -eq 'cancel') { Expect (Step Cancel $ticket).status CANCELLED }
+            if ($scenario -eq 'expire') { $events.expired = $true }
+        }
+        function Get-CimInstance($ClassName, $Filter) {
+            if ($Filter -match 'codex\.exe') { return $snapshot }
+            Expect $Filter "Name='ChatGPT.exe'"
+            Expect $live[10].calls 2
+            $events.scans++
+            if ($scenario -eq 'persistent') { return $bridge }
+            if ($events.scans -eq 1) {
+                if ($scenario -in 'drain','cancel','expire','new') { return $bridge }
+                if ($scenario -eq 'unknown') { return @{SessionId=5; ExecutablePath=$null} }
+                if ($scenario -eq 'reused') {
+                    return @{SessionId=5; ExecutablePath=$desktop; ProcessId=11; CreationDate=$bridge.CreationDate.AddSeconds(1)}
+                }
+            }
+            if ($events.scans -eq 2) {
+                if ($scenario -in 'new','last-moment') { return $other }
+                if ($scenario -eq 'expire-at-launch') { $events.expired=$true }
+            }
+        }
+        function Start-Process($FilePath,$ArgumentList,$WindowStyle) {
+            Expect $FilePath (Join-Path $env:WINDIR 'explorer.exe')
+            Expect $ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
+            Expect $WindowStyle Hidden
+            $events.launches++
+            if ($scenario -eq 'launch-error') { throw [IO.IOException]::new('Launch failed', -2147024864) }
+        }
+        function Test-WatchCase($scenario, $scans, $sleeps, $launches) {
+            $events = @{scans=0; sleeps=0; launches=0; expired=$false}
+            $live[10].calls = 0
+            $ticket = (Step Save).ticket
+            $busy = if ($scenario -in 'unlock','locked') { [IO.File]::Open("$path.guard",'Open','ReadWrite','None') }
+            try {
+                if ($scenario -eq 'launch-error') { Reject { Step Watch $ticket } 'Launch failed' }
+                else { Step Watch $ticket }
+            } finally { if ($busy) { $busy.Dispose() } }
+            Expect $events.scans $scans
+            Expect $events.sleeps $sleeps
+            Expect $events.launches $launches
+            if ($scenario -ne 'cancel') { Expect (Step Cancel $ticket).status CANCELLED }
+            Expect (Step Check).status NONE
+        }
+        Test-WatchCase clear 2 0 1
+        Test-WatchCase drain 3 1 1
+        Test-WatchCase persistent 30 29 0
+        Test-WatchCase unknown 1 0 0
+        Test-WatchCase reused 1 0 0
+        Test-WatchCase new 2 1 0
+        Test-WatchCase last-moment 2 0 0
+        Test-WatchCase cancel 1 1 0
+        Test-WatchCase expire 1 1 0
+        Test-WatchCase expire-at-launch 2 0 0
+        Test-WatchCase timeout 2 0 0
+        Test-WatchCase unlock 3 1 1
+        Test-WatchCase locked 30 29 0
+        Test-WatchCase launch-error 2 0 1
+    }
+
     function Get-DesktopPair { $pair }
     Expect (Step Check).status NONE
     $a = (Step Save).ticket
@@ -207,29 +282,13 @@ try {
     Reject { Step Finish $c } 'expired'
     $d = (Step Save).ticket
     Reject { Step Finish $c } 'replaced'
-    $file = $path
-    $root = (Get-Item .).FullName
-    $row = Read-Checkpoint
-    $fake = [pscustomobject]@{calls=0; launches=0}
-    $fake | Add-Member ScriptMethod WaitForExit { $this.calls++; $this.calls -ge 2 }
-    function Start-Process($FilePath,$ArgumentList) {
-        Expect ([IO.Path]::GetFileName($FilePath)) explorer.exe
-        Expect $ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
-        $fake.launches++
-    }
     $snapshot = @($main)
-    Open-IfPending $row
-    Expect $fake.launches 0
+    Expect (Get-ReopenState @{}) Stop
     $snapshot = @()
     $package.Status='Disabled'
-    Reject { Open-IfPending $row } 'healthy Store'
+    Reject { Get-ReopenState @{} } 'healthy Store'
     $package.Status='Ok'
-    Wait-ForExitAndReopen $row $fake
-    Expect $fake.calls 2
-    Expect $fake.launches 1
     Expect (Step Cancel $d).status CANCELLED
-    Wait-ForExitAndReopen $row $fake
-    Expect $fake.launches 1
     Expect (Step Check).status NONE
     # Test only fake user settings. No registry writes or actual desktop restart.
     $old = $current.Replace('5187.0_x64','2770.0_x64')

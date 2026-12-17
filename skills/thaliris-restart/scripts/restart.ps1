@@ -95,7 +95,7 @@ function Test-ServerCommand($Row) {
     return $true
 }
 
-function Resolve-DesktopPair($pkg, $rows, [int]$session) {
+function Resolve-DesktopPair($pkg, $rows, [int]$session, $Helpers) {
     Assert-StorePackage $pkg
     $app = Join-Path $pkg.InstallLocation 'app\ChatGPT.exe'
     $cli = Join-Path $pkg.InstallLocation 'app\resources\codex.exe'
@@ -125,13 +125,21 @@ function Resolve-DesktopPair($pkg, $rows, [int]$session) {
     if ($parent[0].ProcessId -ne $main.ProcessId) { $null = Get-ObservedProcessKey $parent[0] }
     $serverKey = Get-ObservedProcessKey $server
     $serverKey.source = $source
+    # Keep only identities from the verified desktop snapshot, never command lines.
+    if ($null -ne $Helpers) {
+        foreach ($child in $apps) {
+            if ($child.ProcessId -ne $main.ProcessId -and $child.CreationDate -ge $main.CreationDate) {
+                $Helpers[$child.ProcessId] = $child.CreationDate
+            }
+        }
+    }
     return @{app=$appKey;server=$serverKey}
 }
 
-function Get-DesktopPair($pkg = (Get-AppxPackage -Name OpenAI.Codex)) {
+function Get-DesktopPair($pkg = (Get-AppxPackage -Name OpenAI.Codex), $Helpers) {
     $session = (Get-Process -Id $PID).SessionId
     $rows = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='codex.exe'")
-    Resolve-DesktopPair $pkg $rows $session
+    Resolve-DesktopPair $pkg $rows $session $Helpers
 }
 
 function Compare-DesktopPair($Old, $Now) {
@@ -173,31 +181,63 @@ function Get-RestartDirectory {
     Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Thaliris/Restart'
 }
 
-function Invoke-Locked([scriptblock]$Work) {
-    $guard = [IO.File]::Open("$file.guard",'OpenOrCreate','ReadWrite','None')
+function Invoke-Locked([scriptblock]$Work, [switch]$RetryIfBusy) {
+    try { $guard = [IO.File]::Open("$file.guard",'OpenOrCreate','ReadWrite','None') }
+    catch [IO.IOException] {
+        # Only ERROR_SHARING_VIOLATION on guard acquisition is retryable, never the work.
+        if ($RetryIfBusy -and ($_.Exception.HResult -band 0xffff) -eq 32) { return 'Retry' }
+        throw
+    }
     try { & $Work } finally { $guard.Dispose() }
 }
 
-function Wait-ForExitAndReopen($Row, $AppProcess) {
-    # A timer can expire the request. Only exit of the exact process can trigger launch.
-    while (!$AppProcess.WaitForExit(5000)) {
-        if (!(Test-Path -LiteralPath $file) -or (Read-Checkpoint).ticket -ne $Row.ticket -or
-            [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge $Row.until) { return }
-    }
-    Invoke-Locked { Open-IfPending $Row }
+function Test-ReopenPending($Row) {
+    if (!(Test-Path -LiteralPath $file)) { return $false }
+    $pending = Read-Checkpoint
+    return $pending.ticket -eq $Row.ticket -and $pending.until -eq $Row.until -and !(Test-Expired $pending)
 }
 
-function Open-IfPending($Row) {
-    if (!(Test-Path -LiteralPath $file) -or (Read-Checkpoint).ticket -ne $Row.ticket -or
-        [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge $Row.until) { return }
+function Wait-ForExitAndReopen($Row, $AppProcess, $Helpers) {
+    # A timer can expire the request. Only exit of the exact process can trigger launch.
+    while (!$AppProcess.WaitForExit(5000)) {
+        if (!(Test-ReopenPending $Row)) { return }
+    }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt=0; $attempt -lt 30; $attempt++) {
+        if ($attempt) { Start-Sleep -Milliseconds 500 }
+        if ($timer.ElapsedMilliseconds -ge 15000 -or !(Test-ReopenPending $Row)) { return }
+        $state = Get-ReopenState $Helpers
+        if ($timer.ElapsedMilliseconds -ge 15000) { return }
+        if ($state -eq 'Retry') { continue }
+        if ($state -ne 'Clear') { return }
+        # Do not hold the checkpoint guard across sleeps. Cancel can win between probes.
+        $result = Invoke-Locked -RetryIfBusy { Open-IfPending $Row $Helpers $timer }
+        if ($result -ne 'Retry') { return }
+    }
+}
+
+function Get-ReopenState($Helpers) {
     $pkg = Get-AppxPackage -Name OpenAI.Codex
     Assert-StorePackage $pkg
     $app = Join-Path $pkg.InstallLocation 'app/ChatGPT.exe'
     $session = (Get-Process -Id $PID).SessionId
-    if (Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop | Where-Object {
-        $_.SessionId -eq $session -and (!$_.ExecutablePath -or $_.ExecutablePath -eq $app)
-    }) { return }
-    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -WindowStyle Hidden
+    if ($null -eq $session) { return 'Stop' }
+    $state = 'Clear'
+    foreach ($process in Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop) {
+        if ($null -eq $process.SessionId) { return 'Stop' }
+        if ($process.SessionId -ne $session) { continue }
+        if ($process.ExecutablePath -ne $app -or !$process.CreationDate -or !$process.ProcessId -or
+            !$Helpers -or $Helpers[$process.ProcessId] -ne $process.CreationDate) { return 'Stop' }
+        $state = 'Retry'
+    }
+    return $state
+}
+
+function Open-IfPending($Row, $Helpers, $Timer) {
+    $state = Get-ReopenState $Helpers
+    if ($state -ne 'Clear') { return $state }
+    if (!(Test-ReopenPending $Row) -or $Timer.ElapsedMilliseconds -ge 15000) { return }
+    $null = Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -WindowStyle Hidden
 }
 
 function Get-UserCliPin {
@@ -284,7 +324,8 @@ function Invoke-CheckpointAction {
         if ($Action -eq 'Check') { return @{status='EXPIRED'; ticket=$row.ticket; until=$row.until} }
         throw 'Checkpoint expired'
     }
-    $pair = Get-DesktopPair
+    $helpers = if ($Action -eq 'Watch') { @{} }
+    $pair = Get-DesktopPair -Helpers $helpers
     $status = Compare-DesktopPair $row.before $pair
     if ($Action -eq 'Check') {
         return @{status=$status; until=$row.until; thread=$Thread; ticket=$row.ticket; next=$row.next; before=$row.before; now=$pair}
@@ -304,7 +345,7 @@ function Invoke-CheckpointAction {
     if ($Action -eq 'Watch') {
         $handle = [IO.File]::Open($lock,'CreateNew','Write','Read')
         try { $handle.Write([Text.Encoding]::ASCII.GetBytes("$PID")) } finally { $handle.Dispose() }
-        Wait-ForExitAndReopen $row $appProcess
+        Wait-ForExitAndReopen $row $appProcess $helpers
         return
     }
     if ($Action -eq 'Restart' -and (!$IdleConfirmed -or $env:CODEX_THREAD_ID)) {
