@@ -153,6 +153,23 @@ def test_python311_pip_bootstrap_creates_runtime_without_pth_repair(tmp_path, mo
     assert ready["status"] == "READY", ready
     assert ready["controller_actor_assurance"] == "UNKNOWN"
     assert (project / "docs/thaliris-role-packs.md").read_bytes() == b"user-owned role description"
+    # Repeat through the installed launcher on the existing project, with a
+    # real predecessor entry and registry and an edited project document.
+    from tests.support.history import historical_blob
+    entry = project / "AGENTS.md"
+    entry.write_bytes(historical_blob("ad0432a:AGENTS.md") + b"project footer")
+    registry = project / "docs/thaliris-role-registry.md"
+    registry.write_bytes((Path(__file__).parent / "fixtures/prompt-contract-before/role-registry.md").read_bytes())
+    refreshed = subprocess.run([str(executable), "--root", str(project), "codex-bootstrap"], cwd=project,
+        env=runtime_identity.child_environment(), capture_output=True, timeout=30)
+    assert refreshed.returncode == 0, refreshed.stderr or refreshed.stdout
+    response = json.loads(refreshed.stdout)
+    assert response["status"] == "READY" and response["init_invoked"] is False
+    assert response["workspace_policy"]["updated"] == ["AGENTS.md", "docs/thaliris-role-registry.md"]
+    assert response["preserved_manual_followup"] == ["docs/thaliris-role-packs.md"]
+    assert entry.read_bytes() == codex_adapter.render_managed().encode() + b"project footer"
+    assert registry.read_bytes() == codex_adapter._role_registry_document()
+    assert (project / "docs/thaliris-role-packs.md").read_bytes() == b"user-owned role description"
     # Exercise installed CLI/Core admission and continuation in fresh processes.
     # Only the external authority storage path is isolated; no production
     # authority store, Host configuration or native process is changed.

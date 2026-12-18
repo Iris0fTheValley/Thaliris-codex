@@ -196,6 +196,12 @@ def _invoke(executable: list[str], root: Path, command: str) -> dict[str, object
             "error": "trusted executable emitted an obsolete restart signal",
             "session_restart_required": False,
         }
+    if command == "bootstrap-check" and payload.get("project_activation_marker_present") == "YES":
+        # The narrow refresh runs in this process so it retains task selection.
+        # Never use renderers from a checkout paired with a different trusted probe.
+        if runtime_identity._package_dir(Path(executable[0])) != Path(__file__).resolve().parent:
+            return {"ok": False, "error": "bootstrap package differs from the pinned runtime",
+                    "session_restart_required": False}
     payload["session_restart_required"] = False
     payload["process_returncode"] = result.returncode
     return payload
@@ -275,6 +281,68 @@ def _task_preflight(root: Path) -> dict[str, object]:
         return {"status": "INVALID_STATE"}
 
 
+def _refresh_policy(root: Path, facts: dict[str, object]) -> dict[str, object]:
+    """Synchronize an activated project without rerunning general initialization."""
+    from . import codex_adapter as adapter, workspace_policy
+
+    if root.is_relative_to(lifecycle._host_home_path().resolve()):
+        raise ValueError("workspace policy cannot modify the Host installation")
+    for name in (".context", ".context/context.lock", ".context/backups", ".codex", ".codex/thaliris.json"):
+        workspace_policy.require_direct(root / name)
+    with task_authority._lock(root):
+        task = _task_preflight(root)
+        if task["status"] != "NO_TASK":
+            return {"ok": False, "status": task["status"], "recovery": task, "init_invoked": False,
+                    "session_restart_required": False}
+        if adapter._project_activation_marker_present(root) != "YES" or (
+            facts.get("controller_bridge_sha256") != adapter._controller_bridge()["controller_bridge_sha256"]
+        ):
+            raise ValueError("project activation or pinned instruction changed during bootstrap")
+
+        for name in ("AGENTS.override.md", "AGENTS.md", *adapter._fallback_instruction_names()):
+            workspace_policy.require_direct(root / name)
+        entry = adapter._effective_root_instruction_path(root)
+        original = entry.read_bytes() if entry.is_file() else None
+        current = (original or b"").decode("utf-8")
+        state = adapter._managed_agents_state(current)
+        span = adapter._managed_span(current, entry.name)
+        if span is None:
+            matches = facts.get("managed_instruction_state") == "MISSING"
+        else:
+            owned = adapter._normalize_line_endings(current[span[0]:span[1]])
+            matches = (state.upper() == facts.get("managed_instruction_state")
+                       and hashlib.sha256(owned.encode()).hexdigest() == facts.get("managed_instruction_sha256"))
+        if not matches:
+            raise ValueError("project instruction changed during bootstrap")
+        writes: dict[str, bytes] = {}
+        manual: list[str] = []
+        originals = adapter._plan_policy_documents(root, writes, manual)
+        if state in {"legacy", "absent"}:
+            writes[entry.name] = adapter._managed_agents(current).encode()
+            originals[entry.name] = original
+        refresh: dict[str, object] = {"updated": sorted(writes)}
+        if facts.get("project_local_profile_files_present") == "YES":
+            refresh["potential_profile_shadow"] = ".codex/agents"
+        if manual or state != "current":
+            refresh["guidance"] = ("Use current installed Controller guidance for Thaliris procedures, "
+                                   "including when a previously loaded managed span is stale. "
+                                   "Preserve project customizations. Host reload is unverified.")
+        if writes:
+            refresh["backup"] = workspace_policy.apply(root, originals, writes)
+            if (entry != adapter._effective_root_instruction_path(root)
+                    or entry.read_bytes() != writes.get(entry.name, original)
+                    or adapter._project_activation_marker_present(root) != "YES"):
+                raise ValueError(f"project definition changed during policy refresh; backup={refresh['backup']}")
+        result = {"init_invoked": False, "session_restart_required": False,
+                  "workspace_policy": refresh, "preserved_manual_followup": manual}
+        if state == "user":
+            return {**result, "ok": False, "status": "MANUAL_ACTION_REQUIRED",
+                    "manual_action_required": [entry.name], "project_definition_present": "NO",
+                    **_definition_recovery_fields(facts)}
+        return {**_bridge_fields(facts), **result, "ok": True, "status": "READY",
+                "project_definition_present": "YES"}
+
+
 def _bootstrap(root: Path, hook_attestation: str | None = None) -> dict[str, object]:
     """Perform one bootstrap-check and, only when absent, one init attempt."""
     workspace = _repo_root(root)
@@ -347,6 +415,12 @@ def _bootstrap(root: Path, hook_attestation: str | None = None) -> dict[str, obj
             "session_restart_required": _restart_required(facts),
             **_definition_recovery_fields(facts),
         }
+    if facts.get("project_activation_marker_present") == "YES" and probe_definition in ("YES", "NO"):
+        try:
+            return _refresh_policy(workspace, facts)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return {"ok": False, "status": "BOOTSTRAP_UNAVAILABLE", "error": str(exc),
+                    "init_invoked": False, "session_restart_required": False}
     if probe_definition == "YES":
         return {
             "ok": True,

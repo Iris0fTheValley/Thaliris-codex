@@ -235,6 +235,8 @@ For normal installation, update or status checks, make an explicit request in Co
 
 After Host integration is installed, the owning Controller runs codex-bootstrap once for a project with substantive file changes, including README changes, using the installed pinned runner and target repository. Bootstrap does not create a Git repository. Chat and read-only work do not need it. Core installation and project setup serve separate purposes, and source edits do not prove that Codex has loaded an update.
 
+After a Thaliris update, the next `codex-bootstrap` before a new task refreshes the managed project entry and the Controller, role registry and role pack documents from the installed release. It replaces only exact known generated content and preserves text outside the entry markers. Check `workspace_policy.updated` for changes and `preserved_manual_followup` for retained custom documents. An edited managed entry still requires separate confirmation. See [workspace policy refresh](adapter/codex/README.md#workspace-policy-refresh).
+
 Normally, `codex-bootstrap` returns the complete resident Controller instructions in one response. The adapter verifies hashes, lengths and frame boundaries before output. If output is clipped or filtered, use `controller-instructions --resident` even if END remains visible. See the [recovery procedure](docs/thaliris-controller.md#guidance-delivery-and-retrieval) for smaller slices.
 
 See the [release lifecycle](docs/release-lifecycle.md), [Host maintenance contract](docs/thaliris-host-maintenance.md), [task authority contract](docs/thaliris-task-authority.md) and [Adapter integration protocol](adapter/codex/README.md) for maintenance and source-development details.

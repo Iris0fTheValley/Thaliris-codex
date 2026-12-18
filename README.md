@@ -237,6 +237,8 @@ Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks
 
 安装 Host 集成之后，owning Controller 对有实质性文件修改的项目使用已安装 pinned runner 为目标仓库运行一次 codex-bootstrap；这也适用于 README 修改。Bootstrap 不创建 Git 仓库；聊天和只读工作不需要它。Core 和项目启动各自负责不同的部分，源码修改不证明当前 Codex 已加载更新。
 
+更新 Thaliris 后，旧工作区在下次启动新任务前运行 `codex-bootstrap` 时，会自动同步项目入口的托管段和 Controller、角色表、角色说明三份文档。只替换与已知生成版本完全匹配的内容，并保留入口段外的文字。`workspace_policy.updated` 列出改动，`preserved_manual_followup` 列出保留的自定义文档。手改过的入口托管段仍需单独确认。同步只使用本机已安装版本，详见[工作区同步规则](adapter/codex/README.md#workspace-policy-refresh)。
+
 正常情况下，`codex-bootstrap` 一次返回完整的 Controller 常驻指令。程序在输出前校验摘要、长度和边界。若输出被截断或过滤，即使仍能看到 END，也请用 `controller-instructions --resident` 重新获取。需要小分片时，参见[恢复步骤](docs/thaliris-controller.md#guidance-delivery-and-retrieval)。
 
 更多 Codex 维护和源码开发说明见[发行版生命周期](docs/release-lifecycle.md)、[Host 维护契约](docs/thaliris-host-maintenance.md)、[Authority 契约](docs/thaliris-task-authority.md)和[adapter 集成协议](adapter/codex/README.md)。

@@ -682,12 +682,38 @@ path.
 
 Host install, upgrade and uninstall follow [the public maintenance contract](../../docs/thaliris-host-maintenance.md): actual human intent selects the exact Host operation and immutable executor/candidate, independently of project generation and task admission. Prior authorized installation receipts establish ownership; candidate rendering, matching markers and manifests do not. Unknown bytes are preserved. Legacy migration requires independent installation evidence or specific exact-byte human approval. Supported cleanup and normal reinstall preserve user configuration and recovery evidence. All identity/isolation/ABI/ownership/control checks precede Host writes, including profiles.
 
-Project bootstrap preserves unknown role documentation as manual follow-up; unknown authority/security/activation control blocks remain fail-closed. An exact project managed span can be approved separately with init's --accept-managed-instruction-sha256. A Host maintenance grant does not approve it. Restart when required and observe native admission/catalog status; disk equality and Host hook trust are distinct from activation proof.
-
 Ordinary closure owns broader regression/build/docs/generated sync, installation and
 Git after Focused semantic convergence. Installation/smoke exposing a semantic defect
 requires a new Controller decision about reopening the core candidate. This source
 change has no live Host activation or compression benchmark claim.
+
+### Workspace policy refresh
+
+When an activated project starts new work, the installed `codex-bootstrap` checks
+the effective root instruction file and `docs/thaliris-controller.md`,
+`docs/thaliris-role-registry.md` and `docs/thaliris-role-packs.md`. This runs even
+when the read-only `bootstrap-check` already sees a current project definition.
+It uses local package renderers without fetching a release, executing workspace
+code or scanning other projects. Selected ACTIVE task recovery bypasses refresh.
+
+Missing policy files are seeded. Only an exact historical SHA-256 for the
+corresponding document or inclusive managed span allows automatic replacement.
+The surrounding instruction bytes stay intact. A modified managed entry still
+requires separate approval through `init --accept-managed-instruction-sha256`.
+A Host maintenance grant does not approve it. Preserve custom documents listed
+in `preserved_manual_followup` and use current installed Controller guidance for
+Thaliris procedures, even if the session loaded an older managed entry.
+
+`workspace_policy.updated` lists changed paths. A changed batch supplies a
+Core rollback backup ID in `workspace_policy.backup`. Repeated checks with no
+changes create no backups. `potential_profile_shadow` flags local role profiles
+that could override Host definitions. This refresh leaves profiles, hooks,
+security anchors, task ledgers and Host files alone. Disk changes do not prove
+that a running Host loaded them.
+
+For a release that changes generated policy, append the exact renderer hashes
+to `src/thaliris_codex/policy_history.py` and run `tests/test_policy_history.py`.
+Keep prior generations so a project may skip releases.
 
 ### Upgrade continuity of ACTIVE tasks
 

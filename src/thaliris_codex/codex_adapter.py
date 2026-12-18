@@ -20,6 +20,7 @@ import tomllib
 from thaliris import core
 
 from . import codex_app_server, lifecycle, roles, runtime_identity, host_preflight, task_authority, native_wait_capability
+from .policy_history import HISTORY
 from .lifecycle import (
     MANAGED_HOOKS_DESCRIPTION,
     MANAGED_HOOK_ABI,
@@ -818,6 +819,10 @@ for _profile_set in _DELIVERY_PREDECESSOR_PROFILE_HASHES.values():
         _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5"})
 
+_KNOWN_GENERATED_MANAGED_INSTRUCTION_HASHES |= HISTORY["agents"]
+_KNOWN_GENERATED_ROLE_PACK_HASHES |= HISTORY["packs"]
+_KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES |= HISTORY["registry"]
+
 
 def _toml_multiline_basic_string(value: str) -> str:
     """Serialize an exact, readable TOML multiline basic string."""
@@ -1603,23 +1608,16 @@ def _managed_agents(current: str, accept_managed_instruction_sha256: str | None 
     if span is None:
         return block + current
     start, end = span
-    canonical_span = block.removesuffix(newline)
-    prefix, suffix = current[:start], current[end:]
-    if prefix and not prefix.endswith(("\n", "\r")):
-        prefix += newline
-    if not suffix:
-        suffix = newline
-    elif not suffix.startswith(("\n", "\r")):
-        suffix = newline + suffix
-    return prefix + canonical_span + suffix
+    # Preserve even adjacent text, BOM, mixed outer newlines and missing EOF newline.
+    return current[:start] + block.removesuffix(newline) + current[end:]
 
 
 def _managed_agents_state(current: str) -> str:
     span = _managed_span(current, "AGENTS.md")
     if span is None:
         return "absent"
-    owned = _normalize_line_endings(current[span[0]:span[1]])
-    if owned == _normalize_line_endings(render_managed()).removesuffix("\n"):
+    owned = current[span[0]:span[1]]
+    if _normalize_line_endings(owned) == _normalize_line_endings(render_managed()).removesuffix("\n"):
         return "current"
     return "legacy" if hashlib.sha256(owned.encode("utf-8")).hexdigest() in _KNOWN_GENERATED_MANAGED_INSTRUCTION_HASHES else "user"
 
@@ -1652,6 +1650,35 @@ def _audit_ignore(current: str, *, remove: bool = False) -> str:
     elif suffix.startswith("\n"):
         suffix = suffix[1:]
     return current[:start] + suffix
+
+
+def _policy_documents() -> dict[str, tuple[bytes, frozenset[str]]]:
+    """Only package renderers and independently established historical bytes."""
+    from . import controller_instructions
+    return {
+        "docs/thaliris-controller.md": (controller_instructions.render().encode(), HISTORY["controller"]),
+        "docs/thaliris-role-packs.md": (render_role_packs().encode(), _KNOWN_GENERATED_ROLE_PACK_HASHES),
+        "docs/thaliris-role-registry.md": (_role_registry_document(), _KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES),
+    }
+
+
+def _plan_policy_documents(root: Path, writes: dict[str, bytes], manual: list[str]) -> dict[str, bytes | None]:
+    originals: dict[str, bytes | None] = {}
+    for name, (rendered, historical) in _policy_documents().items():
+        path = root / name
+        if (runtime_identity._is_link(path.parent) or runtime_identity._is_link(path)
+                or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1))):
+            manual.append(name)
+            continue
+        current = path.read_bytes() if path.exists() else None
+        if current == rendered:
+            continue
+        if current is not None and hashlib.sha256(current).hexdigest() not in historical:
+            manual.append(name)
+            continue
+        originals[name] = current
+        writes[name] = rendered
+    return originals
 
 
 def _install_plan(
@@ -1704,29 +1731,7 @@ def _install_plan(
         stripped = _strip_managed_agents(current)
         if stripped != current:
             writes[instruction.relative_to(root).as_posix()] = stripped.encode("utf-8")
-    from . import controller_instructions
-    controller_doc = core._safe(root, "docs/thaliris-controller.md")
-    controller_bytes = controller_instructions.render().encode("utf-8")
-    if not controller_doc.exists():
-        writes["docs/thaliris-controller.md"] = controller_bytes
-    elif controller_doc.read_bytes() != controller_bytes:
-        manual.append("docs/thaliris-controller.md")
-    role_packs = core._safe(root, "docs/thaliris-role-packs.md")
-    if not role_packs.exists():
-        writes["docs/thaliris-role-packs.md"] = render_role_packs().encode("utf-8")
-    elif _role_pack_state(role_packs.read_bytes()) == "legacy":
-        writes["docs/thaliris-role-packs.md"] = render_role_packs().encode("utf-8")
-    elif _role_pack_state(role_packs.read_bytes()) == "user":
-        manual.append("docs/thaliris-role-packs.md")
-    role_registry = core._safe(root, "docs/thaliris-role-registry.md")
-    if not role_registry.exists():
-        writes["docs/thaliris-role-registry.md"] = _role_registry_document()
-    else:
-        state = _role_registry_state(role_registry.read_bytes())
-        if state == "legacy":
-            writes["docs/thaliris-role-registry.md"] = _role_registry_document()
-        elif state == "user":
-            manual.append("docs/thaliris-role-registry.md")
+    _plan_policy_documents(root, writes, manual)
     # Native role identities belong to the Host's user role catalog.  Project
     # init intentionally leaves any existing project-local profiles alone and
     # never creates new identities in this workspace.
