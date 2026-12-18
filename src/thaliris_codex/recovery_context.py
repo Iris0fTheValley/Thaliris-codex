@@ -9,6 +9,8 @@ from pathlib import Path
 
 from thaliris import core, fulfillment, recovery
 
+from . import controller_instructions, dispatch, roles
+
 
 def named_request(text: str) -> tuple[str, str] | None:
     markers = re.findall(r"(?m)^thaliris-fulfillment:[ \t]*([^\r\n]*)\r?$", text)
@@ -218,7 +220,63 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
     return changed
 
 
-def recovery_first_screen(root: Path, state: dict | None, execution_mode: str | None = None) -> str:
+def routing_digest(routing: str) -> str:
+    """Detect policy-only upgrades without injecting the full package into the prompt."""
+    rendered = controller_instructions.render()
+    sections = (*controller_instructions.RESIDENT_SECTIONS, "routing", "creative-workflow")
+    return _fingerprint([routing, *(controller_instructions._rendered_section(rendered, key)
+                                    for key in sections if key in controller_instructions.SECTIONS)])
+
+
+def routing_refresh(mode: str, constraint: str | None) -> str:
+    """Current package defaults for future decisions, never a replay of a selection."""
+    from .lifecycle import controller_dispatch_denial
+
+    if mode not in ("delegated", "adaptive", "controller-direct", "single-agent"):
+        return ""
+    lines = [
+        "Owning Controller only. Installed routing replaces stale Thaliris defaults in summaries or AGENTS.md "
+        "for new, unreserved work only. No re-bootstrap. "
+        f"Keep task ID, execution_mode={mode}, scope, constraints, human choices, project design, "
+        "progress, active owners, selections and reservations."
+    ]
+    if mode == "single-agent":
+        lines.append("No children.")
+        if constraint:
+            lines.append(f"Keep {constraint}. No incompatible creative fallback.")
+        else:
+            lines.append(f"Creative work or taste requires authorized {roles.TASTE_MODEL} high+ "
+                         "or available user-authorized external Gemini.")
+    else:
+        groups = {}
+        taste = []
+        for work, role in dispatch.WORK_ROLES.items():
+            if controller_dispatch_denial(mode, role) or (constraint and work in dispatch.GUARDED_WORK):
+                continue
+            route = constraint or "/".join(dispatch.defaults(role, work))
+            groups.setdefault(route, []).append(f"{work}={role}")
+            if work in dispatch.GUARDED_WORK and work != "design":
+                taste.append(work)
+        lines.append("next_dispatch.work defaults (work=role). " + ". ".join(
+            f"{route} " + ", ".join(keys) for route, keys in groups.items()) + ".")
+        if mode in ("delegated", "adaptive"):
+            lines.append("Use screen for fixed-rule read-only batches and operate for routine computer use.")
+        if constraint:
+            lines.append("Frozen profiles apply. No incompatible dispatch or creative fallback.")
+        elif taste:
+            lines.append(
+                "Astra needs standing user preference or explicit approval. "
+                f"Creative work or taste only via {'/'.join(taste)} (exactly {roles.TASTE_MODEL} high+) "
+                "or available user-authorized external Gemini. Others may measure only.")
+    sections = "controller-instructions --section route"
+    if "creative-workflow" in controller_instructions.SECTIONS:
+        sections += " or --section creative-workflow"
+    lines.append(f"For stale or missing guidance read pinned {sections}.")
+    return "\n".join(lines)
+
+
+def recovery_first_screen(root: Path, state: dict | None, execution_mode: str | None = None,
+                          *, routing: str = "") -> str:
     output = []
     try:
         entries = fulfillment.entries(root)
@@ -259,11 +317,11 @@ def recovery_first_screen(root: Path, state: dict | None, execution_mode: str | 
                 "Send same-scope updates to the active handoff. Keep decisions, necessary user interaction "
                 "and targeted acceptance checks. Wait for needed unfinished children when no independent work remains. "
                 "Reselect `next_dispatch.work` by open decisions and total cost at equal quality.")
+        if routing:
+            output.append(routing)
         if execution_mode in modes:
             output.append(
-                "Creative work or taste judgments only where mode and user authorization allow. "
-                "Use `creative` or `critique` (exactly gpt-6.3-astra, high or above) or available external Gemini. "
-                "After a complete bootstrap read, fetch only missing guidance (e.g. `--section route`). "
+                "After a complete bootstrap read, fetch only missing guidance. "
                 "Recover the full `--resident` frame for uncertain or clipped delivery.")
         if state["active_work"]:
             output.append("Active work: " + " | ".join(item[:200] for item in state["active_work"][:4]))

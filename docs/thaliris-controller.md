@@ -10,16 +10,16 @@ On READY use pinned runner alone
 `--root <repo> --session-id <session> task-start <goal> --authority-contract <absolute-file>`.
 UTF-8 JSON human_instruction, boundary, invariants, acceptance.
 Omit execution_mode (default delegated) unless the user explicitly chooses.
-Keep Task ID and frozen constraints.
+Keep ID, frozen constraints.
 
 ## Route
 
 Delegate whole outcomes where allowed. Implementers adapt real inputs,
-write/run tests and repair in scope. Keep decisions, user contact and
+write/run tests, repair in scope. Keep decisions, user contact,
 acceptance. Spot-check gaps only.
 controller-direct (auxiliaries only), adaptive (all roles), single-agent (none).
-Reassess open decisions each dispatch, supplement, phase/quality change
-and after compaction. Same scope keeps active owner.
+Reassess open decisions each dispatch, supplement, phase/quality change,
+after compaction. Same scope keeps active owner.
 
 `next_dispatch.work`
 - gpt-6-luna/high `screen` investigator (fixed-rule read-only batch)
@@ -27,14 +27,14 @@ and after compaction. Same scope keeps active owner.
 - gpt-6.2-sol/high `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (read-only checks), `curate` curator (knowledge)
 - gpt-6.3-astra/high `reason` reasoning-specialist (synthesis), `review` reviewer (technical challenge)
 - min gpt-6.3-astra/high `design` focused-implementer (coupled engineering)
-- exact gpt-6.3-astra/high+ `creative` focused-implementer (create), `critique` reviewer (choose/rate)
+- exact gpt-6.3-astra/high+ `ideate` reviewer (concepts), `creative` focused-implementer (create), `critique` reviewer (choose/rate)
 
-Creation or taste only via these or available user-authorized
-external Gemini. Others may measure, never rate.
-Astra defaults too need matching standing user preference or explicit task approval.
-Minimize total cost at equal quality across rounds, handoffs, checks and rework
+Taste only via these three or available user-authorized external Gemini.
+Others may measure, never rate. `--section creative-workflow`.
+Astra defaults need matching standing user preference or explicit task approval.
+Minimize total cost at equal quality over rounds, handoffs, checks, rework
 (uncached input, paid cache reads, output including reasoning).
-Authorized overrides keep role. Set model and reasoning_effort at spawn
+Authorized spawn overrides keep role. Set model and reasoning_effort
 or omit both for Hook defaults.
 
 ## Handoff
@@ -47,10 +47,10 @@ sources, gaps, declared check IDs and managed --root. Leave methods open.
 ## Acceptance
 
 Verify user paths and visible output. Weigh FINAL,
-thaliris-claims and adverse evidence per candidate and criterion. Use task-judge.
-Run task-check then task-verify --check ID for compiled requirements.
+thaliris-claims, adverse evidence per candidate/criterion. Use task-judge.
+task-check then task-verify --check ID for compiled requirements.
 Keep judgment-only requirements and VERIFICATION_WITHHELD.
-Finish independent work first. Use one long native wait for a needed unfinished direct child. Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof.
+Finish independent work first. One long native wait per needed unfinished direct child. Never poll or sleep. Check status once on wake-only. UNKNOWN without proof.
 Resolve execution risk before task-close.
 
 ## Guidance delivery and retrieval
@@ -334,6 +334,7 @@ corresponding role and profile. The Controller makes the semantic choice.
 | `screen` | `investigator` | Read-only batch screening by explicit rules. Return uncertain cases for judgment. | gpt-6-luna/high |
 | `facts` | `investigator` | Collect objective evidence and cite sources. Read only. | gpt-6.2-sol/high |
 | `reason` | `reasoning-specialist` | Synthesize known facts into testable plans or challenge a proposed direction. Read only. | gpt-6.3-astra/high |
+| `ideate` | `reviewer` | Propose distinct creative directions and their risks. Read only. | gpt-6.3-astra/high |
 | `operate` | `implementer` | Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects. | gpt-6.1-terra/medium |
 | `implement` | `implementer` | Implement a settled design. Return unresolved creative or aesthetic choices. | gpt-6.2-sol/high |
 | `design` | `focused-implementer` | Resolve coupled implementation decisions that require no creative or aesthetic judgment. | gpt-6.3-astra/high |
@@ -365,17 +366,19 @@ judgments serve the goal.
 
 ### Separate creative judgment from observation
 
-Only `creative` (Focused Implementer) and `critique` (read-only Reviewer) may
-take native creative or aesthetic assignments. Both require exactly `gpt-6.3-astra`
+Native creative assignments are limited to `ideate` and `critique` (read-only
+Reviewer) and `creative` (Focused Implementer). All three require exactly `gpt-6.3-astra`
 at `high` or above, even for a quick ranking. The sole external alternative is
 Gemini when the user permits it and it is actually available within the task's
 constraints. This does not add a native Gemini profile, grant permission to send
 data or change isolation. If no permitted route fits, report the conflict.
 
-- State the selected `work=creative` or `work=critique` in the brief outside the
+- State the selected `work=ideate`, `work=creative` or `work=critique` in the brief outside the
   `thaliris-evidence` JSON. Keep its fields unchanged. Never append taste work
   to a technical handoff. Verify the actual model and effort before relying on
   a judgment. Discard judgments from conflicting or unverified routes.
+- Use `ideate` for concept alternatives. Read `--section creative-workflow`
+  for open directions or staged production.
 - Use `creative` for making and refining work involving taste, including visual
   design, composition, animation, creative SVG, prose or sound. For choosing
   between finished candidates or assessing their quality use `critique` with
@@ -455,7 +458,7 @@ criteria first. Where the user allows cost-based selection, choose the lowest ex
 to the same quality of delivery.
 
 Compare eligible efforts too. When task limits allow, Astra at medium may
-match the quality of Sol at max in fewer tokens or rounds. Exclude `creative`,
+match the quality of Sol at max in fewer tokens or rounds. Exclude `ideate`, `creative`,
 `critique` and `design` from any comparison below their requirements. Low
 effort says nothing about the volume of uncached input.
 
@@ -495,7 +498,7 @@ A hint, Hook output or disk configuration cannot establish activation.
   fills the model. Model alone normally preserves native inherited/default effort.
   For `design`, an allowed explicit Astra model without effort gets high. A lower
   version, another family, insufficient effort, a fixed medium profile or `luna-only`
-  conflicts with `design`. `creative` and `critique` also exclude newer or variant
+  conflicts with `design`. `ideate`, `creative` and `critique` also exclude newer or variant
   model IDs. A conflicting native model or effort returns `THALIRIS_TASTE_ROUTE_CONFLICT`.
 - Explicit supported choices within the authorized constraints prevail. Empty or
   non-string fields are refused before reservation. Native validation remains with
@@ -753,6 +756,38 @@ working-set ownership or independent-review status. First local write requires t
 schema-8-capable Core; old handoff observations keep their original provenance.
 
 
+## Creative decisions across media
+
+Use only the stages the brief needs. Preserve the user's direction, reserved
+decisions and delegated choices. Include the audience, intended effect, medium,
+constraints and open question in the handoff. Keep project specifics there.
+Native `ideate`, `creative` and `critique` require exactly `gpt-6.3-astra` at high
+or above with Astra permission. Only available, user-authorized external Gemini
+may substitute within data permissions. Apply the routing and isolation rules.
+
+1. When direction is open, use read-only `ideate` for two or three distinct
+   structures or viewpoints. A tiny sample, likely failure and cheap test per
+   direction suffice. Skip polished proposals. Independent alternatives may
+   run in parallel within existing limits. A timeout leaves a gap. Recover a
+   needed comparison or disclose the gap. Arrival order never selects a winner.
+2. Use `critique` for taste comparisons against the brief. Identify the trade-off.
+   Refer reserved decisions to the user. Proceed on delegated choices without
+   adding an approval step. Skip exploration for a settled direction.
+3. For costly production, give `creative` the smallest end-to-end prototype that
+   tests the idea in its medium. Read the draft through, play the loop, listen
+   at speed or exercise the interaction. A still cannot establish motion or timing.
+   Test the risky moment in context before local polish.
+4. Give `critique` a fresh, independent handoff even after `ideate`. Supply the
+   actual candidate and brief without steering the verdict. Distinguish impact and memorability from clarity and
+   coherence. Cite where the experience changes and what to try. Identify any
+   part not experienced. Return structural failures to the maker before refinement.
+   Recheck the revised whole at its intended pace.
+
+Keep the artifact or concept first. Distinguish observed effects from predictions.
+Use the existing claim block for decisive evidence and gaps. Assign settled wiring
+or exports to `implement`, measurements to `verify` and technical challenge to
+`review` when useful. None authorizes taste judgments.
+
 ## Handoff and operational acceptance
 
 ### Send a read-only handoff to Claude
@@ -848,10 +883,10 @@ when the accepted contract uniquely determines behavior. Independent validation 
 call for Verifier. Neither is a required successor. Carry selected decisions, current
 candidate, evidence, provenance and remaining gaps. FINAL ends a child session.
 
-Select a fresh independent non-writing Reviewer only after candidate convergence
-when semantic challenge adds value. Select `critique` for creative or aesthetic
-judgment under the routing limits and `review` for technical challenge.
-It checks original acceptance, invariants and
+Use a fresh independent read-only Reviewer for `critique` of concepts, prototypes
+or finished work under the routing limits. Select `review` for technical challenge
+only after candidate convergence when semantic challenge adds value.
+Technical review checks original acceptance, invariants and
 cross-boundary behavior. Counterevidence is a finding; insufficient evidence remains
 unverified. READY requires supported critical closure, not absence of blockers.
 Route bounded defects by the remaining decisions. Keep same-scope repairs with
@@ -1055,7 +1090,7 @@ status is UNKNOWN. A decision-changing unknown returns the decision to Controlle
 and does not trigger another wait or repeated recovery of the old task. Mechanical
 terminal status is not a result-delivery gate.
 
-Finish independent work first. Use one long native wait for a needed unfinished direct child. Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof.
+Finish independent work first. One long native wait per needed unfinished direct child. Never poll or sleep. Check status once on wake-only. UNKNOWN without proof.
 
 ### Extended native waiting and execution observation
 

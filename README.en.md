@@ -120,13 +120,16 @@ Choose `next_dispatch.work` from the deliverable. The control layer makes the se
 | `operate` | Implementer | Read the screen or follow an established workflow within the specified window and limits | gpt-6.1-terra / medium |
 | `implement` | Implementer | Implement a settled direction, repair ordinary local defects, and verify | gpt-6.2-sol / high |
 | `design` | Focused Implementer | Resolve coupled engineering decisions without creative or aesthetic judgment | gpt-6.3-astra / high or above |
+| `ideate` | Reviewer | Propose distinct directions, defining moments and risks, read-only | Exactly gpt-6.3-astra, effort high or above |
 | `creative` | Focused Implementer | Create and refine work requiring creative or aesthetic judgment | Exactly gpt-6.3-astra, effort high or above |
 | `verify` | Verifier (Codex compatibility role) | Independently check known acceptance criteria and evidence, read-only | gpt-6.2-sol / high |
 | `review` | Reviewer | Independently challenge a converged technical implementation, read-only | gpt-6.3-astra / high |
 | `critique` | Reviewer | Assess the actual work, compare candidates or rate creative quality, read-only | Exactly gpt-6.3-astra, effort high or above |
 | `curate` | Curator | Maintain only the durable knowledge selected by the Controller | gpt-6.2-sol / high |
 
-**Creative production, selection and aesthetic review** require `creative` or `critique` on exactly `gpt-6.3-astra` at `high` or above. External Gemini is the only alternative when available and authorized by the user, subject to task and data permissions. Other models may read screens and measure overflow or duration. They cannot judge taste. The Hook checks declared work and settings. The Controller classifies the assignment.
+**Concept development, production and aesthetic review** use `ideate`, `creative` and `critique` respectively on exactly `gpt-6.3-astra` at `high` or above. External Gemini is the only alternative when available and authorized by the user, subject to task and data permissions. Other models may read screens and measure overflow or duration. They cannot judge taste. The Hook checks declared work and settings. The Controller classifies the assignment.
+
+Explore distinct structures or viewpoints with small samples when direction is open. Proceed directly with a settled direction. Experience the whole draft at its intended pace before costly polish. Respect decisions the user reserved and proceed with delegated choices. See `controller-instructions --section creative-workflow`.
 
 To look up an order in a browser, give `operate` the entire routine workflow. Name the goal, tab, allowed side effects and stopping point. Keep one operator per surface. The Controller retains steps requiring its interaction or a signed-in session the child cannot access. Use `implement` to write the lookup script, handle real inputs, run tests and repair defects. Use `verify` to check existing results read-only, `creative` to redesign the page visually, `critique` to choose a finished design and `design` to resolve coupled component behavior without aesthetic choices. The Controller evaluates what the user sees and spot-checks gaps that could change acceptance.
 

@@ -23,7 +23,7 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         assert roles.ROLE_MODEL_ROUTING_DEFAULTS[role] == ("gpt-6.2-sol", "high")
     routing = controller_instructions.render(section="routing")
     assert "at least `gpt-6.3-astra` at `high`" in routing
-    assert "Both require exactly `gpt-6.3-astra`" in routing
+    assert "All three require exactly `gpt-6.3-astra`" in routing
     routing_defaults = {}
     protected = {}
     for line in routing.splitlines():
@@ -34,11 +34,12 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         )
         if work == "operate":
             assert (role, model_effort) == ("implementer", "gpt-6.1-terra/medium")
-        elif work in {"creative", "critique"}:
+        elif work in {"ideate", "creative", "critique"}:
             protected[work] = (role, model_effort)
         elif work != "screen":
             routing_defaults[role] = model_effort
     assert protected == {
+        "ideate": ("reviewer", "gpt-6.3-astra/high"),
         "creative": ("focused-implementer", "gpt-6.3-astra/high"),
         "critique": ("reviewer", "gpt-6.3-astra/high"),
     }

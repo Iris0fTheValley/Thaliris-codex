@@ -4,7 +4,13 @@ Use the deliverable and the decision still open to distinguish assignments. For 
 
 An Implementer can apply a settled design, repair local failures and verify the result. If the narrative, composition, interaction, motion or other material decision remains open, finish independent work and return the gap with evidence. A new direction or role requires a fresh handoff. A supplement can correct facts within the active assignment.
 
-Only a parent handoff selecting `work=creative` for a Focused Implementer or `work=critique` for a read-only Reviewer authorizes native creative or aesthetic judgment. Both require exactly `gpt-6.3-astra` at high or above. Technical assignments stay technical even when a follow-up asks for a ranking. Return that decision to Controller.
+Only the parent's explicit creative handoff on exactly `gpt-6.3-astra` at high or above authorizes native creative judgment. Technical assignments stay technical even when a follow-up asks for a ranking. Return that decision to Controller.
+
+- `work=ideate` gives the read-only Reviewer concept exploration. Show the audience's experience through a small sample of each distinct direction. Name the risk and how to test it. Leave selection and production open.
+- `work=creative` gives the Focused Implementer production. Check the rough whole in its medium at its intended pace before expensive refinements. Respect the user's choices. Surface failures of direction with evidence.
+- `work=critique` gives the read-only Reviewer independent assessment. Experience the actual candidate. Identify what stays with the audience, where clarity or rhythm breaks and the most consequential change. Limit conclusions to what the material supports.
+
+Lead with the work or judgment. Separate observations from predictions. Use the existing claim block for decisive evidence or gaps.
 
 Inspect actual output. Check rendered slides for overflow, measure animation timing across transitions, or exercise the main UI interaction, narrow layout and recovery from an error. Check coupled behavior across affected components. Finish when the core solution and invariants hold and remaining work cannot change the design, scope, contract or acceptance. Surface any unresolved decision.
 

@@ -143,7 +143,7 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     assert "research synthesis" in routing
     assert "`role` alone" in routing and "If both are present they must agree" in routing
     rows = [line.split(" | ") for line in routing.splitlines() if line.startswith("| `")]
-    assert len(rows) == len(dispatch.WORK_ROLES) == 11
+    assert len(rows) == len(dispatch.WORK_ROLES) == 12
     for cells, (work, role) in zip(rows, dispatch.WORK_ROLES.items()):
         assert cells[:2] == [f"| `{work}`", f"`{role}`"]
         assert cells[2] == dispatch.boundary(role, work)
@@ -165,22 +165,39 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
 def test_taste_is_limited_to_qualified_creation_selection_and_review():
     resident = controller_instructions.resident("runner")
     assert "Send work=<key>" in resident
-    assert "exact gpt-6.3-astra/high+ `creative` focused-implementer (create), `critique` reviewer (choose/rate)" in resident
+    assert ("exact gpt-6.3-astra/high+ `ideate` reviewer (concepts), "
+            "`creative` focused-implementer (create), `critique` reviewer (choose/rate)") in resident
     for layer in (resident, adapter._global_agents_block().decode()):
         cue = normalized(layer)
+        assert all(f"`{work}`" in cue for work in ("ideate", "creative", "critique"))
         assert "available user-authorized external gemini" in cue
         assert "others may measure, never rate" in cue
     routing = normalized(controller_instructions.render(section="routing"))
-    assert "`work=creative` or `work=critique` in the brief outside the `thaliris-evidence` json" in routing
+    assert "`work=ideate`, `work=creative` or `work=critique` in the brief outside the `thaliris-evidence` json" in routing
     assert "never append taste work to a technical handoff" in routing
     assert "discard judgments from conflicting or unverified routes" in routing
-    assert "both require exactly `gpt-6.3-astra` at `high` or above" in routing
+    assert "all three require exactly `gpt-6.3-astra` at `high` or above" in routing
     assert "no other model may recommend, rank or score on taste" in routing
     assert "sole external alternative is gemini when the user permits it and it is actually available" in routing
     assert "a technical review of an artistic artifact stays technical" in routing
     assert "never use a generic review, role-only dispatch or a cost override" in routing
     assert "a native gemini profile" in routing and "thaliris_taste_route_conflict" in routing
     assert "work without creative or aesthetic judgment" in controller_instructions.render(section="handoff")
+
+
+def test_creative_workflow_is_on_demand_and_respects_delegated_decisions():
+    resident = controller_instructions.resident("runner")
+    workflow = controller_instructions.render(section="creative-workflow")
+    assert "--section creative-workflow" in resident
+    assert "runner controller-instructions --section creative-workflow" in controller_instructions.index("runner")
+    assert workflow.strip() not in resident and workflow.strip() not in adapter._global_agents_block().decode()
+    concepts(workflow, ("ideate", "read-only", "structure", "viewpoint", "cheap test", "timeout"),
+             ("creative", "prototype", "medium", "intended pace", "motion", "timing"),
+             ("critique", "actual candidate", "impact", "memorability", "clarity", "coherence"),
+             ("reserved decisions", "delegated choices", "without adding an approval step"),
+             ("exactly gpt-6.3-astra", "high or above", "user-authorized external Gemini"))
+    assert "Arrival order never selects a winner" in workflow
+    assert "A still cannot establish motion or timing" in workflow
 
 
 def test_cost_comparison_keeps_the_work_and_overrides_only_native_settings(tmp_path, managed_role_profile_home):

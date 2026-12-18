@@ -819,6 +819,16 @@ for _profile_set in _DELIVERY_PREDECESSOR_PROFILE_HASHES.values():
         _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= frozenset({"2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5"})
 
+# Default profiles re-rendered from a8f48f8bb5241c2d7046203862c6b8f5ceec29e2.
+# Constrained ordinary profiles are unchanged. Fixed xhigh bytes were shared.
+_CREATIVE_PREDECESSOR_PROFILE_HASHES = {
+    "thaliris-focused-implementer.toml": "16bd376c5575ecca04f0ab9b4131b5875b02019e8d9858368c3490f5bf0fa3cc",
+    "thaliris-reviewer.toml": "573232ceccc1f669b4b42ba7ee2b919bd46b97a16f8b6ae712bb5c2e702f69e2",
+    "thaliris-focused-implementer-xhigh.toml": "55318a74fd38d25d6e3041c10ddd61762bf4c403064d96267908efa3e9ec5a0f",
+}
+for _profile_name, _profile_hash in _CREATIVE_PREDECESSOR_PROFILE_HASHES.items():
+    _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
+
 _KNOWN_GENERATED_MANAGED_INSTRUCTION_HASHES |= HISTORY["agents"]
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= HISTORY["packs"]
 _KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES |= HISTORY["registry"]
@@ -851,11 +861,11 @@ def _toml_multiline_basic_string(value: str) -> str:
 def _agent_profile(name: str, role: str, model: str | None, effort: str | None) -> bytes:
     # JSON string escaping is compatible with TOML basic strings; native
     # isolation instructions contain quotes that must not terminate the value.
-    spec = roles.get_role(role)
     binding = roles.get_codex_binding(role)
-    if spec is None or binding is None or not binding.generated_profile:
+    if binding is None or not binding.generated_profile:
         raise ValueError(f"unknown generated role: {role}")
-    instructions = roles.profile_instructions(role, name, model, effort)
+    spec = roles.profile_spec(role, name, model, effort)
+    instructions = spec.instructions
     description = spec.purpose or f"Thaliris {role} execution role"
     if name in (binding.astra_medium_native_profile, binding.exceptional_native_profile):
         description = f"Controller only. Fixed Astra {effort}. {description}"
@@ -2000,9 +2010,9 @@ Managed tasks prefer `next_dispatch.work` (`role` supported).
   and allowed effects. Batch and operator defaults do not carry over.
 - `implement` settled edits, `design` coupled engineering, `curate` knowledge.
 - `verify` read-only checks, `review` technical challenge.
-- Creative work or taste only via `creative` (make) or `critique` (select or
-  assess) on exactly Astra 6.3 at high or above, or available user-authorized
-  external Gemini. Others may measure, never rate.
+- Creative work or taste only via `ideate` (read-only concepts), `creative` (make)
+  or `critique` (select or assess) on exactly Astra 6.3 at high or above, or
+  available user-authorized external Gemini. Others may measure, never rate.
 
 Astra defaults too need matching standing user preference or explicit task
 approval. See `--section routing` for details.

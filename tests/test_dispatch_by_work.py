@@ -18,7 +18,7 @@ from tests.test_native_spawn_identity import (
 )
 
 
-TASTE_CASES = [("creative", "focused-implementer"), ("critique", "reviewer")]
+TASTE_CASES = [("ideate", "reviewer"), ("creative", "focused-implementer"), ("critique", "reviewer")]
 
 
 def register(root, selection, *, session="evidence-controller-session", **extra):
@@ -43,7 +43,7 @@ def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, wo
     root, task_id = evidence_task
     result = register(root, {"work": work}, requirements=[{"id": "R1", "workchain_ref": "opaque"}])
     special = {"screen": ("gpt-6-luna", "high"), "operate": ("gpt-6.1-terra", "medium"),
-               "creative": ("gpt-6.3-astra", "high"), "critique": ("gpt-6.3-astra", "high")}
+               **{key: ("gpt-6.3-astra", "high") for key, _ in TASTE_CASES}}
     expected = special.get(work, roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert result["next_dispatch"] == {"work": work, "role": role, "expected_agent_type": "thaliris-" + role,
                                        "candidate": "C1", "requirement_refs": ["R1"]}
@@ -78,6 +78,7 @@ def test_rejected_replacements_are_atomic_and_cancellation_retains_work(evidence
         {"work": "design", "role": "implementer"},
         {"work": "design", "expected_agent_type": "thaliris-implementer"},
         {"work": "design", "expected_agent_type": "thaliris-focused-implementer-astra-medium"},
+        {"work": "ideate", "role": "focused-implementer"},
         {"work": "creative", "role": "implementer"},
         {"work": "critique", "role": "verifier"},
         {"work": "critique", "expected_agent_type": "thaliris-focused-implementer-xhigh"},
@@ -186,12 +187,12 @@ def test_taste_survives_compaction_and_keeps_ordinary_role_permissions(
     child = _identity(role, "artist")
     assert lifecycle._record_subagent_start(root, child)
     assert ledger(root, task_id)["children"][-1]["work"] == work
-    if work == "critique":
+    if work in {"ideate", "critique"}:
         assert "deny" in lifecycle.handle_hook(root, "PreToolUse", {
             **child, "tool_name": "Bash", "tool_input": {"command": "Set-Content src/file.py data"}})
     # Identical profile and matching prose do not make a later dispatch taste work.
     register(root, {"work": "design" if work == "creative" else "review"})
-    following = updated(root, _opaque_request(role, message="creative critique"))
+    following = updated(root, _opaque_request(role, message="ideate creative critique"))
     assert following["model"] == "gpt-6.4-astra"
 
 

@@ -73,14 +73,17 @@ def test_compaction_preserves_admitted_mode_and_work_ownership(evidence_task, mo
     assert f"Preserve execution_mode={mode}. {instruction}" in screen
     assert "Persistent mode preserves ownership, constraints and quality" in screen
     assert task_authority.check(root)["contract"] == anchor["contract"]
-    assert "where mode and user authorization allow" in screen
-    assert "`creative` or `critique` (exactly gpt-6.3-astra, high or above) or available external Gemini" in screen
+    assert "gpt-6.3-astra high+" in screen and "user-authorized external Gemini" in screen
+    assert "new, unreserved work only" in screen
+    assert "--section creative-workflow" in screen
     if mode in ("delegated", "adaptive"):
         assert "`operate`" in screen and "one operator per surface" in screen
         assert "real inputs, test writing, execution, user-visible results and in-scope repairs" in screen
         assert "active implementation owner" in screen
+        assert "ideate/creative/critique" in screen
     else:
         assert "`operate`" not in screen and "active implementation owner" not in screen
+        assert "operate=implementer" not in screen and "creative=focused-implementer" not in screen
     if mode == "single-agent":
         assert "next_dispatch" not in screen and "handoff" not in screen
     else:
@@ -124,9 +127,9 @@ def test_three_compactions_keep_nine_satisfied_entries_ahead_of_active_goal(evid
         assert all(f"{item['case_id']} (1) {item['label']}" in fulfilled for item in entries), event
         assert "Reselect `next_dispatch.work` by open decisions and total cost at equal quality" in goal
         assert "same-scope updates to the active handoff" in goal
-        assert "user authorization" in goal and "`critique`" in goal
+        assert "explicit approval" in goal and "critique=reviewer" in goal
         assert "After a complete bootstrap read, fetch only missing guidance" in goal
-        assert "`--section route`" in goal and "full `--resident` frame for uncertain or clipped delivery" in goal
+        assert "controller-instructions --section route" in goal and "full `--resident` frame for uncertain or clipped delivery" in goal
         assert "THALIRIS CONTROLLER GUIDANCE BEGIN" not in goal
         assert "selected evidence continuity" in goal and packet["task_revision"] == revision
         for item in entries:

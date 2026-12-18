@@ -114,6 +114,30 @@ and policy are unchanged; this does not set or rely on any execution policy.
   `next_dispatch` with `{"cancel_next_dispatch":{"reason":"..."}}` in
   `task-evidence-register`.
 
+### Refreshing routing in an existing task
+
+When the current installed hooks receive `SessionStart` with `source=resume`
+or `source=compact`, the associated owner of an ACTIVE task receives the
+current work, role and model defaults alongside the recovery screen. This
+requires intact task authority. A prompt reaching the current hooks without
+either event also gets a short update if the session has no delivery digest
+or the rendered routing, resident instructions or creative workflow changed.
+The digest in the session's audit `runtime.json` suppresses repeated prompt
+updates. It cannot establish that a model read the guidance.
+
+Use the installed defaults for new, unreserved decisions when a summary or an
+old Thaliris block in `AGENTS.md` still describes earlier defaults. Keep the
+task ID, admitted mode, scope, human choices, constraints, project design,
+progress and active handoffs. The refresh leaves queued selections and reserved
+routes intact. It neither edits project instructions nor repeats bootstrap.
+For a gap, use the pinned runner's `controller-instructions --section route`
+or `controller-instructions --section creative-workflow`.
+
+Known children, foreign sessions, readonly and fenced actors receive no routing
+update. A matching session filters delivery only and grants no authority.
+A Host still using stale commands may need the restart described above.
+No callback means no automatic refresh.
+
 Codex 0.159.2's immutable source supplies `agent_id`/`agent_type` on native
 ThreadSpawn PreToolUse/PostToolUse events. Its shared `session_id` is inherited
 by descendants. Built-in Review delegates use another source variant and omit

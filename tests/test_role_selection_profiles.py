@@ -33,12 +33,20 @@ def test_selector_exposes_the_deliverable_and_only_fixed_variants_promise_effort
         assert parsed["developer_instructions"] == roles.profile_instructions(role, name[:-5], model, effort)
         assert parsed["description"] not in descriptions
         descriptions.add(parsed["description"])
+        purpose = spec.purpose
+        if model is None or (model, effort) == ("gpt-6.3-astra", "xhigh"):
+            if role == "reviewer":
+                assert "work=ideate" in parsed["description"] and "work=critique" in parsed["description"]
+            if role == "focused-implementer":
+                assert "work=creative" in parsed["description"]
+            purpose = roles.profile_spec(role, name[:-5], model, effort).purpose
+            assert purpose.endswith(spec.purpose)
         if name == roles.get_codex_binding(role).profile_filename:
-            assert parsed["description"] == spec.purpose
+            assert parsed["description"] == purpose
             assert all(word not in spec.purpose.lower() for word in ("gpt-", "astra", "sol ", "luna"))
         else:
             assert roles.is_astra_model(model)
-            assert parsed["description"] == f"Controller only. Fixed Astra {effort}. {spec.purpose}"
+            assert parsed["description"] == f"Controller only. Fixed Astra {effort}. {purpose}"
 
 
 def test_research_does_not_expand_an_execution_handoff_into_creative_production():

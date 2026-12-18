@@ -226,6 +226,7 @@ resolved role and exact dispatch.
 | `operate` | implementer | gpt-6.1-terra / medium, one dispatch |
 | `implement` | implementer | gpt-6.2-sol / high |
 | `design` | focused-implementer | gpt-6.3-astra / high or above |
+| `ideate` | reviewer | exactly gpt-6.3-astra, effort high or above |
 | `creative` | focused-implementer | exactly gpt-6.3-astra, effort high or above |
 | `verify` | verifier | gpt-6.2-sol / high |
 | `review` | reviewer | gpt-6.3-astra / high |
@@ -243,8 +244,10 @@ tests, execution, repair and inspection of the actual delivered result. A verifi
 can check existing results read-only. Ask for decisive evidence and discrepancies
 with sources. Avoid repeating the full run without a decision it would change.
 
-For creative or aesthetic work the Controller selects `creative` for production
-and iteration, `critique` for read-only evaluation, selection or ranking. Both
+For creative or aesthetic work the Controller selects `ideate` for read-only
+concept alternatives, `creative` for production and iteration, or `critique`
+for read-only evaluation, selection or ranking. See
+`controller-instructions --section creative-workflow`. All three
 pin the native model release even if a newer one is available. A conflicting
 model or effort can return `THALIRIS_TASTE_ROUTE_CONFLICT`. The Hook checks
 declared work and settings. The Controller must classify the request and avoid

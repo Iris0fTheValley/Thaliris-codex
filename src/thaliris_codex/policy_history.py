@@ -67,6 +67,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "978fc4ef5feba1625efd5b82b84cd960708e97598fd48c73bcf918d5eb1bd34c",  # 7df973a5e4
         "5104382efeb3b73c35371cf5951741597a398419c88137f5131087c13fe829d1",  # bdbafe5f94
         "b52fcc1508b965c7150cf8634fe93a99017210499310f340f4bd24bf3b507f06",  # 882f90db2d
+        "9b366b5e2277fffabfcff1f8ac7b20bc0e8acca17c819f0241e02b9ac4b4444b",  # creative workflow
     }),
     "registry": frozenset({
         "8a1393b2e175860242923d7387a6207b44fb13fc5b2900b10219458264ca3fad",  # 981bf6d06e
@@ -107,6 +108,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "c9a01c80c528a726bfc3d7fe61bfa2f88adf4afc1dc2577fef9e98e9e3daca34",  # 3c5018ac4d
         "2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5",  # 4bfeb60c74
         "f793ea285866ae53f40dd064a7dd08231d268b3feb8e9417c1e4bb71e7d6edd1",  # 882f90db2d
+        "29d609a7040190a99070c0218203488be92625e5e6330ab86b965611acae9705",  # creative workflow
     }),
     "agents": frozenset({
         "3e83f44acb548025c5cda7cf073b6adafdf2eb88c0c67e4975a5791af044a8c9",  # 981bf6d06e

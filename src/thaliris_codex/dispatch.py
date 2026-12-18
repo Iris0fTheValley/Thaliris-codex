@@ -10,6 +10,7 @@ WORK_ROLES = {
     "screen": "investigator",
     "facts": "investigator",
     "reason": "reasoning-specialist",
+    "ideate": "reviewer",
     "operate": "implementer",
     "implement": "implementer",
     "design": "focused-implementer",
@@ -22,7 +23,7 @@ WORK_ROLES = {
 SCREEN_DEFAULT = ("gpt-6-luna", "high")
 SCREEN_BOUNDARY = "Read-only batch screening by explicit rules. Return uncertain cases for judgment."
 
-_TASTE_WORK = ("creative", "critique")
+_TASTE_WORK = ("ideate", "creative", "critique")
 GUARDED_WORK = frozenset(("design", *_TASTE_WORK))
 
 # Only these deliverables specialize their ordinary role for one dispatch.
@@ -37,6 +38,7 @@ _WORK_BOUNDARIES = {
     "operate": "Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects.",
     "implement": "Implement a settled design. Return unresolved creative or aesthetic choices.",
     "design": "Resolve coupled implementation decisions that require no creative or aesthetic judgment.",
+    "ideate": "Propose distinct creative directions and their risks. Read only.",
     "creative": "Create or refine work requiring creative or aesthetic judgment.",
     "review": "Review technical correctness only. Leave aesthetic judgment to critique. Read only.",
     "critique": "Independently assess creative or aesthetic quality. Read only.",

@@ -212,26 +212,41 @@ _SCANNER_PARENTS = frozenset({"implementer", "focused-implementer", "reviewer"})
 TASTE_MODEL = "gpt-6.3-astra"
 HIGH_OR_ABOVE = ("high", "xhigh", "max", "ultra", "persistent")
 _RETURN_TASTE = "Return creative or aesthetic decisions to Controller."
+_TASTE_PURPOSES = {
+    "focused-implementer": "With work=creative, create and refine the piece.",
+    "reviewer": "With work=ideate, propose concepts. With work=critique, assess the experience.",
+}
 _TASTE_MISSIONS = {
     "focused-implementer": (
         f"Only when the parent handoff selects work=creative ({TASTE_MODEL} high+), make original choices "
-        "for the audience. Read, watch or use the result at its intended pace. "
-        "Revise what most weakens its effect and check again."
+        "for the audience. Try the whole piece in its medium at its intended pace before polishing details. "
+        "Revise what most weakens its effect and check again. Surface a failing premise early.",
     ),
     "reviewer": (
+        f"Only when the parent handoff selects work=ideate ({TASTE_MODEL} high+), propose distinct directions. "
+        "Vary structure or viewpoint. Give each a defining moment, risk and cheap test. "
+        "Read only. Leave selection and production open.",
         f"Only when the parent handoff selects work=critique ({TASTE_MODEL} high+), judge aesthetic quality. "
-        "Read, watch or use the finished piece at its intended pace. Identify the choice most worth changing "
-        "and why it matters to the audience. Separate taste from technical defects."
+        "Read only. Experience the whole candidate at its intended pace or report what you missed. "
+        "Judge audience impact and coherence separately. Cite the decisive moment and one change worth testing. "
+        "Separate taste from technical defects.",
     ),
 }
 
 
 def _instructions(role: str, *, technical_only: bool = False) -> str:
     mission = _ROLE_MISSIONS[role]
+    output = _SHARED_OUTPUT
     if technical_only:
         mission += ("Technical work and evidence only. " + _RETURN_TASTE,)
     elif role in _TASTE_MISSIONS:
-        mission += (_TASTE_MISSIONS[role] + " Otherwise stay technical and return creative or aesthetic decisions to Controller.",)
+        mission = (
+            *_TASTE_MISSIONS[role],
+            "Otherwise stay technical and return creative or aesthetic decisions to Controller.",
+            "For technical assignments only. " + " ".join(mission),
+        )
+        output = ("For creative assignments lead with the proposal, piece or critique. "
+                  "Cite only decisive evidence and gaps. Distinguish predictions from observations.", *output)
     elif role not in {"investigator", "implementer"}:
         mission += (_RETURN_TASTE,)
     boundaries = _SHARED_BOUNDARIES
@@ -244,13 +259,13 @@ def _instructions(role: str, *, technical_only: bool = False) -> str:
         for heading, items in (
             ("### Role Mission", mission),
             ("### Hard Boundaries", boundaries),
-            ("### Output Contract", _SHARED_OUTPUT),
+            ("### Output Contract", output),
         )
     )
 
 
-def profile_instructions(role: str, profile_name: str, model: str | None = None, effort: str | None = None) -> str:
-    """Omit conditional taste duties when a fixed binding rules them out."""
+def profile_spec(role: str, profile_name: str, model: str | None = None, effort: str | None = None) -> RoleSpec:
+    """Keep both selector and mission technical when the fixed binding rules out taste."""
     spec = get_role(role)
     if spec is None:
         raise ValueError(f"unknown role: {role}")
@@ -262,8 +277,13 @@ def profile_instructions(role: str, profile_name: str, model: str | None = None,
         if profile_name == binding.astra_medium_native_profile or (
             fixed and (model != TASTE_MODEL or effort not in HIGH_OR_ABOVE)
         ):
-            return _instructions(role, technical_only=True)
-    return spec.instructions
+            return replace(spec, instructions=_instructions(role, technical_only=True))
+        return replace(spec, purpose=f"{_TASTE_PURPOSES[role]} {spec.purpose}")
+    return spec
+
+
+def profile_instructions(role: str, profile_name: str, model: str | None = None, effort: str | None = None) -> str:
+    return profile_spec(role, profile_name, model, effort).instructions
 
 
 def demand_role_procedures() -> str:

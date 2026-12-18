@@ -120,13 +120,16 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | `operate` | Implementer | 在指定窗口或标签页读屏、执行既定流程，遵守约定的操作边界 | gpt-6.1-terra / medium |
 | `implement` | Implementer | 按已确定的方向实现，修复普通本地缺陷并验证 | gpt-6.2-sol / high |
 | `design` | Focused Implementer | 解决不涉及创意或审美取舍的耦合工程问题 | gpt-6.3-astra / high 或更高 |
+| `ideate` | Reviewer | 只读提出不同方向、关键体验及其风险 | 仅 gpt-6.3-astra，effort 至少 high |
 | `creative` | Focused Implementer | 制作和迭代需要创意或审美判断的作品 | 仅 gpt-6.3-astra，effort 至少 high |
 | `verify` | Verifier（Codex 兼容角色） | 对已知验收标准和证据做独立只读检查 | gpt-6.2-sol / high |
 | `review` | Reviewer | 独立只读挑战已收敛候选的技术实现 | gpt-6.3-astra / high |
 | `critique` | Reviewer | 只读评审实际作品的创意与审美质量，比较、选稿或评分 | 仅 gpt-6.3-astra，effort 至少 high |
 | `curate` | Curator | 依据控制层选定的材料整理指定持久知识与 INDEX | gpt-6.2-sol / high |
 
-**创意制作、选稿和审美评审**只走 `creative`、`critique` 两条原生路径，模型须精确匹配 `gpt-6.3-astra`，effort 至少 `high`。外部方案仅限用户允许且实际可用的 Gemini，仍受任务和数据权限约束。其他模型可以读屏、测量溢出或核对时长，不能替作品作审美判断。Hook 检查声明的工作类型和配置，Controller 对工作分类负责。
+**构思、制作和审美评审**分别使用 `ideate`、`creative`、`critique`，原生模型须精确匹配 `gpt-6.3-astra`，effort 至少 `high`。外部方案仅限用户允许且实际可用的 Gemini，仍受任务和数据权限约束。其他模型可以读屏、测量溢出或核对时长，不能替作品作审美判断。Hook 检查声明的工作类型和配置，Controller 对工作分类负责。
+
+方向未定时，先用小样探索不同结构或视角。已定方向可直接制作。大规模精修前，按受众实际体验的节奏检查完整粗版。只把用户保留的创作决定交回用户，已授权的选择继续推进。详见 `controller-instructions --section creative-workflow`。
 
 例如按既定步骤查订单，把整段流程交给 `operate`，说明目标、标签页、允许的操作和停止条件。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。写查询脚本、适配真实输入、运行测试和修复交给 `implement`。`verify` 可只读核对已有结果。重做页面视觉用 `creative`，比较成稿用 `critique`，解决不涉及审美的组件联动用 `design`。主控依据用户实际看到的结果验收，定向抽查仍会影响决策的缺口。
 

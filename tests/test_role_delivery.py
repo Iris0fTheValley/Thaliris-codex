@@ -13,7 +13,7 @@ def _assert_technical(profile):
     text = profile["developer_instructions"]
     assert "Technical work and evidence only. Return creative or aesthetic decisions to Controller." in text
     for field in ("description", "developer_instructions"):
-        for cue in ("work=creative", "work=critique", "original work", "original choices",
+        for cue in ("work=ideate", "work=creative", "work=critique", "original work", "original choices",
                     "audience", "intended pace", "judge aesthetic quality", "choice most worth changing"):
             assert cue not in profile[field]
 
@@ -28,14 +28,22 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
         assert "conflicts and gaps" in text
         assert ("real inputs" in text and "end to end" in text) == (role in {"implementer", "focused-implementer"})
         if role in {"focused-implementer", "reviewer"}:
-            work = "creative" if role == "focused-implementer" else "critique"
             if model is None or (model, effort) == ("gpt-6.3-astra", "xhigh"):
-                assert f"Only when the parent handoff selects work={work} (gpt-6.3-astra high+)" in text
+                works = ("creative",) if role == "focused-implementer" else ("ideate", "critique")
+                for work in works:
+                    cue = f"Only when the parent handoff selects work={work} (gpt-6.3-astra high+)"
+                    assert text.index(cue) < text.index("For technical assignments only")
+                    assert f"work={work}" in profile["description"]
                 assert "Otherwise stay technical and return creative or aesthetic decisions to Controller." in text
                 assert "intended pace" in text and "audience" in text
-                if work == "creative":
+                assert "lead with the proposal, piece or critique" in text
+                if role == "focused-implementer":
                     assert "original choices" in text and "check again" in text
+                    assert "intended pace before polishing" in text
                 else:
+                    assert "structure or viewpoint" in text and "cheap test" in text
+                    assert "Leave selection and production open" in text
+                    assert "impact and coherence separately" in text
                     assert "Separate taste from technical defects" in text
             else:
                 _assert_technical(profile)
@@ -44,7 +52,7 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
             else:
                 assert "transitions in motion" in text
         else:
-            assert "work=creative" not in text and "work=critique" not in text
+            assert all(f"work={work}" not in text for work in ("ideate", "creative", "critique"))
             assert "intended pace" not in text
         if role == "implementer":
             assert "authorized workflow" in text and "observed final state" in text
@@ -52,7 +60,7 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
             assert "supplied rules only" in text and "leave taste judgments open" in text
 
 
-@pytest.mark.parametrize("work", ["creative", "critique"])
+@pytest.mark.parametrize("work", ["ideate", "creative", "critique"])
 @pytest.mark.parametrize("model,effort", [
     ("gpt-6.3-astra", "medium"), ("gpt-6.3-astra", None), ("gpt-6.4-astra", "high"),
     ("gpt-6.2-sol", "xhigh"), ("gpt-6-luna", "xhigh"), (None, "high"),
@@ -62,6 +70,17 @@ def test_fixed_ineligible_route_never_invites_taste_work(work, model, effort):
     assert dispatch.route_conflict(work, model, effort)
     raw = adapter._agent_profile(f"thaliris-{role}", role, model, effort)
     _assert_technical(tomllib.loads(raw.decode()))
+
+
+def test_creative_predecessor_ownership_is_filename_bound():
+    # Independent render of archive a8f48f8bb5, changed outputs only.
+    profiles = adapter._CREATIVE_PREDECESSOR_PROFILE_HASHES
+    assert hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() == (
+        "c81c58497aa80b25a48b74d7c1e0808d22d8a40394429c8df669eec9b4d03427"
+    )
+    for name, digest in profiles.items():
+        assert {key for key, hashes in adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+                if digest in hashes} == {name}
 
 
 def test_delivery_predecessor_ownership_is_filename_bound():

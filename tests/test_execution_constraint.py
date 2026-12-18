@@ -63,10 +63,13 @@ def test_all_semantic_roles_share_constrained_execution_only():
         ordinary = tomllib.loads(default.decode())["developer_instructions"].splitlines()
         frozen = parsed["developer_instructions"].splitlines()
         if binding.role_id in {"focused-implementer", "reviewer"}:
-            # Only the conditional creative/critique assignment changes.
-            index = next(i for i, line in enumerate(ordinary) if "Only when the parent handoff selects" in line)
-            assert frozen[index].startswith("- Technical work and evidence only.")
-            ordinary[index] = frozen[index]
+            # Technical duties and mechanical contracts survive the conditional creative brief.
+            assert all(line[2:] in " ".join(ordinary) for line in frozen if line.startswith("- ")
+                       and not line.startswith("- Technical work and evidence only."))
+            assert "Technical work and evidence only" in " ".join(frozen)
+            ordinary = ordinary[ordinary.index("### Hard Boundaries"):]
+            frozen = frozen[frozen.index("### Hard Boundaries"):]
+            ordinary = [line for line in ordinary if not line.startswith("- For creative assignments")]
         assert ordinary == frozen
         assert roles.resolve_native_profile(parsed["name"]).id == binding.role_id
         assert codex_adapter._agent_profile_state(value, name, "luna-only") == "current"

@@ -2064,13 +2064,16 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
                 # An agent-started session is not a Controller: no Controller
                 # guidance, no navigation pointers, no session telemetry.
                 return _foreign_session_start_output(payload)
-            _record_session_start(root, payload)
+            _best_effort_record(_record_session_start, root, payload)
             return _session_start_output(root, payload)
         if event == "UserPromptSubmit":
-            _best_effort_record(_record_prompt_telemetry, root, payload)
             from . import maintenance_capability
             _best_effort_record(maintenance_capability.observe_prompt, _host_home_path(), payload, managed_hook_abi)
-            return ""
+            try:
+                return _record_prompt_telemetry(root, payload, anchor)
+            except Exception:
+                # Telemetry and the optional delivery cursor remain best effort.
+                return ""
         if event == "PostToolUse":
             tool = payload.get("tool_name") or payload.get("tool")
             if isinstance(tool, str) and _tool_basename(tool) in _COLLABORATION_TOOL_NAMES:
@@ -2112,6 +2115,8 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     task_id = core.selected_task(root)
     session_hash = _session_id_hash(payload)
     if session_hash is None or task_id is None or active_controller_owner(root, task_id) != session_hash:
+        return ""
+    if compact and not _reentry_allowed(root, payload, session_hash):
         return ""
     anchor = task_authority.check(root)
     state = core._load_state(root)
@@ -2163,8 +2168,10 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
             packet["inbox_pending"] = {"refs": pending[:_PACKET_LIST_MAX], "total": len(pending)}
     except (OSError, ValueError):
         packet["inbox_pending"] = {"status": "UNKNOWN"}
+    routing = _installed_routing(anchor) if compact else ""
     first_screen = recovery_context.recovery_first_screen(
-        root, state, anchor["contract"]["execution_mode"] if anchor is not None else None) if compact else ""
+        root, state, anchor["contract"]["execution_mode"] if anchor is not None else None,
+        routing=routing) if compact else ""
     # A revision-only refresh must still see standing diagnostics before the
     # delivery cursor removes the unchanged lines from the outgoing packet.
     standing_lines = _lines_actionable(lines)
@@ -2185,6 +2192,8 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     if not first_screen and (not changed or not actionable):
         return ""
     packet.update(lines)
+    if routing and first_screen:
+        _best_effort_record(_remember_routing, root, payload, routing)
     return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
         (first_screen + "\n\n" if first_screen else "") +
         f"Evidence Continuity at task revision {state['revision']} (the next write's --base-revision) before your next requirement/completion judgment. Models decide applicability; "
@@ -2504,10 +2513,10 @@ def _foreign_session_start_output(payload: dict[str, Any]) -> str:
 
 
 def _session_start_output(root: Path, payload: dict[str, Any]) -> str:
-    """Point the Controller at durable navigation without injecting its contents."""
+    """Recover the associated Controller or point at navigation without injecting its contents."""
     if payload.get("source") not in {"startup", "resume", "clear", "compact"}:
         return ""
-    if payload["source"] == "compact" and payload.get("readonly") is not True and payload.get("fenced") is not True:
+    if payload["source"] in {"resume", "compact"} and payload.get("readonly") is not True and payload.get("fenced") is not True:
         recovered = _controller_evidence_context(root, payload, compact=True)
         if recovered:
             return recovered
@@ -2524,18 +2533,67 @@ def _session_start_output(root: Path, payload: dict[str, Any]) -> str:
     }}, ensure_ascii=False, separators=(",", ":"))
 
 
-def _record_prompt_telemetry(root: Path, payload: dict[str, Any]) -> None:
-    """Record only a root-prompt identity; prompt text never enters telemetry."""
+def _reentry_allowed(root: Path, payload: dict[str, Any], session: str) -> bool:
+    # A delivery filter, never actor assurance. Review can share session IDs.
+    return (not any(payload.get(k) is not None for k in ("agent_id", "agent_type", "agentId", "agentType"))
+            and not payload.get("readonly") and not payload.get("fenced")
+            and foreign_session.marker() is None
+            and not _session_fenced(root, session) and session not in _read_abandoned_owner_hashes(root))
+
+
+def _installed_routing(anchor: dict | None) -> str:
+    if not anchor or anchor["status"] != "ACTIVE":
+        return ""
+    return recovery_context.routing_refresh(anchor["contract"]["execution_mode"],
+                                             task_authority.execution_constraint(anchor))
+
+
+def _remember_routing(root: Path, payload: dict[str, Any], routing: str) -> None:
+    """Caller holds the task lock. This delivery cursor carries no authority or acknowledgement."""
+    path = _session_dir(root, payload) / "runtime.json"
+    state = _load_runtime(path)
+    state["routing_context_sha256"] = recovery_context.routing_digest(routing)
+    _write_capture(path, state)
+
+
+def _prompt_routing(root: Path, payload: dict, anchor: dict | None, runtime: dict) -> str:
+    # The cheap projection may suppress duplicates only. Recheck the full
+    # authority and exact lifecycle owner before emitting any new context.
+    session = _session_id_hash(payload)
+    if not session or not anchor or not (routing := _installed_routing(anchor)):
+        return ""
+    digest = recovery_context.routing_digest(routing)
+    if runtime.get("routing_context_sha256") == digest or not _reentry_allowed(root, payload, session):
+        return ""
+    checked = task_authority.check(root)
+    if (not checked or checked["task_id"] != anchor["task_id"] or _installed_routing(checked) != routing
+            or active_controller_owner(root, checked["task_id"]) != session):
+        return ""
+    runtime["routing_context_sha256"] = digest
+    return json.dumps({"hookSpecificOutput": {
+        "hookEventName": "UserPromptSubmit",
+        "additionalContext": routing + "\nPolicy changed or previously untracked. Recheck applicable sections before dispatch.",
+    }}, ensure_ascii=False, separators=(",", ":"))
+
+
+def _record_prompt_telemetry(root: Path, payload: dict[str, Any], anchor: dict | None) -> str:
+    """A live upgrade may see only prompts. Emit changed routing once, without storing prompt text."""
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
-        return
+        return ""
     with task_authority._lock(root):
         path = _session_dir(root, payload) / "runtime.json"
         state = _load_runtime(path)
         _runtime_metadata(state, payload)
         state.setdefault("events_observed", {})["UserPromptSubmit"] = True
         _bounded_append(state, "root_prompt_hashes", hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+        try:
+            output = _prompt_routing(root, payload, anchor, state)
+        except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError):
+            # Optional guidance and telemetry cannot authorize or block a turn.
+            output = ""
         _write_capture(path, state)
+        return output
 
 
 def _record_delegation_telemetry(root: Path, payload: dict[str, Any]) -> None:

@@ -12,8 +12,8 @@ from .execution_observation import INSTRUCTIONS as _EXECUTION_OBSERVATION_INSTRU
 
 
 _WAITING_INSTRUCTIONS = (
-    "Finish independent work first. Use one long native wait for a needed unfinished direct child. "
-    "Never poll or sleep. Check status once on wake-only. Preserve UNKNOWN without proof."
+    "Finish independent work first. One long native wait per needed unfinished direct child. "
+    "Never poll or sleep. Check status once on wake-only. UNKNOWN without proof."
 )
 
 RESIDENT_SECTIONS = ("start", "route", "retain-evidence", "decide-completion")
@@ -29,6 +29,7 @@ SECTIONS = {
     "task-recovery": "Task recovery",
     "host-maintenance": "Host maintenance",
     "routing": "Routing, selected context, evidence and acceptance",
+    "creative-workflow": "Creative decisions across media",
     "handoff": "Handoff and operational acceptance",
     "workstreams": "Workstream endpoints and review",
     "durable": "Durable retrieval and knowledge admission",
