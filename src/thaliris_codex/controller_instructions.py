@@ -18,6 +18,21 @@ _WAITING_INSTRUCTIONS = (
 
 RESIDENT_SECTIONS = ("start", "route", "retain-evidence", "decide-completion")
 
+_WORK_SUMMARIES = {
+    "screen": "fixed-rule read-only batch",
+    "operate": "routine computer use",
+    "verify": "prescribed read-only checks",
+    "facts": "bounded discovery",
+    "implement": "settled edits",
+    "curate": "knowledge",
+    "reason": "synthesis",
+    "review": "technical challenge/judgment",
+    "design": "coupled engineering",
+    "ideate": "concepts",
+    "creative": "create",
+    "critique": "choose/rate",
+}
+
 SECTIONS = {
     "start": "Start",
     "route": "Route",
@@ -49,6 +64,19 @@ def runner_command(path: Path, *, platform: str | None = None) -> str:
     return shlex.quote(str(path))
 
 
+def _resident_routes() -> str:
+    """Only group work keys with the same default and the same minimum."""
+    groups: dict[str, list[str]] = {}
+    for work, summary in _WORK_SUMMARIES.items():
+        route = "/".join(dispatch.defaults(dispatch.WORK_ROLES[work], work))
+        if work == "design":
+            route = f"min {route}"
+        elif work in dispatch.GUARDED_WORK:
+            route = f"exact {route}+"
+        groups.setdefault(route, []).append(f"`{work}` {summary}")
+    return "\n".join(f"- {route} {', '.join(items)}" for route, items in groups.items())
+
+
 def render(runner: str = "<installed pinned runner>", *, section: str | None = None) -> str:
     source = Path(__file__).with_suffix(".md").read_text(encoding="utf-8")
     rows = []
@@ -60,6 +88,10 @@ def render(runner: str = "<installed pinned runner>", *, section: str | None = N
         source = source.replace(f"@{work.upper()}_MODEL@", model)
         rows.append(f"| `{work}` | `{role}` | {purpose} | {default} |")
     rendered = (source.replace("@ASTRA_MODEL@", roles.ASTRA_DEFAULT_MODEL)
+                .replace("@RESIDENT_ROUTES@", _resident_routes())
+                .replace("@VERIFIER_DEFAULT@", "/".join(dispatch.defaults("verifier", None)))
+                .replace("@INVESTIGATOR_DEFAULT@", "/".join(dispatch.defaults("investigator", None)))
+                .replace("@SOL_MODEL@", roles.SOL_DEFAULT_MODEL)
                 .replace("@RUNNER@", runner)
                 .replace("@ROLE_ROWS@", "\n".join(rows))
                 .replace("@WAITING_INSTRUCTIONS@", _WAITING_INSTRUCTIONS)

@@ -29,17 +29,20 @@ GUARDED_WORK = frozenset(("design", *_TASTE_WORK))
 # Only these deliverables specialize their ordinary role for one dispatch.
 _WORK_DEFAULTS = {
     "screen": SCREEN_DEFAULT,
+    "facts": (roles.SOL_DEFAULT_MODEL, "medium"),
     "operate": ("gpt-6.1-terra", "medium"),
+    "verify": ("gpt-6.1-terra", "medium"),
     **{work: (roles.TASTE_MODEL, "high") for work in _TASTE_WORK},
 }
 _WORK_BOUNDARIES = {
     "screen": SCREEN_BOUNDARY,
-    "facts": "Collect objective evidence and cite sources. Read only.",
+    "facts": "Answer bounded factual questions with cited evidence. Read only.",
     "operate": "Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects.",
     "implement": "Implement a settled design. Return unresolved creative or aesthetic choices.",
     "design": "Resolve coupled implementation decisions that require no creative or aesthetic judgment.",
     "ideate": "Propose distinct creative directions and their risks. Read only.",
     "creative": "Create or refine work requiring creative or aesthetic judgment.",
+    "verify": "Run prescribed objective checks against existing evidence. Read only.",
     "review": "Review technical correctness only. Leave aesthetic judgment to critique. Read only.",
     "critique": "Independently assess creative or aesthetic quality. Read only.",
 }

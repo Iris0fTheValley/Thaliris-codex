@@ -68,6 +68,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "5104382efeb3b73c35371cf5951741597a398419c88137f5131087c13fe829d1",  # bdbafe5f94
         "b52fcc1508b965c7150cf8634fe93a99017210499310f340f4bd24bf3b507f06",  # 882f90db2d
         "9b366b5e2277fffabfcff1f8ac7b20bc0e8acca17c819f0241e02b9ac4b4444b",  # creative workflow
+        "80f494f3a7cb03561cc1da443868e7b329702181f758d19fbe7d11f75baddbf1",  # bounded discovery and verification
     }),
     "registry": frozenset({
         "8a1393b2e175860242923d7387a6207b44fb13fc5b2900b10219458264ca3fad",  # 981bf6d06e

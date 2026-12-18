@@ -149,8 +149,10 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
         assert cells[2] == dispatch.boundary(role, work)
         default = "/".join(dispatch.defaults(role, work))
         assert cells[3] == default + " |"
-        # Each copyable key must exclude its description and name the exact role.
-        assert any(f"`{work}` {role} (" in line and default in line for line in resident.splitlines()), work
+        # The short list names each copyable work key once. The full table
+        # above and expected_agent_type supply the exact corresponding role.
+        assert any(f"`{work}` " in line and default in line for line in resident.splitlines()), work
+        assert resident.count(f"`{work}`") == 1
     concepts(routing, ("whole independent workflow", "reading an app screen", "known page flow",
                        "goal", "target tab or window", "allowed side effects", "one operator per surface"),
              ("Controller interaction", "signed-in session", "no extra permissions"),
@@ -162,11 +164,43 @@ def test_each_dispatch_selects_a_deliverable_and_uses_the_registered_route():
     assert selection["next_dispatch"]["work"] == "facts"
 
 
+@pytest.mark.parametrize("name", ["README.md", "README.en.md", "adapter/codex/README.md"])
+def test_readme_defaults_match_dispatch(name):
+    table = Path(name).read_text(encoding="utf-8").split("| `next_dispatch.work` |", 1)[1].split("\n\n", 1)[0]
+    rows = {line.split("`")[1]: line.split("|")[-2] for line in table.splitlines() if line.startswith("| `")}
+    assert rows.keys() == dispatch.WORK_ROLES.keys()
+    for work, role in dispatch.WORK_ROLES.items():
+        model, effort = dispatch.defaults(role, work)
+        assert model in rows[work] and re.search(rf"\b{effort}\b", rows[work]), work
+
+
+def test_resident_groups_follow_each_dispatch_default(monkeypatch):
+    monkeypatch.setitem(dispatch._WORK_DEFAULTS, "verify", ("gpt-test", "low"))
+    monkeypatch.setitem(roles.ROLE_MODEL_ROUTING_DEFAULTS, "curator", ("gpt-test", "medium"))
+    resident = controller_instructions.resident("runner")
+    assert "- gpt-test/low `verify` prescribed read-only checks" in resident
+    assert "- gpt-6.1-terra/medium `operate` routine computer use\n" in resident
+    assert "- gpt-test/medium `curate` knowledge" in resident
+
+
+def test_verification_escalation_and_effort_choice_preserve_quality():
+    route = controller_instructions.render(section="route")
+    concepts(route, ("prescribed read-only checks", "complex checks Sol/high", "technical judgment review"),
+             ("routine reason/review Astra/medium", "reassess effort", "reserve xhigh", "specific risks"))
+    routing = normalized(controller_instructions.render(section="routing"))
+    assert 'pass `{"model":"gpt-6.2-sol","reasoning_effort":"high"}` on the fresh spawn' in routing
+    assert "keep at least high for security, concurrency or ambiguous root causes" in routing
+    assert "smallest relevant inputs, including counterevidence" in routing
+    assert "avoid carrying `xhigh` across assignments or phases" in routing
+    assert "bounded `curate`, consider sol at medium" in routing
+    assert "complex discovery, keep `facts` and explicitly select sol/high" in routing
+
+
 def test_taste_is_limited_to_qualified_creation_selection_and_review():
     resident = controller_instructions.resident("runner")
     assert "Send work=<key>" in resident
-    assert ("exact gpt-6.3-astra/high+ `ideate` reviewer (concepts), "
-            "`creative` focused-implementer (create), `critique` reviewer (choose/rate)") in resident
+    assert ("exact gpt-6.3-astra/high+ `ideate` concepts, "
+            "`creative` create, `critique` choose/rate") in resident
     for layer in (resident, adapter._global_agents_block().decode()):
         cue = normalized(layer)
         assert all(f"`{work}`" in cue for work in ("ideate", "creative", "critique"))
@@ -279,7 +313,7 @@ def test_runtime_ownership_has_one_normal_layer_per_concern():
 def test_technical_design_reaches_every_focused_executor():
     resident = codex_bootstrap.controller_guidance()
     assert "Verify user paths and visible output" in resident
-    assert "`facts` investigator (discovery)" in resident
+    assert "`facts` bounded discovery" in resident
     routing = controller_instructions.render(section="routing")
     assert "investigator separable bulk discovery" in normalized(routing)
     assert "independent cold reads" in routing and "warm prefix" in routing

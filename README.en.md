@@ -115,17 +115,19 @@ Choose `next_dispatch.work` from the deliverable. The control layer makes the se
 | `next_dispatch.work` | Bound role | Deliverable and boundary | Default model / effort |
 | --- | --- | --- | --- |
 | `screen` | Investigator | Apply explicit rules to a narrow, read-only batch; one dispatch covers only that batch | gpt-6-luna / high |
-| `facts` | Investigator | Gather and cite facts, contradictions, and unknowns within the selected scope | gpt-6.2-sol / high |
+| `facts` | Investigator | Answer bounded factual questions read-only, citing sources, conflicts and gaps | gpt-6.2-sol / medium |
 | `reason` | Reasoning Specialist | Synthesize evidence, independently challenge the direction, and plan options | gpt-6.3-astra / high |
 | `operate` | Implementer | Read the screen or follow an established workflow within the specified window and limits | gpt-6.1-terra / medium |
 | `implement` | Implementer | Implement a settled direction, repair ordinary local defects, and verify | gpt-6.2-sol / high |
 | `design` | Focused Implementer | Resolve coupled engineering decisions without creative or aesthetic judgment | gpt-6.3-astra / high or above |
 | `ideate` | Reviewer | Propose distinct directions, defining moments and risks, read-only | Exactly gpt-6.3-astra, effort high or above |
 | `creative` | Focused Implementer | Create and refine work requiring creative or aesthetic judgment | Exactly gpt-6.3-astra, effort high or above |
-| `verify` | Verifier (Codex compatibility role) | Independently check known acceptance criteria and evidence, read-only | gpt-6.2-sol / high |
+| `verify` | Verifier (Codex compatibility role) | Check existing evidence against prescribed objective criteria, read-only | gpt-6.1-terra / medium |
 | `review` | Reviewer | Independently challenge a converged technical implementation, read-only | gpt-6.3-astra / high |
 | `critique` | Reviewer | Assess the actual work, compare candidates or rate creative quality, read-only | Exactly gpt-6.3-astra, effort high or above |
 | `curate` | Curator | Maintain only the durable knowledge selected by the Controller | gpt-6.2-sol / high |
+
+Explicitly select Sol/high for complex discovery or verification. Role-only Investigator and Verifier dispatches and nested Scanners retain Sol/high. Use `review` for independent technical judgment. For bounded routine `reason` or `review`, consider authorized Astra/medium at equal quality. Keep at least high for security, concurrency or ambiguous root causes. Reassess effort each time and reserve xhigh for specific unresolved risks.
 
 **Concept development, production and aesthetic review** use `ideate`, `creative` and `critique` respectively on exactly `gpt-6.3-astra` at `high` or above. External Gemini is the only alternative when available and authorized by the user, subject to task and data permissions. Other models may read screens and measure overflow or duration. They cannot judge taste. The Hook checks declared work and settings. The Controller classifies the assignment.
 

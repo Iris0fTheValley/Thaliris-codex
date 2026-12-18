@@ -34,6 +34,10 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         )
         if work == "operate":
             assert (role, model_effort) == ("implementer", "gpt-6.1-terra/medium")
+        elif work == "verify":
+            assert (role, model_effort) == ("verifier", "gpt-6.1-terra/medium")
+        elif work == "facts":
+            assert (role, model_effort) == ("investigator", "gpt-6.2-sol/medium")
         elif work in {"ideate", "creative", "critique"}:
             protected[work] = (role, model_effort)
         elif work != "screen":
@@ -43,7 +47,9 @@ def test_high_and_sol_roles_default_to_their_selected_models():
         "creative": ("focused-implementer", "gpt-6.3-astra/high"),
         "critique": ("reviewer", "gpt-6.3-astra/high"),
     }
-    for role in (*HIGH_ROLES, *SOL_ROLES):
+    assert "Legacy `role=verifier` without work still defaults to `gpt-6.2-sol/high`" in routing
+    assert "Scanner retains `gpt-6.2-sol/high`" in routing
+    for role in set(HIGH_ROLES + SOL_ROLES) - {"verifier", "investigator"}:
         assert routing_defaults[role] == "/".join(roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert "when the Hook would supply Astra for an omitted model" in routing
 

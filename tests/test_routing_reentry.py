@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from thaliris import core
-from thaliris_codex import cli, controller_instructions, dispatch, lifecycle, recovery_context, roles
+from thaliris_codex import cli, controller_instructions, dispatch, lifecycle, recovery_context
 from tests.test_dispatch_by_work import register, updated
 from tests.test_evidence_continuity_adapter import (
     evidence_task, _event, _opaque_request, _protected_evidence_bytes, _register_requirement, _spawn,
@@ -51,8 +51,12 @@ def test_hook_cli_reentry_and_live_change_preserve_existing_work(evidence_task, 
         assert "THALIRIS CONTROLLER GUIDANCE BEGIN" not in result
         assert "new, unreserved work only" in result and "project design" in result
         assert "ideate=reviewer" in result and "operate=implementer" in result
+        assert "gpt-6.1-terra/medium operate=implementer, verify=verifier" in result
+        assert "replaces stale Thaliris defaults" in result
+        assert "Sol/high if complex" in result and "review technical judgment" in result
+        assert "Reassess effort" in result and "Reserve xhigh for specific unresolved risks" in result
         assert not hook("UserPromptSubmit", prompt="continue")
-    monkeypatch.setitem(roles.ROLE_MODEL_ROUTING_DEFAULTS, "investigator", ("gpt-test", "medium"))
+    monkeypatch.setitem(dispatch._WORK_DEFAULTS, "facts", ("gpt-test", "medium"))
     # An intervening metadata snapshot must not count as delivery of the new policy.
     hook("SessionStart", source="startup")
     result = hook("UserPromptSubmit", prompt="private prompt")
@@ -72,9 +76,9 @@ def test_legacy_prompt_and_changed_policy_never_reprice_reservation(evidence_tas
     before = _protected_evidence_bytes(root, task_id)
     first = _context(_prompt(root))
     assert len(first.encode()) <= 1280
-    assert "gpt-6.2-sol/high facts=investigator" in first
+    assert "gpt-6.2-sol/medium facts=investigator" in first
     assert not _prompt(root)
-    monkeypatch.setitem(roles.ROLE_MODEL_ROUTING_DEFAULTS, "investigator", ("gpt-test", "high"))
+    monkeypatch.setitem(dispatch._WORK_DEFAULTS, "facts", ("gpt-test", "high"))
     assert "gpt-test/high facts=investigator" in _context(_prompt(root))
     assert not _prompt(root)
     for source in ("resume", "compact"):
@@ -129,7 +133,7 @@ def test_constraint_never_suggests_incompatible_routes(constrained):
     root, _ = constrained
     result = _context(_prompt(root, session_id="root"))
     assert "luna-only" in result and "operate=implementer" in result
-    assert "astra" not in result and "terra" not in result
+    assert not any(model in result.lower() for model in ("astra", "terra", "sol/"))
     assert all(f"{key}=" not in result for key in dispatch.GUARDED_WORK)
 
 

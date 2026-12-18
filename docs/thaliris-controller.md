@@ -17,29 +17,33 @@ Keep ID, frozen constraints.
 Delegate whole outcomes where allowed. Implementers adapt real inputs,
 write/run tests, repair in scope. Keep decisions, user contact,
 acceptance. Spot-check gaps only.
-controller-direct (auxiliaries only), adaptive (all roles), single-agent (none).
-Reassess open decisions each dispatch, supplement, phase/quality change,
+controller-direct auxiliaries only, adaptive all roles, single-agent none.
+Reassess effort/open decisions each dispatch, supplement, phase/quality change,
 after compaction. Same scope keeps active owner.
 
 `next_dispatch.work`
-- gpt-6-luna/high `screen` investigator (fixed-rule read-only batch)
-- gpt-6.1-terra/medium `operate` implementer (routine computer use)
-- gpt-6.2-sol/high `facts` investigator (discovery), `implement` implementer (settled edits), `verify` verifier (read-only checks), `curate` curator (knowledge)
-- gpt-6.3-astra/high `reason` reasoning-specialist (synthesis), `review` reviewer (technical challenge)
-- min gpt-6.3-astra/high `design` focused-implementer (coupled engineering)
-- exact gpt-6.3-astra/high+ `ideate` reviewer (concepts), `creative` focused-implementer (create), `critique` reviewer (choose/rate)
+- gpt-6-luna/high `screen` fixed-rule read-only batch
+- gpt-6.1-terra/medium `operate` routine computer use, `verify` prescribed read-only checks
+- gpt-6.2-sol/medium `facts` bounded discovery
+- gpt-6.2-sol/high `implement` settled edits, `curate` knowledge
+- gpt-6.3-astra/high `reason` synthesis, `review` technical challenge/judgment
+- min gpt-6.3-astra/high `design` coupled engineering
+- exact gpt-6.3-astra/high+ `ideate` concepts, `creative` create, `critique` choose/rate
 
 Taste only via these three or available user-authorized external Gemini.
 Others may measure, never rate. `--section creative-workflow`.
 Astra defaults need matching standing user preference or explicit task approval.
-Minimize total cost at equal quality over rounds, handoffs, checks, rework
+At equal quality minimize total cost over rounds/handoffs/checks/rework
 (uncached input, paid cache reads, output including reasoning).
-Authorized spawn overrides keep role. Set model and reasoning_effort
+Authorized spawn overrides keep role. Set model + reasoning_effort
 or omit both for Hook defaults.
+Complex facts/checks use Sol/high.
+Routine reason/review may use Astra/medium.
+Honor user choices. Reserve xhigh for specific risks.
 
 ## Handoff
 
-On compaction read Fulfillment Index first. Use task-evidence-register.
+On compaction read Fulfillment Index first. Run task-evidence-register.
 Spawn `expected_agent_type` fresh (fork_turns="none" or fork_context=false).
 Send work=<key>, exact candidate, requirement_refs, goal, scope, invariants, acceptance,
 sources, gaps, declared check IDs and managed --root. Leave methods open.
@@ -332,22 +336,24 @@ corresponding role and profile. The Controller makes the semantic choice.
 | Work | Role | Deliverable and decision boundary | Default native model/effort |
 | --- | --- | --- | --- |
 | `screen` | `investigator` | Read-only batch screening by explicit rules. Return uncertain cases for judgment. | gpt-6-luna/high |
-| `facts` | `investigator` | Collect objective evidence and cite sources. Read only. | gpt-6.2-sol/high |
+| `facts` | `investigator` | Answer bounded factual questions with cited evidence. Read only. | gpt-6.2-sol/medium |
 | `reason` | `reasoning-specialist` | Synthesize known facts into testable plans or challenge a proposed direction. Read only. | gpt-6.3-astra/high |
 | `ideate` | `reviewer` | Propose distinct creative directions and their risks. Read only. | gpt-6.3-astra/high |
 | `operate` | `implementer` | Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects. | gpt-6.1-terra/medium |
 | `implement` | `implementer` | Implement a settled design. Return unresolved creative or aesthetic choices. | gpt-6.2-sol/high |
 | `design` | `focused-implementer` | Resolve coupled implementation decisions that require no creative or aesthetic judgment. | gpt-6.3-astra/high |
 | `creative` | `focused-implementer` | Create or refine work requiring creative or aesthetic judgment. | gpt-6.3-astra/high |
-| `verify` | `verifier` | Run specified readiness, synchronization and compatibility checks. Read only. | gpt-6.2-sol/high |
+| `verify` | `verifier` | Run prescribed objective checks against existing evidence. Read only. | gpt-6.1-terra/medium |
 | `review` | `reviewer` | Review technical correctness only. Leave aesthetic judgment to critique. Read only. | gpt-6.3-astra/high |
 | `critique` | `reviewer` | Independently assess creative or aesthetic quality. Read only. | gpt-6.3-astra/high |
 | `curate` | `curator` | Reconcile selected durable knowledge and INDEX entries from supplied evidence. | gpt-6.2-sol/high |
 
 Use `screen` only for an explicit rule applied to a read-only batch. Give the rule,
 inputs and handling of exceptions. Its cost preference ends with that dispatch.
-Choose `facts` for cited findings and `reason` for research synthesis, planning,
-trade-offs or challenging assumptions. Curator owns only selected durable paths.
+Choose `facts` for bounded objective lookups. For complex discovery, keep `facts`
+and explicitly select Sol/high on spawn. A role-only Investigator or nested
+Scanner retains `gpt-6.2-sol/high`. Choose `reason` for research synthesis,
+planning, trade-offs or challenging assumptions. Curator owns only selected durable paths.
 
 For routine computer use, give `operate` the whole independent workflow, such as
 reading an app screen or following a known page flow. Name the goal, target tab
@@ -358,9 +364,13 @@ result, exceptions and relevant screenshot or source location. Retain steps
 requiring Controller interaction or a signed-in session the child cannot access.
 A dispatch grants no extra permissions.
 
-Use `implement` to write and run a specified automation script. For a
-read-only check of existing evidence use `verify`. Use `review` for an independent technical
-challenge of a converged candidate. Neither needs to repeat a sound local check.
+Use `implement` to write and run a specified automation script. Use `verify` for
+a prescribed, objective read-only check of existing evidence. Supply the inputs
+and pass criteria. For complex verification across sources, keep `verify` and
+pass `{"model":"gpt-6.2-sol","reasoning_effort":"high"}` on the fresh spawn.
+Legacy `role=verifier` without work still defaults to `gpt-6.2-sol/high`.
+For independent technical judgment about a candidate or the adequacy of its
+evidence, choose `review`. Neither needs to repeat a sound local check.
 Give a second reviewer a distinct risk to investigate unless independent blind
 judgments serve the goal.
 
@@ -457,7 +467,17 @@ capability, creative restrictions, the design minimum and the user's acceptance
 criteria first. Where the user allows cost-based selection, choose the lowest expected total cost from here
 to the same quality of delivery.
 
-Compare eligible efforts too. When task limits allow, Astra at medium may
+Choose effort for each assignment. Keep explicit user choices. Avoid carrying
+`xhigh` across assignments or phases. Reserve it for a specific unresolved risk
+where extra reasoning is likely to change the result. Send the smallest relevant
+inputs, including counterevidence and source pointers for follow-up.
+
+For bounded routine `reason` or `review`, authorized Astra at medium is an option
+when it preserves quality. Keep at least high for security, concurrency or
+ambiguous root causes. For bounded `curate`, consider Sol at medium
+on the same terms. Select these overrides on the native spawn only.
+
+When task limits allow, Astra at medium may
 match the quality of Sol at max in fewer tokens or rounds. Exclude `ideate`, `creative`,
 `critique` and `design` from any comparison below their requirements. Low
 effort says nothing about the volume of uncached input.

@@ -235,8 +235,8 @@ def routing_refresh(mode: str, constraint: str | None) -> str:
     if mode not in ("delegated", "adaptive", "controller-direct", "single-agent"):
         return ""
     lines = [
-        "Owning Controller only. Installed routing replaces stale Thaliris defaults in summaries or AGENTS.md "
-        "for new, unreserved work only. No re-bootstrap. "
+        "Installed routing replaces stale Thaliris defaults for new, unreserved work only. "
+        "No re-bootstrap. "
         f"Keep task ID, execution_mode={mode}, scope, constraints, human choices, project design, "
         "progress, active owners, selections and reservations."
     ]
@@ -257,21 +257,25 @@ def routing_refresh(mode: str, constraint: str | None) -> str:
             groups.setdefault(route, []).append(f"{work}={role}")
             if work in dispatch.GUARDED_WORK and work != "design":
                 taste.append(work)
-        lines.append("next_dispatch.work defaults (work=role). " + ". ".join(
+        lines.append("next_dispatch.work. " + ". ".join(
             f"{route} " + ", ".join(keys) for route, keys in groups.items()) + ".")
-        if mode in ("delegated", "adaptive"):
-            lines.append("Use screen for fixed-rule read-only batches and operate for routine computer use.")
+        lines.append("screen fixed-rule read-only batches." + (
+            " operate routine computer use." if mode in ("delegated", "adaptive") else ""))
         if constraint:
-            lines.append("Frozen profiles apply. No incompatible dispatch or creative fallback.")
+            lines.append("verify for prescribed checks. Frozen profiles apply. No incompatible dispatch or creative fallback.")
         elif taste:
             lines.append(
+                "facts bounded lookups, verify prescribed checks. Sol/high if complex. review technical judgment. "
+                "Routine reason/review may use Astra/medium at equal quality. "
+                "Reassess effort. Reserve xhigh for specific unresolved risks.")
+            lines.append(
                 "Astra needs standing user preference or explicit approval. "
-                f"Creative work or taste only via {'/'.join(taste)} (exactly {roles.TASTE_MODEL} high+) "
+                f"Creativity/taste only via {'/'.join(taste)} (exactly {roles.TASTE_MODEL} high+) "
                 "or available user-authorized external Gemini. Others may measure only.")
     sections = "controller-instructions --section route"
     if "creative-workflow" in controller_instructions.SECTIONS:
         sections += " or --section creative-workflow"
-    lines.append(f"For stale or missing guidance read pinned {sections}.")
+    lines.append(f"Pinned {sections}.")
     return "\n".join(lines)
 
 

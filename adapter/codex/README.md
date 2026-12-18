@@ -221,17 +221,26 @@ resolved role and exact dispatch.
 | `next_dispatch.work` | Required role | Default model / effort |
 | --- | --- | --- |
 | `screen` | investigator | gpt-6-luna / high, one dispatch |
-| `facts` | investigator | gpt-6.2-sol / high |
+| `facts` | investigator | gpt-6.2-sol / medium, one dispatch |
 | `reason` | reasoning-specialist | gpt-6.3-astra / high |
 | `operate` | implementer | gpt-6.1-terra / medium, one dispatch |
 | `implement` | implementer | gpt-6.2-sol / high |
 | `design` | focused-implementer | gpt-6.3-astra / high or above |
 | `ideate` | reviewer | exactly gpt-6.3-astra, effort high or above |
 | `creative` | focused-implementer | exactly gpt-6.3-astra, effort high or above |
-| `verify` | verifier | gpt-6.2-sol / high |
+| `verify` | verifier | gpt-6.1-terra / medium, one dispatch |
 | `review` | reviewer | gpt-6.3-astra / high |
 | `critique` | reviewer | exactly gpt-6.3-astra, effort high or above |
 | `curate` | curator | gpt-6.2-sol / high |
+
+Use `facts` for bounded, cited lookups and `verify` for prescribed objective
+checks. For complex discovery or verification, pass
+`{"model":"gpt-6.2-sol","reasoning_effort":"high"}` on the fresh spawn.
+Role-only Investigator and Verifier dispatches and nested Scanners retain
+Sol/high. Use `review` for independent technical judgment. Authorized Astra/medium
+is optional for routine, bounded `reason` or `review` at equal quality. Keep high
+or above for security, concurrency or ambiguous root causes. Reassess effort
+on each dispatch and reserve xhigh for specific unresolved risks.
 
 `operate` gives the ordinary `thaliris-implementer` one routine computer workflow.
 Specify the goal, target, permitted side effects and stopping point. Assign one

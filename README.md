@@ -115,17 +115,19 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | `next_dispatch.work` | 绑定角色 | 交付物与边界 | 默认模型 / effort |
 | --- | --- | --- | --- |
 | `screen` | Investigator | 仅对只读输入按明确规则做窄范围批筛；一次派发只处理所选批次 | gpt-6-luna / high |
-| `facts` | Investigator | 在选定范围收集并引用事实、矛盾和未知项 | gpt-6.2-sol / high |
+| `facts` | Investigator | 在明确范围内只读查证事实，引用来源并报告矛盾和未知项 | gpt-6.2-sol / medium |
 | `reason` | Reasoning Specialist | 综合证据、独立质疑方向并策划方案 | gpt-6.3-astra / high |
 | `operate` | Implementer | 在指定窗口或标签页读屏、执行既定流程，遵守约定的操作边界 | gpt-6.1-terra / medium |
 | `implement` | Implementer | 按已确定的方向实现，修复普通本地缺陷并验证 | gpt-6.2-sol / high |
 | `design` | Focused Implementer | 解决不涉及创意或审美取舍的耦合工程问题 | gpt-6.3-astra / high 或更高 |
 | `ideate` | Reviewer | 只读提出不同方向、关键体验及其风险 | 仅 gpt-6.3-astra，effort 至少 high |
 | `creative` | Focused Implementer | 制作和迭代需要创意或审美判断的作品 | 仅 gpt-6.3-astra，effort 至少 high |
-| `verify` | Verifier（Codex 兼容角色） | 对已知验收标准和证据做独立只读检查 | gpt-6.2-sol / high |
+| `verify` | Verifier（Codex 兼容角色） | 按给定的客观标准只读核对已有证据 | gpt-6.1-terra / medium |
 | `review` | Reviewer | 独立只读挑战已收敛候选的技术实现 | gpt-6.3-astra / high |
 | `critique` | Reviewer | 只读评审实际作品的创意与审美质量，比较、选稿或评分 | 仅 gpt-6.3-astra，effort 至少 high |
 | `curate` | Curator | 依据控制层选定的材料整理指定持久知识与 INDEX | gpt-6.2-sol / high |
+
+复杂查证或核对可在派发时显式选 Sol/high。只按角色派发的 Investigator、Verifier 和嵌套 Scanner 仍默认用 Sol/high。需要独立技术判断时用 `review`。在用户授权且质量相同的前提下，范围明确的常规 `reason` 和 `review` 可选 Astra/medium。安全、并发或根因不明的问题至少用 high。每次按剩余风险重选强度，只有具体难点仍未解决时才考虑 xhigh。
 
 **构思、制作和审美评审**分别使用 `ideate`、`creative`、`critique`，原生模型须精确匹配 `gpt-6.3-astra`，effort 至少 `high`。外部方案仅限用户允许且实际可用的 Gemini，仍受任务和数据权限约束。其他模型可以读屏、测量溢出或核对时长，不能替作品作审美判断。Hook 检查声明的工作类型和配置，Controller 对工作分类负责。
 

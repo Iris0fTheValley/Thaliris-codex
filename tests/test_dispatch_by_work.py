@@ -43,6 +43,8 @@ def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, wo
     root, task_id = evidence_task
     result = register(root, {"work": work}, requirements=[{"id": "R1", "workchain_ref": "opaque"}])
     special = {"screen": ("gpt-6-luna", "high"), "operate": ("gpt-6.1-terra", "medium"),
+               "verify": ("gpt-6.1-terra", "medium"),
+               "facts": ("gpt-6.2-sol", "medium"),
                **{key: ("gpt-6.3-astra", "high") for key, _ in TASTE_CASES}}
     expected = special.get(work, roles.ROLE_MODEL_ROUTING_DEFAULTS[role])
     assert result["next_dispatch"] == {"work": work, "role": role, "expected_agent_type": "thaliris-" + role,
@@ -53,6 +55,8 @@ def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, wo
     assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
     if work == "operate":
         assert "routine computer workflow" in hint["boundary"] and "allowed side effects" in hint["boundary"]
+    if work == "verify":
+        assert "prescribed objective checks" in hint["boundary"] and "Read only" in hint["boundary"]
     request = _opaque_request(role, message="operate screen design implement creative critique")
     route = updated(root, request)
     assert (route["model"], route["reasoning_effort"]) == expected
@@ -251,6 +255,24 @@ def test_operate_preserves_explicit_overrides(evidence_task, overrides, expected
         "model": expected[0], "reasoning_effort": expected[1]}
 
 
+@pytest.mark.parametrize("work,role", [("verify", "verifier"), ("facts", "investigator")])
+@pytest.mark.parametrize("escalate", [False, True])
+def test_role_only_and_escalated_checks_use_sol_high(evidence_task, work, role, escalate):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    selection = {"work": work} if escalate else {"role": role}
+    overrides = {"model": "gpt-6.2-sol", "reasoning_effort": "high"} if escalate else {}
+    hint = register(root, selection)["dispatch_hint"]
+    assert hint["source"] == (f"{work}-default" if escalate else "role-default")
+    route = updated(root, _opaque_request(role, message=f"work={work}", **overrides))
+    assert (route["model"], route["reasoning_effort"]) == ("gpt-6.2-sol", "high")
+    pending = ledger(root, task_id)["pending_authorized_spawn"]
+    if escalate:
+        assert pending["work"] == work and pending["expected_route"] == overrides
+    else:
+        assert "work" not in pending and "expected_route" not in pending
+
+
 @pytest.mark.parametrize("mode,denial", [
     ("controller-direct", "THALIRIS_CONTROLLER_DIRECT_TASK"), ("single-agent", "THALIRIS_SINGLE_AGENT_TASK"),
 ])
@@ -267,13 +289,14 @@ def test_operate_cannot_bypass_admitted_mode(evidence_task, mode, denial):
     assert denial in lifecycle.handle_hook(root, "PreToolUse", _opaque_request())
 
 
-def test_operate_obeys_frozen_binding(constrained):
+@pytest.mark.parametrize("work,role", [("operate", "implementer"), ("verify", "verifier")])
+def test_terra_defaults_obey_frozen_binding(constrained, work, role):
     root, _ = constrained
     _register_requirement(root)
-    hint = register(root, {"work": "operate"}, session="root")["dispatch_hint"]
+    hint = register(root, {"work": work}, session="root")["dispatch_hint"]
     assert (hint["source"], hint["model"], hint["reasoning_effort"]) == ("luna-only", "gpt-6-luna", "xhigh")
-    assert "EXECUTION_CONSTRAINT" in lifecycle.handle_hook(root, "PreToolUse", spawn("implementer", model="gpt-6.1-terra"))
-    assert lifecycle.handle_hook(root, "PreToolUse", spawn("implementer")) == ""
+    assert "EXECUTION_CONSTRAINT" in lifecycle.handle_hook(root, "PreToolUse", spawn(role, model="gpt-6.1-terra"))
+    assert lifecycle.handle_hook(root, "PreToolUse", spawn(role)) == ""
     assert ledger(root, core._load_state(root)["task_id"])["pending_authorized_spawn"]["expected_route"] == {
         "model": "gpt-6-luna", "reasoning_effort": "xhigh"}
 
@@ -299,17 +322,18 @@ def test_operate_survives_compaction_but_never_carries_over_to_same_profile(evid
     assert (route["model"], route["reasoning_effort"]) == ("gpt-6.2-sol", "high")
 
 
-def test_nested_scanner_and_wrong_top_level_target_never_take_screen(evidence_task):
+@pytest.mark.parametrize("work", ["screen", "facts"])
+def test_nested_scanner_and_wrong_top_level_target_never_take_work(evidence_task, work):
     root, task_id = evidence_task
     _register_requirement(root)
     parent, _ = _spawn(root, "implementer", "parent")
-    register(root, {"work": "screen"})
+    register(root, {"work": work})
     assert "DISPATCH_CONFLICT" in lifecycle.handle_hook(root, "PreToolUse", _opaque_request("implementer"))
     nested = {**_opaque_request("investigator"), **parent}
     route = updated(root, nested)
     assert (route["model"], route["reasoning_effort"]) == roles.ROLE_MODEL_ROUTING_DEFAULTS["investigator"]
     state = ledger(root, task_id)
-    assert state["next_evidence_dispatch"]["work"] == "screen"
+    assert state["next_evidence_dispatch"]["work"] == work
     assert "work" not in state["pending_authorized_spawn"]
 
 
