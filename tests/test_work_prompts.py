@@ -116,7 +116,8 @@ def test_no_role_or_message_inference_and_no_child_planting(evidence_task, confi
     assert "[private/" not in lifecycle.handle_hook(root, "PreToolUse", request)
     correlate(root, request)
     child = _identity("implementer", "recipient")
-    assert not lifecycle.handle_hook(root, "SubagentStart", child)
+    raw = lifecycle.handle_hook(root, "SubagentStart", child)
+    assert "requirement_refs" in raw and "[private/" not in raw
     assert not lifecycle.handle_hook(root, "PreToolUse", read(child))
     assert "CONTROL_STATE" in lifecycle.handle_hook(root, "PreToolUse", {
         **child, "tool_name": "Bash", "tool_input": {"command": f"Set-Content '{config}' forged"}})

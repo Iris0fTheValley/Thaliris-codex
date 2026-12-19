@@ -20,7 +20,7 @@ import time
 import uuid
 from typing import Any
 
-from thaliris import core, fulfillment, recovery
+from thaliris import core, errors, fulfillment, recovery
 
 from . import roles, runtime_identity, host_preflight, task_authority, diagnostics, write_detection, foreign_session
 from . import dispatch, recovery_context, work_prompts
@@ -2171,9 +2171,16 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
         ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
         if state.get("status") == "ACTIVE":
             if anchor is not None and (
-                    _open_native_dependencies(ledger) if compact else
+                    (_open_native_dependencies(ledger) or _exceptional_handoffs(ledger)) if compact else
                     _dependencies_missing_from_list(ledger, payload) and _reentry_allowed(root, payload, session_hash)):
                 dependency_hint = dependency_recovery_hint(task_id)
+            if anchor is not None and (compact or ledger.get("dispatch_retries")):
+                if not compact and not _reentry_allowed(root, payload, session_hash):
+                    return ""
+                packages = dispatch.recovery(ledger, compact=True)
+                if not compact:
+                    packages.pop("next_dispatch", None)
+                packet.update(packages)
             pending_stop = max((child["stop_observed"] for child in ledger["children"]
                 if isinstance(child, dict) and child.get("depth") == 1 and child.get("managed") is True
                 and type(child.get("stop_observed")) is int and child.get("management_disposition") != _DISPOSED
@@ -2217,7 +2224,7 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
                                               pending_stop=pending_stop)
     refresh = packet.pop("refresh_revision", False)
     revision_only = packet.pop("revision_changed", False)
-    actionable = (packet.get("native_completion") or unassociated
+    actionable = (packet.get("native_completion") or packet.get("dispatch_retries") or unassociated
                   or packet.get("unassociated_handoffs_status") == "UNKNOWN" or packet.get("inbox_pending")
                   or packet["unincorporated_total"] or packet["unresolved_judgments_total"]
                   # Keep changed claims and check results eligible even when a
@@ -2948,7 +2955,7 @@ def status_notices(root: Path, task_id: str, *, active: bool) -> dict[str, str]:
         if not path.is_file():
             return notices
         state = _load_lifecycle(path, task_id)
-        if active and _open_native_dependencies(state):
+        if active and (_open_native_dependencies(state) or _exceptional_handoffs(state)):
             notices["Native dependencies"] = dependency_recovery_hint(task_id)
         deviations = state.get("protocol_deviations")
         if not isinstance(deviations, list):
@@ -2989,7 +2996,10 @@ _RESERVATION_FIELDS = frozenset({
     "task_revision", "producer", "payload_hash", "created_at_ns", "parent_agent_id_hash", "parent_role",
     "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash"})
 _RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly",
-    "role_resolution", "work", "expected_route", "preselected", "fulfillment"})
+    "role_resolution", "work", "expected_route", "preselected", "fulfillment", "package_id"})
+_BOUND_DISPATCH_FIELDS = (
+    "parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id",
+    "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work", "package_id")
 _RESERVATION_IDENTITY_FIELDS = frozenset({"native_agent_id_hash", "native_identity_source"})
 # A persisted role or native profile that is unknown to this code even after
 # the rename tables. The record stays visible and disposable; it can never
@@ -3024,9 +3034,6 @@ def _resolve_persisted_identities(value: dict[str, Any]) -> None:
                     record["parent_role"] = parent
                 else:
                     record["role_resolution"] = _ROLE_UNRESOLVED
-    selection = value.get("next_evidence_dispatch")
-    if isinstance(selection, dict):
-        _resolve_persisted_role(selection, "role", "expected_agent_type")
     for child in value.get("children", []):
         if not isinstance(child, dict):
             continue
@@ -3051,6 +3058,7 @@ def _valid_pending_reservation(pending: object) -> bool:
         recovery_context.request_ref(pending["fulfillment"])
     return not (
         ("role_resolution" in pending and not unresolved)
+        or ("package_id" in pending and (not dispatch.valid_package_id(pending["package_id"]) or pending.get("depth") != 1))
         or ("preselected" in pending and (pending["preselected"] is not True or pending.get("depth") != 1))
         or not unresolved and pending.get("role") not in set(_native_agent_roles().values())
         or not unresolved and pending.get("expected_agent_type") not in _native_agent_roles()
@@ -3098,21 +3106,30 @@ def _load_lifecycle(path: Path, task_id: str, *, verify_authority: bool = True) 
     owner = value.get("owner_session_id_hash")
     if owner is not None and (not isinstance(owner, str) or re.fullmatch(r"[0-9a-f]{64}", owner) is None):
         raise ValueError("invalid lifecycle Controller owner")
-    selection = value.get("next_evidence_dispatch")
-    if selection is not None and (
-            not isinstance(selection, dict)
-            or not dispatch.valid_work(selection, unresolved=selection.get("role_resolution") == _ROLE_UNRESOLVED)
-            or set(selection) - {"work", "role", "expected_agent_type", "candidate", "requirement_refs",
-                                  "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment", "retry_workstream"}
-            or (selection.get("retry_workstream") is not None and not _bounded_name(selection["retry_workstream"]))
-            or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
-            or (_native_agent_roles().get(selection.get("expected_agent_type")) != selection.get("role")
-                if selection.get("role_resolution") != _ROLE_UNRESOLVED
-                else not (_bounded_name(selection.get("role")) and _bounded_name(selection.get("expected_agent_type"))))
-            or selection.get("owner_session_id_hash") != owner):
-        raise ValueError("invalid lifecycle evidence selection")
-    if selection is not None and "fulfillment" in selection:
-        recovery_context.request_ref(selection["fulfillment"])
+    dispatch.upgrade_selection(value)
+    retries = value.get("dispatch_retries", {})
+    if not isinstance(retries, dict) or not all(dispatch.valid_retry_name(name) for name in retries):
+        raise ValueError("invalid lifecycle dispatch retries")
+    for name, selection in [(None, value.get("next_evidence_dispatch")), *retries.items()]:
+        if selection is None and name is None:
+            continue
+        if not isinstance(selection, dict) or (name is not None) != ("retry_workstream" in selection):
+            raise ValueError("invalid lifecycle evidence selection")
+        _resolve_persisted_role(selection, "role", "expected_agent_type")
+        if (
+                not dispatch.valid_package_id(selection.get("package_id"))
+                or not dispatch.valid_work(selection, unresolved=selection.get("role_resolution") == _ROLE_UNRESOLVED)
+                or set(selection) - {"work", "role", "expected_agent_type", "candidate", "requirement_refs",
+                                      "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment", "retry_workstream", "package_id"}
+                or (selection.get("retry_workstream") is not None and not _bounded_name(selection["retry_workstream"]))
+                or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
+                or (_native_agent_roles().get(selection.get("expected_agent_type")) != selection.get("role")
+                    if selection.get("role_resolution") != _ROLE_UNRESOLVED
+                    else not (_bounded_name(selection.get("role")) and _bounded_name(selection.get("expected_agent_type"))))
+                or selection.get("owner_session_id_hash") != owner):
+            raise ValueError("invalid lifecycle evidence selection")
+        if "fulfillment" in selection:
+            recovery_context.request_ref(selection["fulfillment"])
     pending = value.get("pending_authorized_spawn")
     if pending is not None and not _valid_pending_reservation(pending):
         raise ValueError("invalid lifecycle authorized spawns")
@@ -3691,7 +3708,6 @@ def _release_dispatch_selection(root: Path, ledger: dict, pending: dict) -> dict
     if (not (pending.get("preselected") or pending.get("work"))
             or pending.get("role_resolution") or pending.get("depth") != 1
             or not owner or pending["session_id_hash"] != owner
-            or ledger.get("next_evidence_dispatch") is not None
             or any(child.get("handoff_id") == pending["handoff_id"] and child.get("handoff_bound")
                    for child in ledger["children"] if isinstance(child, dict))):
         return
@@ -3702,11 +3718,16 @@ def _release_dispatch_selection(root: Path, ledger: dict, pending: dict) -> dict
                     if item["id"] == pending["handoff_id"]), None)
     if handoff is None:
         return
-    ledger["next_evidence_dispatch"] = {
+    if not re.fullmatch(r"handoff-[0-9a-f]{32}", pending["handoff_id"]):
+        return
+    name = dispatch.retry_name(pending["handoff_id"])
+    selection = {
+        "package_id": pending.get("package_id") or pending["handoff_id"][-24:],
         **{key: pending[key] for key in ("role", "expected_agent_type", "work", "fulfillment") if key in pending},
         **{key: handoff[key] for key in ("candidate", "requirement_refs", "durable_paths") if key in handoff},
         "owner_session_id_hash": owner, "retry_workstream": pending.get("workstream_id")}
-    return ledger["next_evidence_dispatch"]
+    ledger.setdefault("dispatch_retries", {})[name] = selection
+    return dispatch.receipt(selection, name)
 
 
 def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
@@ -3715,7 +3736,7 @@ def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
     remaining = []
     metadata = ("role", "session_id_hash", "task_revision", "producer", "payload_hash",
                 "depth", "root_handoff_id", "parent_agent_id_hash", "parent_role",
-                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work")
+                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work", "package_id")
     for reservation in pending:
         matches = [child for child in state["children"] if isinstance(child, dict)
                    and child.get("handoff_id") == reservation["handoff_id"]]
@@ -3920,17 +3941,32 @@ def _reserve_managed_spawn(
             _reconcile_consumed_reservations(state)
             selection = state.get("next_evidence_dispatch") if not nested else None
             workstream_id = _dispatch_workstream_id(payload)
-            # Independent roles and parallel streams do not spend a retry.
-            # Native messages may be opaque and change on every attempt.
-            if selection is not None and "retry_workstream" in selection and (
-                    selection["role"] != role
-                    or selection["retry_workstream"] != (workstream_id if parallel_policy is not None else None)):
-                selection = None
+            # A retry explicitly selects one released attempt. A normal name
+            # can only use the fresh slot, even with identical role and stream.
+            name = tool_input.get("task_name")
+            retries = state.get("dispatch_retries", {})
+            stream_id = workstream_id if parallel_policy is not None else None
+            retry = isinstance(name, str) and name.startswith(dispatch.RETRY_PREFIX)
+            if retry:
+                selection = retries.get(name)
+                if nested or not selection or selection["retry_workstream"] != stream_id:
+                    return _permission_deny(
+                        "THALIRIS_DISPATCH_RETRY_CONFLICT: stale retry name or wrong workstream. "
+                        "Use the owning Controller's task-recovery for the current task_name and workstream.")
+            elif not nested and selection is None and not (isinstance(name, str) and name.strip()) and any(
+                    item["role"] == role and item["retry_workstream"] == stream_id for item in retries.values()):
+                return _permission_deny(
+                    "THALIRIS_DISPATCH_NAME_REQUIRED: an unmarked spawn cannot select a retry. "
+                    "Use task-recovery's retry task_name, or a fresh name or next_dispatch for new work.")
             if selection is not None and (
                     selection["owner_session_id_hash"] != session_id_hash
                     or active_controller_owner(root, task_id) != session_id_hash
                     or selection["role"] != role
                     or selection["expected_agent_type"] != expected_agent_type):
+                if retry:
+                    return _permission_deny(
+                        "THALIRIS_EVIDENCE_DISPATCH_CONFLICT: retry requires its owning Controller and exact profile. "
+                        "See task-recovery. To withdraw just this retry, include task_name in cancel_next_dispatch.")
                 return _permission_deny(
                     "THALIRIS_EVIDENCE_DISPATCH_CONFLICT: selected dispatch requires its exact owning Controller, role and native profile"
                     f" (selected: {selection['expected_agent_type']}). It stays unconsumed. Spawn that profile, or the owning"
@@ -4070,7 +4106,11 @@ def _reserve_managed_spawn(
                 "spawn_turn_id_hash": _turn_id_hash(payload),
             }
             if selection is not None:
-                del state["next_evidence_dispatch"]
+                if retry:
+                    del retries[name]
+                else:
+                    del state["next_evidence_dispatch"]
+                new_pending["package_id"] = selection["package_id"]
                 new_pending["preselected"] = True
                 if named is not None:
                     new_pending["fulfillment"] = {"request_id": named[0], "case_id": named[1]}
@@ -4246,6 +4286,15 @@ def _open_native_dependencies(ledger: dict[str, Any]) -> list[tuple[str, dict[st
     return bound + [("pending", row) for row in _pending_reservations(ledger)]
 
 
+def _exceptional_handoffs(ledger: dict[str, Any]) -> list[dict[str, Any]]:
+    """Select ended bound handoffs with adverse or conflicting native evidence."""
+    return [row for row in ledger.get("children", [])
+            if isinstance(row, dict) and row.get("managed") is True and row.get("handoff_bound") is True
+            and isinstance(row.get("handoff_id"), str) and row.get("management_disposition") != _DISPOSED
+            and _native_execution_terminal(row)
+            and (row.get("native_status_conflict") or row["native_terminal_status"] != "completed")]
+
+
 def _dependencies_missing_from_list(ledger: dict[str, Any], payload: dict[str, Any]) -> bool:
     """A full list can prompt a review. It cannot establish termination or change ownership."""
     tool = payload.get("tool_name") or payload.get("tool")
@@ -4261,16 +4310,15 @@ def _dependencies_missing_from_list(ledger: dict[str, Any], payload: dict[str, A
 
 def dependency_recovery_hint(task_id: str) -> str:
     return (f"Owning Controller: use the pinned runner with --task-id {task_id} task-recovery "
-            "for unresolved children, reservations and conditional disposal commands. Absence proves no termination.")
+            "for unresolved dependencies, exceptional handoffs and conditional disposal commands. Absence proves no termination.")
 
 
-def dependency_recovery(root: Path, state: dict[str, Any]) -> dict[str, Any] | None:
+def dependency_recovery(root: Path, state: dict[str, Any], ledger: dict) -> dict[str, Any] | None:
     """Called under the task lock after task-recovery verifies authority and owner."""
     from . import controller_instructions
 
     task_id = state["task_id"]
     path = _lifecycle_path(root, task_id)
-    ledger = _load_lifecycle(path, task_id)
     outstanding = _open_native_dependencies(ledger)
     if not outstanding:
         return None
@@ -4284,6 +4332,7 @@ def dependency_recovery(root: Path, state: dict[str, Any]) -> dict[str, Any] | N
         identifier = row.get("handoff_id")
         registered = handoffs.get(identifier, {})
         item = {"binding": binding, "handoff_id": identifier, "role": row.get("role"),
+                **{key: row[key] for key in ("package_id", "work", "workstream_id") if row.get(key)},
                 "parent_handoff_id": row.get("root_handoff_id") if row.get("depth") == 2 else None,
                 "task_name_hash": row.get("task_name_hash"),
                 "agent_id_hash": row.get("agent_id_hash") or row.get("native_agent_id_hash"),
@@ -4441,7 +4490,7 @@ def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: i
         task_authority.checkpoint(root)
     unfenced = [entry["agent_fence_reason"] for entry in fencing if not entry["agent_fenced"]]
     return {"ok": True, "task_id": task_id, "revision": state["revision"], "handoff_id": handoff_id,
-        **({"retry_available": {key: retry[key] for key in ("work", "role", "candidate") if key in retry}} if retry else {}),
+        **({"retry_available": retry} if retry else {}),
         **({"conflict_id": conflict_id} if conflict_id is not None else {}),
         "disposed_collision_ids": [_conflict_id("collision", index, item) for index, item in selected_collisions],
         # Fencing is per disposed record: a disposal is not a fence when the
@@ -4571,7 +4620,7 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
                 "native_terminal_status": None,
                 "task_name_hash": pending.get("task_name_hash") if bound else None,
                 "native_identity_source": pending.get("native_identity_source") if bound else None,
-                **{key: pending.get(key) if bound else None for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")},
+                **{key: pending.get(key) if bound else None for key in _BOUND_DISPATCH_FIELDS},
             }
             if constrained_model_status is not None:
                 # SubagentStart is a Host observation. A failed check leaves
@@ -4589,7 +4638,7 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
                 "producer": pending["producer"], "payload_hash": pending["payload_hash"],
                 "handoff_created_at_ns": pending["created_at_ns"], "task_name_hash": pending.get("task_name_hash"),
                 "native_identity_source": pending.get("native_identity_source"),
-                **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")}})
+                **{key: pending.get(key) for key in _BOUND_DISPATCH_FIELDS}})
             _remove_pending_reservation(state, pending.get("handoff_id"))
         elif (prior.get("managed") is True and prior.get("handoff_bound") is True
                 and prior.get("management_disposition") != "ABANDONED_DEPENDENCY"
@@ -5070,10 +5119,10 @@ def _corroborate_dispatch_identity(root: Path, task_id: str, state: dict[str, An
             "producer": pending["producer"], "payload_hash": pending["payload_hash"],
             "handoff_created_at_ns": pending["created_at_ns"], "task_name_hash": pending.get("task_name_hash"),
             "native_identity_source": source,
-            **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")}})
+            **{key: pending.get(key) for key in _BOUND_DISPATCH_FIELDS}})
         # Start preceded this exact native identity. Only a later child event
         # can deliver guidance. Never return it to this parent callback.
-        if pending.get("work") and work_prompts.available():
+        if pending.get("depth") == 1:
             prior["work_prompt_pending"] = True
         _remove_pending_reservation(state, pending.get("handoff_id"))
 
@@ -5263,20 +5312,38 @@ def _terminal_result_entries(results: list[tuple[dict[str, Any], object, bool]])
 
 
 def _subagent_start_output(root: Path, payload: dict[str, Any]) -> str:
-    if _record_subagent_start(root, payload) and work_prompts.available():
+    if _record_subagent_start(root, payload):
         return _child_work_output(root, "SubagentStart", payload)
     return ""
 
 
+def _child_evidence_context(task: dict[str, Any], child: dict[str, Any]) -> str:
+    """Expose only the selected identifiers, never task text or another handoff."""
+    try:
+        handoff = core._handoff(task, child["handoff_id"], rehydrate=False)
+    except core.ThalirisError as exc:
+        if exc.code != errors.HANDOFF_NOT_FOUND:
+            raise
+        return ""
+    if handoff["parent_handoff_id"] is not None:
+        return ""
+    selected = {"handoff_id": handoff["id"], "candidate": handoff["candidate"],
+                "requirement_refs": handoff["requirement_refs"]}
+    if dispatch.valid_package_id(child.get("package_id")):
+        selected["package_id"] = child["package_id"]
+    return ("Bound handoff. Use only these requirement_refs for typed claims.\n"
+            + json.dumps(selected, ensure_ascii=False, separators=(",", ":")))
+
+
 def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: str = "") -> str:
-    """Add optional preferences only to an exact child. Never change tool policy."""
+    """Deliver selected evidence and optional preferences without changing tool policy."""
     try:
         response = json.loads(output) if output else {"hookSpecificOutput": {"hookEventName": event}}
         specific = response["hookSpecificOutput"]
         if payload.get("fenced") or specific.get("permissionDecision") == "deny":
             return output
         with task_authority._lock(root):
-            task_id = _active_task_id(root)
+            task_id = core.selected_task(root)
             if task_id is None or _session_fenced(root, _session_id_hash(payload)) or _abandoned_child_fenced(root, payload):
                 return output
             authority = task_authority.check(root)
@@ -5287,17 +5354,17 @@ def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: 
             state = _load_lifecycle(path, task_id, verify_authority=False)
             child = _bound_child_record(state, payload)
             if (child is None or child.get("depth") != 1 or child.get("stop_observed") is not None
-                    or not child.get("work") or dispatch.WORK_ROLES.get(child["work"]) != child["role"]
+                    or (child.get("work") and dispatch.WORK_ROLES.get(child["work"]) != child["role"])
                     or _undisposed_identity_conflicts(state)):
                 return output
-            pending = child.pop("work_prompt_pending", False)
-            if pending:
-                _write_capture(path, state)
-            elif event in {"PreToolUse", "PostToolUse"}:
+            if event in {"PreToolUse", "PostToolUse"} and not child.get("work_prompt_pending"):
                 return output
-            context = work_prompts.context(root, child["work"])
-            if context:
-                specific["additionalContext"] = "\n".join(filter(None, (specific.get("additionalContext"), context)))
+            evidence = _child_evidence_context(core._load_state(root, active=True), child)
+            preference = work_prompts.context(root, child["work"]) if child.get("work") and work_prompts.available() else ""
+            if child.pop("work_prompt_pending", False):
+                _write_capture(path, state)
+            if evidence or preference:
+                specific["additionalContext"] = "\n".join(filter(None, (specific.get("additionalContext"), evidence, preference)))
                 return json.dumps(response, ensure_ascii=False, separators=(",", ":"))
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, core.ThalirisError):
         pass

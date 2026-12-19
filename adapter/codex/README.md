@@ -290,7 +290,8 @@ before Native execution, including opaque Host messages. A wrong profile, role, 
 or conflicting readable marker leaves a fresh selection untouched. Nested children
 inherit their parent's provenance and cannot consume a top-level selection.
 Binding consumes the selection. If an unbound attempt fails or is disposed, the
-same Controller can retry with a new name and the same profile and workstream.
+same Controller can copy the released `task_name` and reuse the profile and
+workstream. Ordinary names leave all retries available.
 See [retry and replacement](../../docs/thaliris-runtime-recovery.md#retrying-a-failed-dispatch).
 Only the owning Controller withdraws an unconsumed selection, with
 `"cancel_next_dispatch":{"reason":"..."}` alone or with a replacement `next_dispatch`.

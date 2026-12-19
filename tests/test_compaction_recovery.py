@@ -90,7 +90,7 @@ def test_compaction_preserves_admitted_mode_and_work_ownership(evidence_task, mo
         assert "same-scope updates to the active handoff" in screen
         assert "necessary user interaction and targeted acceptance checks" in screen
         assert "Wait for needed unfinished children when no independent work remains" in screen
-        assert "Reselect `next_dispatch.work` by open decisions and total cost at equal quality" in screen
+        assert "For new work only, select `next_dispatch.work` by open decisions and total cost at equal quality" in screen
 
 
 def test_missing_mode_on_recovery_does_not_reapply_new_task_default(evidence_task):
@@ -125,7 +125,7 @@ def test_three_compactions_keep_nine_satisfied_entries_ahead_of_active_goal(evid
         fulfilled, goal = context.split("ACTIVE goal", 1)
         assert fulfilled.startswith("Fulfilled one-time requests")
         assert all(f"{item['case_id']} (1) {item['label']}" in fulfilled for item in entries), event
-        assert "Reselect `next_dispatch.work` by open decisions and total cost at equal quality" in goal
+        assert "For new work only, select `next_dispatch.work` by open decisions and total cost at equal quality" in goal
         assert "same-scope updates to the active handoff" in goal
         assert "explicit approval" in goal and "critique=reviewer" in goal
         assert "After a complete bootstrap read, fetch only missing guidance" in goal

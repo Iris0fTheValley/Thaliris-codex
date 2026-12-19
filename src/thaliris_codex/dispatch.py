@@ -1,7 +1,10 @@
 """Translate a Controller's explicit deliverable into one native dispatch."""
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
+import re
 
 from . import roles
 
@@ -46,6 +49,63 @@ _WORK_BOUNDARIES = {
     "review": "Review technical correctness only. Leave aesthetic judgment to critique. Read only.",
     "critique": "Independently assess creative or aesthetic quality. Read only.",
 }
+
+
+# The native tool exposes task_name even when its message is opaque. Never
+# store a user-chosen name or use this routing key as native identity proof.
+RETRY_PREFIX = "th_retry_"
+
+
+def retry_name(identity: str) -> str:
+    # The handoff already carries a fresh random-looking digest. Keep the
+    # generated name short for the native tool and rotate it on every failure.
+    return RETRY_PREFIX + identity[-22:]
+
+
+def valid_retry_name(name: object) -> bool:
+    return isinstance(name, str) and bool(re.fullmatch(RETRY_PREFIX + "[a-f0-9]{22}", name))
+
+
+def valid_package_id(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch("[a-f0-9]{24}", value))
+
+
+def upgrade_selection(ledger: dict) -> None:
+    """Old selections had no package ID and held retries in the fresh slot."""
+    selection = ledger.get("next_evidence_dispatch")
+    if not isinstance(selection, dict):
+        return
+    if "package_id" not in selection:
+        seed = json.dumps([ledger["task_id_hash"], selection], sort_keys=True).encode()
+        selection["package_id"] = hashlib.sha256(seed).hexdigest()[:24]
+    if "retry_workstream" in selection:
+        if ledger.get("dispatch_retries") or not valid_package_id(selection["package_id"]):
+            raise ValueError("invalid legacy dispatch retry")
+        ledger["dispatch_retries"] = {retry_name(selection["package_id"]): ledger.pop("next_evidence_dispatch")}
+
+
+def receipt(selection: dict, name: str | None = None, *, compact: bool = False) -> dict:
+    omit = {"owner_session_id_hash", "retry_workstream"}
+    if compact:
+        omit.update(("requirement_refs", "durable_paths"))
+    result = {key: value for key, value in selection.items() if key not in omit}
+    if name:
+        result["task_name"] = name
+        if selection["retry_workstream"] is not None:
+            result["workstream_id"] = selection["retry_workstream"]
+    return result
+
+
+def recovery(ledger: dict, *, compact: bool = False) -> dict:
+    """Only unreserved packages. The owner Hook bounds the delta after matching its cursor."""
+    result = {}
+    selected = ledger.get("next_evidence_dispatch")
+    retries = ledger.get("dispatch_retries", {})
+    if selected:
+        result["next_dispatch"] = receipt(selected, compact=compact)
+    if retries:
+        result["dispatch_retries"] = [receipt(item, name, compact=compact) for name, item in retries.items()]
+    return result
 
 
 def valid_work(record: dict, *, unresolved: bool) -> bool:

@@ -131,6 +131,17 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
     elif last_stop and state.get("status") == "ACTIVE":
         # Recording usage can advance the revision without changing any claim.
         packet["refresh_revision"] = True
+    # Retry names rotate on each failure. Filter before bounding so a new
+    # name remains visible even when the persisted ledger sorts it last.
+    if retries := packet.pop("dispatch_retries", None):
+        prior = previous.get("dispatch_retries")
+        known = set(prior) if isinstance(prior, list) and all(isinstance(k, str) for k in prior) else set()
+        seen["dispatch_retries"] = [item["task_name"] for item in retries]
+        fresh = [item for item in retries if item["task_name"] not in known]
+        if fresh or reset:
+            packet["dispatch_retries"] = (fresh or retries)[:3]
+            if len(retries) > 3:
+                packet["dispatch_retries_total"] = len(retries)
     remaining = 3200
     omitted = {}
     selected = {field: [] for field in by_collection}
@@ -320,7 +331,7 @@ def recovery_first_screen(root: Path, state: dict | None, execution_mode: str | 
             output.append(
                 "Send same-scope updates to the active handoff. Keep decisions, necessary user interaction "
                 "and targeted acceptance checks. Wait for needed unfinished children when no independent work remains. "
-                "Reselect `next_dispatch.work` by open decisions and total cost at equal quality.")
+                "For new work only, select `next_dispatch.work` by open decisions and total cost at equal quality.")
         if routing:
             output.append(routing)
         if execution_mode in modes:

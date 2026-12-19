@@ -100,6 +100,69 @@ def test_late_native_evidence_invalidates_disposal_and_preserves_sibling(evidenc
     assert not lifecycle._abandoned_child_fenced(root, child)
 
 
+def test_owner_recovers_exceptional_bound_handoffs_after_compaction(evidence_task):
+    root, task_id = evidence_task
+    _register_requirement(root)
+    _spawn(root, "implementer", "completed", marker=_selected_message("completed"))
+    _preselect(root, work="implement", candidate="interrupted")
+    _, interrupted = _spawn(root, "implementer", "interrupted")
+    _, errored = _spawn(root, "implementer", "errored", marker=_selected_message("errored"))
+    _, shutdown = _spawn(root, "implementer", "shutdown")
+    _, conflict = _spawn(root, "implementer", "conflict", marker=_selected_message("conflict"))
+    _, disposed = _spawn(root, "implementer", "disposed")
+    observe_native(root, [
+        {"agent_name": "/root/completed", "agent_status": {"completed": "fixture result"}},
+        {"agent_name": "/root/interrupted", "agent_status": "interrupted"},
+        {"agent_name": "/root/errored", "agent_status": {"errored": "private error message"}},
+        {"agent_name": "/root/shutdown", "agent_status": "shutdown"},
+        {"agent_name": "/root/conflict", "agent_status": {"completed": None}},
+        {"agent_name": "/root/disposed", "agent_status": "interrupted"},
+    ])
+    assert "THALIRIS_WAIT_NO_UNFINISHED_DEPENDENCY" in wait(root)
+    observe_native(root, [{"agent_name": "/root/conflict", "agent_status": "interrupted"}], call_id="conflict")
+    observe_native(root, [{"agent_name": "/root/interrupted", "agent_status": "not_found"}], call_id="absent")
+    path = lifecycle._lifecycle_path(root, task_id)
+    lifecycle.task_dispose_dependency(root, disposed, core._load_state(root)["revision"], task_authority.digest(path),
+                                      "explicit fixture dependency decision")
+
+    hint = lifecycle.dependency_recovery_hint(task_id)
+    for source in ("resume", "compact"):
+        raw = lifecycle.handle_hook(root, "SessionStart", _event(source=source, cwd=str(root)))
+        assert hint in raw
+        assert "terminal_conflict" not in raw and "private error message" not in raw
+    assert cli._task_status(root, suppress_protocol_notice=False)["Native dependencies"] == hint
+    with pytest.raises(core.ThalirisError, match="owning Controller"):
+        codex_adapter.task_recovery(root, lifecycle._identity_hash("another session"))
+
+    before = _protected_evidence_bytes(root, task_id)
+    snapshot = codex_adapter.task_recovery(root, OWNER)
+    assert _protected_evidence_bytes(root, task_id) == before
+    assert "native_dependencies" not in snapshot and "private error message" not in str(snapshot)
+    assert snapshot["exceptional_handoffs"] == {"total": 4, "handoffs": [
+        {"handoff_id": interrupted, "role": "implementer", "work": "implement", "candidate": "interrupted",
+         "requirement_refs": ["R1"], "outcome": "interrupted"},
+        {"handoff_id": errored, "role": "implementer", "work": None, "candidate": "errored",
+         "requirement_refs": ["R1"], "outcome": "errored"},
+        {"handoff_id": shutdown, "role": "implementer", "work": None, "candidate": None,
+         "requirement_refs": None, "outcome": "shutdown"},
+        {"handoff_id": conflict, "role": "implementer", "work": None, "candidate": "conflict",
+         "requirement_refs": ["R1"], "outcome": "terminal_conflict"},
+    ]}
+
+
+def test_recovery_bounds_exceptional_history_and_keeps_open_dependencies(evidence_task):
+    root, _ = evidence_task
+    names = [f"interrupted-{index}" for index in range(9)]
+    handoffs = [_spawn(root, "investigator", name)[1] for name in names]
+    _, live = _spawn(root, "investigator", "live")
+    observe_native(root, [{"agent_name": f"/root/{name}", "agent_status": "interrupted"} for name in names])
+    snapshot = codex_adapter.task_recovery(root, OWNER)
+    assert snapshot["exceptional_handoffs"]["total"] == len(handoffs)
+    assert [row["handoff_id"] for row in snapshot["exceptional_handoffs"]["handoffs"]] == handoffs[-8:]
+    assert [row["handoff_id"] for row in snapshot["native_dependencies"]["unresolved"]] == [live]
+    assert wait(root) == ""
+
+
 def test_partial_listing_distinguishes_same_candidate_and_pinned_cli_roundtrip(
         evidence_task, capsys, managed_role_profile_home, monkeypatch):
     root, task_id = evidence_task

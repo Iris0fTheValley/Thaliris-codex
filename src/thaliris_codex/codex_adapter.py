@@ -17,7 +17,7 @@ import tempfile
 import time
 import tomllib
 
-from thaliris import core
+from thaliris import core, errors
 
 from . import codex_app_server, lifecycle, roles, runtime_identity, host_preflight, task_authority, native_wait_capability
 from . import profile_history
@@ -1920,9 +1920,10 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
     if set(payload) - {"requirements", "handoffs", "next_dispatch", "cancel_next_dispatch"}:
         raise ValueError("invalid evidence registration")
     cancel = payload.get("cancel_next_dispatch")
-    if "cancel_next_dispatch" in payload and (not isinstance(cancel, dict) or set(cancel) != {"reason"}
+    if "cancel_next_dispatch" in payload and (not isinstance(cancel, dict) or set(cancel) not in ({"reason"}, {"reason", "task_name"})
+            or "task_name" in cancel and not dispatch.valid_retry_name(cancel["task_name"])
             or not isinstance(cancel["reason"], str) or not cancel["reason"].strip() or len(cancel["reason"]) > 4096):
-        raise ValueError("cancel_next_dispatch requires exactly one nonempty reason")
+        raise ValueError("cancel_next_dispatch requires a nonempty reason and optional retry task_name")
     payload = {key: value for key, value in payload.items() if key != "cancel_next_dispatch"}
     selection = dispatch.resolve(payload["next_dispatch"]) if "next_dispatch" in payload else None
     if selection is not None and "fulfillment" in selection:
@@ -1951,32 +1952,36 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             if anchor is None:
                 raise ValueError("dispatch selection cancellation requires current task authority")
             require_controller_owner(root, task_id, controller_session_id_hash, "dispatch selection cancellation")
-            cancelled = ledger.get("next_evidence_dispatch")
+            retries = ledger.get("dispatch_retries", {})
+            name = cancel.get("task_name")
+            if name is None and not ledger.get("next_evidence_dispatch") and retries:
+                if len(retries) != 1:
+                    raise ValueError("multiple retries available; select one task_name from task-recovery")
+                name = next(iter(retries))
+            cancelled = retries.pop(name, None) if name else ledger.pop("next_evidence_dispatch", None)
             if cancelled is None:
                 raise ValueError("no unconsumed dispatch selection to cancel")
             history = ledger.setdefault("evidence_dispatch_cancellations", [])
             history.append({"selection": dict(cancelled), "reason": cancel["reason"],
                             "task_revision": state["revision"], "cancelled_at_ns": time.time_ns()})
             del history[:-lifecycle.MAX_RAW_RECORDS]
-            del ledger["next_evidence_dispatch"]
+            cancelled = dispatch.receipt(cancelled, name)
             if selection is None and not payload:
                 state["revision"] += 1
                 lifecycle._write_evidence_reservation(root, state, path, ledger)
                 return {**core.task_write_response(state, ["evidence_continuity"], appended=[]),
-                        "cancelled_next_dispatch": {key: cancelled[key] for key in ("work", "role", "expected_agent_type", "candidate", "requirement_refs") if key in cancelled}}
+                        "cancelled_next_dispatch": cancelled}
         if selection is None:
             appended = core._append_continuity_state(state, actor, payload, "register")
             lifecycle._write_evidence_reservation(root, state, path, ledger if cancelled is not None else None)
             response = core.task_write_response(state, ["evidence_continuity"], appended=appended)
             if cancelled is not None:
-                response["cancelled_next_dispatch"] = {key: cancelled[key] for key in ("work", "role", "expected_agent_type", "candidate", "requirement_refs") if key in cancelled}
+                response["cancelled_next_dispatch"] = cancelled
             return response
         lifecycle._reconcile_consumed_reservations(ledger)
         reservations = lifecycle._pending_reservations(ledger)
-        # A fresh explicit selection supersedes an available retry. It never
-        # displaces an outstanding reservation or a new, unused selection.
-        existing = ledger.get("next_evidence_dispatch")
-        if reservations or (existing is not None and "retry_workstream" not in existing):
+        # Named retries are independent of the one unused fresh selection.
+        if reservations or ledger.get("next_evidence_dispatch") is not None:
             reserved = bool(reservations)
             pending = reservations[0] if reserved else ledger["next_evidence_dispatch"]
             raise core.ThalirisError(
@@ -2019,7 +2024,8 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         # provisional prototype from the current mapping, not the stale alias.
         state["evidence_continuity"]["handoffs"].pop()
         state["revision"] += 1
-        ledger["next_evidence_dispatch"] = {**selection, "owner_session_id_hash": owner}
+        hint["package_id"] = secrets.token_hex(12)
+        ledger["next_evidence_dispatch"] = {**selection, "owner_session_id_hash": owner, "package_id": hint["package_id"]}
         lifecycle._write_evidence_reservation(root, state, path, ledger)
         registered = [str(item["id"]) for field in ("requirements", "handoffs") for item in payload.get(field, []) if isinstance(item, dict) and "id" in item]
         return {**core.task_write_response(state, ["evidence_continuity"], appended=registered), "next_dispatch": selection, "dispatch_hint": hint}
@@ -2347,9 +2353,28 @@ def task_recovery(root: Path, controller_session_id_hash: str | None, *, inbox_r
             return {"ok": True, "receipt": recovery.inbox_get(root, task_id, inbox_ref)}
         if predecessor:
             return {"ok": True, "continuation": continuation}
-        dependencies = lifecycle.dependency_recovery(root, state) if anchor is not None else None
+        from . import dispatch
+        ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id) if anchor is not None else {}
+        dependencies = lifecycle.dependency_recovery(root, state, ledger) if ledger else None
+        exceptional = lifecycle._exceptional_handoffs(ledger)
+        exceptional_view = {}
+        if exceptional:
+            rows = []
+            for row in exceptional[-lifecycle._PACKET_LIST_MAX:]:
+                try:
+                    registered = core._handoff(state, row["handoff_id"], rehydrate=False)
+                except core.ThalirisError as exc:
+                    if exc.code not in {errors.HANDOFF_NOT_FOUND, errors.TASK_ARCHIVE_UNAVAILABLE}:
+                        raise
+                    registered = {}
+                rows.append({"handoff_id": row["handoff_id"], "role": row.get("role"), "work": row.get("work"),
+                             "candidate": registered.get("candidate"), "requirement_refs": registered.get("requirement_refs"),
+                             "outcome": "terminal_conflict" if row.get("native_status_conflict") else row["native_terminal_status"]})
+            exceptional_view = {"exceptional_handoffs": {"total": len(exceptional), "handoffs": rows}}
         return {"ok": True, "task_id": task_id, "revision": state["revision"],
+                **dispatch.recovery(ledger),
                 **({"native_dependencies": dependencies} if dependencies else {}),
+                **exceptional_view,
                 "state_sha256": task_authority.digest(core._state_path(root)), "inbox_refs": recovery.inbox_pending(root, task_id),
                 "has_predecessor": continuation is not None}
 

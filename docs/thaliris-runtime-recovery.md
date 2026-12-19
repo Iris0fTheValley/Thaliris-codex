@@ -109,11 +109,21 @@ and policy are unchanged; this does not set or rely on any execution policy.
   Preserve confirmed results and continue with any live children. After a
   resume, a missing child or a blocked wait, the owning Controller can use
   the pinned runner with `--root <project> --task-id <id> task-recovery`.
-  The same pointer appears in `task-status` while handoffs remain unresolved.
+  The same pointer appears in `task-status` for unresolved dependencies or
+  exceptional handoff outcomes.
   In `native_dependencies.unresolved`, compare the SHA-256 of the exact UTF-8
   agent name (including its path) to `task_name_hash`. A pending reservation
   can lack a native identity. A null candidate or requirement list means no
   selected evidence association was found. Never infer identity from a role.
+- **Ended handoffs with exceptional outcomes.** The same owner-only
+  `task-recovery` read can report `exceptional_handoffs`. It gives the total
+  number of matching handoffs and the last eight matching ledger rows, with
+  the exact handoff ID, role, selected work and evidence association when
+  available. Outcomes are `interrupted`, `errored`, `shutdown` or
+  `terminal_conflict` when a recorded terminal status has a native conflict.
+  Explicitly disposed handoffs are excluded. Use the recorded association to
+  decide what work remains. These outcomes establish neither product acceptance
+  nor termination of external processes.
 - **Giving up a dependency.** Only after deciding to abandon an unresolved
   handoff, run its `dispose_if_abandoned` command. Check descendants first,
   since disposing the parent includes them. Each command pins the project,
@@ -131,21 +141,26 @@ and policy are unchanged; this does not set or rely on any execution policy.
 A duplicate name error or missing callback leaves the reservation pending until
 there is exact native terminal evidence or the Controller disposes the dependency
 as above. Disposal reports `retry_available` only when it releases a selection.
-After disposal of an unbound attempt, or an exact unbound failure,
-interruption or shutdown, retry the same profile and parallel workstream under
-a fresh name. The owning Controller's next matching spawn automatically reuses
-the selected work, candidate and requirement refs. It gets a new handoff and
-must pass all normal checks and establish its own native identity. Binding or
-native completion ends the selection, even if a bound child later fails.
+Registration returns a stable `dispatch_hint.package_id`. Each attempt gets
+its own `handoff_id`. On disposal or exact unbound failure, interruption or
+shutdown, copy the released `task_name` into a fresh spawn with the same
+profile and workstream. This selects the original package even when the
+message is opaque. All normal checks and native identity binding still apply.
+Binding or native completion ends retry eligibility.
 
-Other roles, workstreams and nested spawns leave an available retry alone.
-The Host may send opaque messages that change on every attempt. Two assignments
-for the same profile and stream can therefore look identical. For new work,
-register a fresh `next_dispatch` to supersede the retry, or withdraw it with
-`cancel_next_dispatch` for an unselected spawn. Older pending records with
-`work` retain the registered evidence association. Older role-only records
-lack proof of preselection, and older reservations omit fulfillment references.
-Reselect explicitly when those details are needed.
+Use owner-only `task-recovery` to see the unused `next_dispatch` and the
+available `dispatch_retries`, including their candidates and requirement refs.
+A compact reminder lists up to three retries. Each failure rotates the name.
+Stale `th_retry_` names are refused. Ordinary names never take a retry, even
+for the same role and stream. A new `next_dispatch` leaves retries available.
+To withdraw one, include its `task_name` alongside `reason` in
+`cancel_next_dispatch`. Without a name, cancellation targets the fresh
+selection or, if absent, the only retry.
+
+A Host without `task_name` cannot identify a retry. Select explicitly when
+using such a Host. Older pending records with `work` retain their evidence
+association. Older role-only reservations lack proof of preselection, and
+older reservations may omit fulfillment references.
 
 ### Refreshing routing in an existing task
 
