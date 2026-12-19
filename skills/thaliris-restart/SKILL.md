@@ -37,12 +37,26 @@ EXPIRED 表示已过期，取消对应唤醒后可重新 Save。每张票只选 
   > 使用 $thaliris-restart 在原项目检查指定 ticket。仍为 WAITING 或 PARTIAL 时不要重启、发消息或重复登记。若原记录消失、被取消、已消费、已超过两小时或不匹配，删除本次 heartbeat 后停止。若为 REOPENED，核对原任务与最新用户决定，验证后消费记录，删除本次 heartbeat，继续原任务。不要自行恢复用户暂停的目标。
 - 仅在用户授权自动重新打开、确有近期退出计划时运行 `& $tool Arm -Ticket $ticket`。它启动一次性隐藏监听，原桌面正常退出后尝试拉起最新安装的 Codex。窗口为保存后两小时。它不关闭任何程序。没有可用的线程唤醒时说明限制，保留 Check 作为下次进入原线程的恢复入口。
 - 只有独立于 Codex 的操作方在确认**整个桌面**空闲、无未保存工作且有明确重启授权时，才可在原目录运行 `& $tool Restart -Thread $thread -Ticket $ticket -IdleConfirmed`。当前轮结束、最近会话列表、定时器都不能证明全局空闲。不要清除环境变量模拟外部调用。无法确认时保持待重启。
+
+  仅在需要从当前 Windows 桌面启动独立操作方时，按需查询桌面 COM 对象。无需打开 Explorer 文件夹窗口。
+
+  ```powershell
+  $shell=New-Object -ComObject Shell.Application
+  $w=$shell.Windows()
+  $loc=[object]0
+  $root=[object]$null
+  $handle=0
+  $desktop=$w.FindWindowSW([ref]$loc,[ref]$root,8,[ref]$handle,1)
+  ```
+
+  仅对已审阅的独立操作程序使用 `$desktop.Document.Application.ShellExecute`，以隐藏方式启动。直接调用 `Shell.Application.ShellExecute` 曾继承 `CODEX_THREAD_ID`。桌面对象不可用时保持待重启。操作程序须在调用 `Restart` 前现场复核同一 Windows 用户和会话、原项目与线程、有效 ticket、目标桌面、明确授权及整个桌面仍空闲且无未保存工作。
+
 - Restart 由同一个独立进程完成退出、启动和核验。保持该进程运行到命令返回，不要另行 Arm。脚本核对 Windows Restart Manager 的影响范围，仅向匹配进程号、启动时间和 Windows 会话的桌面请求一次正常退出。没有退出时不强杀、不重复关闭。
 - 取消时用 `& $tool Cancel -Ticket $ticket` 并删除对应的临时 heartbeat。检查点不能恢复已失效的会话权限。
 
 两种方式都只在原主进程退出后才可打开桌面。辅助进程仍在退出或检查点锁被占用时，每半秒复查，最多等两分钟。过期、取消或身份不明时停止。启动前持锁重查，经 Windows 应用激活接口直接打开官方 Store 入口。同一旧桌面的多张票据共享一次启动机会，已有新桌面时只核验。
 
-Restart 最多再等两分钟核对新桌面和服务。成功返回 REOPENED，activation 为 Activated 表示已请求启动，Occupied 表示已有进程或其他票据已请求启动。若报错，保留错误和票据，先核对进程，不重发启动请求。确认桌面仍未打开且操作已结束时，可手动打开 Codex，回原线程运行 `Check`。Arm 返回 ARMED 只表示监听器当时已就绪。
+Restart 最多再等两分钟核对新桌面和服务。成功返回 REOPENED，`activation=Activated` 表示本次操作已向 Windows 提交启动请求，`activation=Occupied` 表示已发现新桌面进程或其他票据已取得启动机会，本次操作只核验。若报错，保留错误和票据，先核对进程，不重发启动请求。确认桌面仍未打开且操作已结束时，可手动打开 Codex，回原线程运行 `Check`。Arm 返回 ARMED 只表示监听器当时已就绪。
 
 ## 重启后
 
