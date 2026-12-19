@@ -88,7 +88,10 @@ def test_readonly_reviewer_can_use_the_rendered_evidence_example(evidence_task, 
     child, handoff, agent = _bound(root, "reviewer", "profile-reader")
     profile = Path(".codex/agents/thaliris-reviewer.toml")
     prompt = tomllib.loads(profile.read_text(encoding="utf-8"))["developer_instructions"]
-    example = prompt.split("--root <assigned project> ", 1)[1].split(" (or ", 1)[0]
+    assert "task-observe" in prompt and "--root" in prompt
+    # The runnable example lives with the on-demand evidence procedure.
+    guide = Path("docs/thaliris-role-packs.md").read_text(encoding="utf-8")
+    example, = (part for part in guide.split("`") if part.startswith("task-observe --text "))
     command = example.replace("'fact'", "'Observed change'").replace("'file:line'", "'src/main.py:7'")
     code, result = _run_hook(root, child, capsys, command)
     assert code == 0, result
