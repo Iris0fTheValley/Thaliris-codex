@@ -140,16 +140,14 @@ _SHARED_BOUNDARIES = (
 )
 
 _SHARED_OUTPUT = (
-    "Literal pinned runner (including --help), separate tool call, no shell variables. "
-    "Use assigned managed root, never infer from cwd. Record decisive facts via "
-    "--root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). "
-    "If unbound, cite sources in FINAL.",
-    "Run task-verify --role <your role> --check <id> only for IDs declared in handoff. "
-    "If none, verify with evidence. Owned long commands use execution-wait --tool-source.",
-    "Keep raw material local. Report decisive facts, conflicts and gaps once. "
-    "End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. "
-    "Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. "
-    "No refs or claims means body none.\n"
+    "Use the literal pinned runner (including --help) in a separate tool call, no shell variables. "
+    "Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.",
+    "Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. "
+    "Reserve task-observe for evidence needed early or beyond the block.",
+    "Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. "
+    "The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. "
+    "Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. "
+    "No refs or claims means body none. Cite unbound findings in prose.\n"
     "\x60\x60\x60thaliris-claims\n"
     '{"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result",'
     '"evidence":"<check id or path:line>","basis":"check"}]}\n'
@@ -173,7 +171,7 @@ _EXECUTOR_MISSION = (
 
 _ROLE_MISSIONS = {
     "investigator": (
-        "Read only. Cite facts and gaps. Screen by supplied rules only. Flag uncertainty and leave taste judgments open.",
+        "Read only. Find missing facts or screen by supplied rules only. Flag uncertainty and leave taste judgments open.",
     ),
     "curator": (
         "Reconcile only selected records and INDEX from supplied evidence. Preserve provenance "
@@ -192,17 +190,15 @@ _ROLE_MISSIONS = {
     ),
     "focused-implementer": (
         "Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery.",
-        "Choose checks for observable results and compatibility. For visual work inspect rendered layouts and animation frames over time "
-        "as applicable, including transitions in motion. UI examples include main interaction, narrow layout and error recovery.",
+        "Check observable results and compatibility. Inspect rendered layouts and transitions in motion where relevant.",
         *_EXECUTOR_MISSION,
     ),
     "reviewer": (
-        "Read only. Independently challenge acceptance and cross-boundary invariants. Cite defects, conflicts and gaps "
-        "by criterion. READY requires positive evidence of critical closure.",
+        "Read only. Independently challenge acceptance and cross-boundary invariants. READY requires positive evidence "
+        "for critical criteria.",
     ),
     "verifier": (
-        "Read only. Check selected readiness, change boundaries, source/derived synchronization and compatibility. "
-        "Report evidence and gaps by criterion.",
+        "Read only. Check the assigned readiness, change boundaries, source/derived synchronization or compatibility.",
     ),
 }
 
@@ -246,7 +242,7 @@ def _instructions(role: str, *, technical_only: bool = False) -> str:
             "For technical assignments only. " + " ".join(mission),
         )
         output = ("For creative assignments lead with the proposal, piece or critique. "
-                  "Cite only decisive evidence and gaps. Distinguish predictions from observations.", *output)
+                  "Distinguish predictions from observations.", *output)
     elif role not in {"investigator", "implementer"}:
         mission += (_RETURN_TASTE,)
     boundaries = _SHARED_BOUNDARIES

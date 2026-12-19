@@ -10,6 +10,8 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolated_thaliris_home(tmp_path, monkeypatch):
     """Never let a test read or write the real ~/.thaliris."""
+    from thaliris_codex import work_prompts
+    monkeypatch.setattr(work_prompts, "_home", lambda: tmp_path.parent / (tmp_path.name + "-personal"))
     monkeypatch.setenv("THALIRIS_HOME", str(tmp_path / "thaliris-home-default"))
 
 

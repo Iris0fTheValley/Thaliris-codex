@@ -50,8 +50,8 @@ sources, gaps, declared check IDs and managed --root. Leave methods open.
 
 ## Acceptance
 
-Verify user paths and visible output. Weigh FINAL,
-thaliris-claims, adverse evidence per candidate/criterion. Use task-judge.
+Verify user paths and visible output. Weigh FINAL thaliris-claims and
+adverse evidence per candidate/criterion. Use task-judge.
 task-check then task-verify --check ID for compiled requirements.
 Keep judgment-only requirements and VERIFICATION_WITHHELD.
 Finish independent work first. One long native wait per needed unfinished direct child. Never poll or sleep. Check status once on wake-only. UNKNOWN without proof.
@@ -610,10 +610,15 @@ requirement with none, and `task-close` on a task with declared checks are refus
 A changed check file becomes an open mechanical observation. Restore it or accept it with
 `task-check --supersede`. `task-close` returns every judgment-only and partial requirement
 with its latest judgment as `surfaced`: that list is the judgment no check decided.
-A child's FINAL ends with a `thaliris-claims` block, which the adapter ingests when the
-child stops: `contradicts` and `unknown` claims become open observations, `supports` are
-counted per requirement. The `Claims` line names handoffs that returned no readable block;
-read those reports directly. Typed claims index a report and never replace reading it.
+A child's FINAL can consist of one `thaliris-claims` block. Read the whole result.
+Core opens observations for `contradicts`, `unknown` and unassigned claims. It counts
+assigned `supports` per requirement. For an exact native handoff, a direct `read`
+or `check` support with a source also supplies an observation ID for `task-judge`.
+This records what the child reported. Only `task-verify` runs a declared check.
+Inferences, missing sources, clipped findings and potentially clipped refs or locators
+(64 or 300 characters respectively) provide no such ID. If evidence is missing,
+inspect the FINAL and the source. Recover selected history or verify it independently.
+The `Claims` line identifies missing or unreadable blocks.
 
 After compaction, read the Fulfillment Index first for named one-time edits and then
 reassess the separate ACTIVE goal and next deliverable. Carry exact request and case refs on writing handoffs.
@@ -651,7 +656,8 @@ status) and sources are not tracked. Review the hint including its open-evidence
 once with the current revision if the write still applies, and read compact status when you need
 Active Work/Pending Results or anything the hint does not cover. Other failures carry `code`, `recovery` and
 `details` (collection, index, id, field, expected) beside the unchanged `error` text.
-A selected child can record `task-observe --text 'local fact' --source-path tests/result.txt`
+For evidence needed before FINAL or beyond the block, a selected child can use
+`task-observe --text 'local fact' --source-path tests/result.txt`
 or supply `--source-command 'executed command'`. Use `--uncertainty 'open question'` when
 needed. The adapter assigns the observation ID and registers or reuses the source. The Hook
 supplies the exact task, handoff, role and native agent identity. Existing `--observation-json
@@ -862,8 +868,9 @@ the real workflow unverified. If access is limited, report exactly what the
 available evidence covers and what remains unknown. A read-only verifier checks
 existing results. Do not assign it a new script or interactive session.
 
-Ask for the evidence a pending decision needs. A useful report connects the
+Ask for the evidence a pending decision needs. A claim can connect the
 criterion to an observed result, its source and any counterexample or gap.
+Avoid requesting a second account of the same finding in prose or `task-observe`.
 Keep raw logs local. Rechecking the executor's diff, logs or runtime while
 waiting duplicates work. When no independent global decision remains, wait for
 the needed unfinished child. Integrate results against the original goal and

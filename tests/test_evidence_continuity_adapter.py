@@ -426,7 +426,8 @@ def test_opaque_native_spawn_reports_gap_then_exact_controller_association_suppo
     task_authority.checkpoint(root)
     raw = lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response={"exit_code": 0}))
     context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
-    assert json.loads(context.splitlines()[-1])["unassociated_handoffs_total"] == 0
+    packet = json.loads(context.splitlines()[-1])
+    assert not {"unassociated_handoffs", "unassociated_handoffs_total", "unassociated_handoffs_status"} & packet.keys()
     assert "O-opaque-nested" in context and core.selected_task(root) == task_id
     assert task_authority.check(root) is not None
 
@@ -444,11 +445,16 @@ def test_ordinary_positive_result_reenters_evidence_before_completion_decision(e
     raw = lifecycle.handle_hook(root.parent, "PostToolUse", _event(cwd=str(root.parent), tool_name=tool, tool_response=result))
     context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
     assert "O-decision-changing" in context
-    assert "before your next" in context and "Models decide applicability" in context
     packet = json.loads(context.splitlines()[-1])
     intro = context.splitlines()[0]
-    assert intro.startswith(f"Evidence Continuity at task revision {packet['task_revision']} (the next write's --base-revision)")
+    assert intro.startswith(f"Evidence Continuity at task revision {packet['task_revision']} (next --base-revision).")
+    assert "Judge applicability before acceptance." in intro
     assert "PASS, READY and Completed do not dispose evidence." in intro
+    assert set(packet) == {"task_revision", "unincorporated", "unincorporated_total", "on_demand"}
+    assert packet["unincorporated_total"] == 1
+    observation, = packet["unincorporated"]
+    assert observation["observation_id"] == handoff + ".O-decision-changing"
+    assert observation["requirement_refs"] == ["R1"]
     assert packet["on_demand"] == "task-status --view full --evidence-offset 0; task-get <id>; task-recovery"
     assert "task-get" not in intro and "task-recovery" not in intro
     assert core.task_show(root)["state"]["status"] == "ACTIVE"

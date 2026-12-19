@@ -829,6 +829,39 @@ _CREATIVE_PREDECESSOR_PROFILE_HASHES = {
 for _profile_name, _profile_hash in _CREATIVE_PREDECESSOR_PROFILE_HASHES.items():
     _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
 
+# Exact default and Luna-only profiles rendered from 538c38f04c3f9e48e14571ea02ea94398bb0df6e.
+_LEAN_PREDECESSOR_PROFILE_HASHES = {
+    "default": {
+        "thaliris-investigator.toml": "87ae841d00fef9a59a4878e6bb68bd9dbed66fc3be30ff5b42b8e15370528271",
+        "thaliris-curator.toml": "6d81dc4e47eb3c2893f9261aba9a749433cea4054e6785f69f135013aab0356a",
+        "thaliris-reasoning-specialist.toml": "ab45d5bdb9edbd3ef86c58f8caad73690da41b2be8722ed7e85e6a0ee1c6af75",
+        "thaliris-implementer.toml": "63a8d6ca07245b9aedd686c9c90393eeb33abfb87671882711ec0cecc958a1db",
+        "thaliris-focused-implementer.toml": "1d2dafcf4f8a8c18201f493d3f7ba8215b7899d7bab38589601b48e1d433a161",
+        "thaliris-verifier.toml": "457241b4abe46537ab38d288b3967592c59409cd5e2bf01916a21d5e33aeeb64",
+        "thaliris-reviewer.toml": "e5a8d9cc5b54567e666b55b59b83d7e6f8a89fe8aed0c8d6fc1361786b0e6f02",
+        "thaliris-reasoning-specialist-astra-medium.toml": "105ca34902afba69d68b37005f860a065dd9920ba3488f49f14c37c8a8f0e489",
+        "thaliris-reasoning-specialist-xhigh.toml": "4d165e66c5651846d98d83a413342c24cf3fc7e7e37602db5332531f20edb93c",
+        "thaliris-focused-implementer-astra-medium.toml": "128e5e923b1b2cf7dc89e0330acc90b5ce852a19b0527c06de8055b0b6563a0b",
+        "thaliris-focused-implementer-xhigh.toml": "199fed1cffd5ed41253964a0e88dd213377311698c40eca82031a0590e2fb0a4"
+    },
+    "luna-only": {
+        "thaliris-investigator.toml": "0f1814598da9650ade85d860670dbe28cd68dc313005e487ff737bf3d3703b37",
+        "thaliris-curator.toml": "1ce2aa92db1d19aefdff1251efac8597f089f1509f3c8c16f2a44c97074f5941",
+        "thaliris-reasoning-specialist.toml": "069d28d67675af4d3ad182b0b6c8c70e9ad35930d7b8c2342eb43cf00befd832",
+        "thaliris-implementer.toml": "7dd9f34a5129dd195f3e2a77f7f4810344b2ae85b4d299803480ce8217eb6adb",
+        "thaliris-focused-implementer.toml": "0feed26e826a0b08beb862e901eb4473fffea8d71699e4449a99b36e00b6d6af",
+        "thaliris-verifier.toml": "b02d1e1545c8647c80ef3bf39e3ff8489c8192523fdd35fc1dbe502826bf1959",
+        "thaliris-reviewer.toml": "46627b158850d12d98c40725ba077212a246d2d4b422ab43948109db7104ec34",
+        "thaliris-reasoning-specialist-astra-medium.toml": "105ca34902afba69d68b37005f860a065dd9920ba3488f49f14c37c8a8f0e489",
+        "thaliris-reasoning-specialist-xhigh.toml": "4d165e66c5651846d98d83a413342c24cf3fc7e7e37602db5332531f20edb93c",
+        "thaliris-focused-implementer-astra-medium.toml": "128e5e923b1b2cf7dc89e0330acc90b5ce852a19b0527c06de8055b0b6563a0b",
+        "thaliris-focused-implementer-xhigh.toml": "199fed1cffd5ed41253964a0e88dd213377311698c40eca82031a0590e2fb0a4"
+    }
+}
+for _profile_set in _LEAN_PREDECESSOR_PROFILE_HASHES.values():
+    for _profile_name, _profile_hash in _profile_set.items():
+        _KNOWN_GENERATED_AGENT_PROFILE_HASHES[_profile_name] |= frozenset({_profile_hash})
+
 _KNOWN_GENERATED_MANAGED_INSTRUCTION_HASHES |= HISTORY["agents"]
 _KNOWN_GENERATED_ROLE_PACK_HASHES |= HISTORY["packs"]
 _KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES |= HISTORY["registry"]
@@ -1123,6 +1156,7 @@ def _installed_execution_constraint() -> str | None:
         _ROLE_MODEL_PREDECESSOR_PROFILE_HASHES,
         _ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES,
         _DELIVERY_PREDECESSOR_PROFILE_HASHES,
+        _LEAN_PREDECESSOR_PROFILE_HASHES,
     )
     observed_luna_profiles = 0
     complete_luna_install = True

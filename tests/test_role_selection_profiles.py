@@ -55,8 +55,10 @@ def test_research_does_not_expand_an_execution_handoff_into_creative_production(
     assert "creative direction or design remains open" in ordinary
     assert "evidence to Controller without changing roles" in ordinary
     assert "non-code artifacts" in focused
-    assert "observable results" in focused and "rendered layouts and animation frames over time" in focused
-    assert "main interaction, narrow layout and error recovery" in focused
+    assert "observable results" in focused and "rendered layouts and transitions in motion" in focused
+    assert "narrow layout" not in focused
+    examples = roles.demand_role_procedures()
+    assert "main UI interaction, narrow layout and recovery from an error" in examples
     for binding in roles.iter_codex_bindings():
         if binding.allowed_delegation_targets:
             assert "Never select Astra" in roles.get_role(binding.role_id).instructions

@@ -392,7 +392,11 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
         "source": "SubagentStop", "claims": "present", "usage": "recorded", "message": "PRESENT"}
     # The adverse claim is an ordinary open obligation; nothing was judged or dismissed for the model.
     summary = core.evidence_summary(state)
-    assert {item["observation_id"] for item in summary["unincorporated"]} == {handoff + ".c1", handoff + ".c2"}
+    positive = state["evidence_continuity"]["observations"][-1]
+    assert positive["text"] == "The round trip holds for the sample."
+    assert positive["native_actor"] == lifecycle._identity_hash("claims-implementer")
+    assert {item["observation_id"] for item in summary["unincorporated"]} == {
+        handoff + ".c1", handoff + ".c2", positive["id"]}
     assert not state["evidence_continuity"]["judgments"]
 
     # A repeated Stop, and the same text arriving again as a native result, change nothing.
@@ -405,7 +409,7 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
     assert "native_completion" not in _list_agents(root, ("claims-implementer", {"completed": message}))
     assert lifecycle.native_execution_diagnostic(root)["closed"]
     after = _state(root)
-    assert len(after["evidence_continuity"]["observations"]) == 2
+    assert after["evidence_continuity"]["observations"] == state["evidence_continuity"]["observations"]
     assert _handoff(root, handoff)["claims"] == marker
     assert _child_record(root, task_id, "claims-implementer")["claim_ingest"]["claims"] == "present"
 
@@ -503,6 +507,11 @@ def test_stops_batch_one_snapshot_and_surface_its_revision(evidence_task, capsys
         assert lifecycle._record_subagent_stop(root, _stop(child, message))
     hint = lifecycle._controller_evidence_context(root, event)
     assert hint.count("list_agents once") == 1
+    context, packet = _packet(hint)
+    assert context.splitlines()[0] == f"Evidence Continuity at task revision {_revision(root)} (next --base-revision)."
+    assert set(packet) == {"task_revision", "native_completion", "Claims", "on_demand"}
+    assert packet["Claims"] == {"handoffs_ingested": 2}
+    assert "lacks terminal proof" in packet["native_completion"]
     assert not lifecycle._controller_evidence_context(root, event, compact=False)
     revision = _revision(root)
     result = _list_agents(root, ("first", {"completed": message}), ("second", {"completed": message}))
@@ -695,7 +704,8 @@ def test_an_advisory_is_shown_without_any_continuity_record(adaptive_task):
     raw = lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response="x" * 120_004))
     context, packet = _packet(raw)
     assert [item["code"] for item in packet["Advisories"]["items"]] == ["CONTROLLER_TOOL_OUTPUT"]
-    assert packet["Advisories"]["blocking"] is False and packet["unincorporated_total"] == 0
+    assert packet["Advisories"]["blocking"] is False
+    assert set(packet) == {"task_revision", "on_demand", "Advisories"}
     assert "Advisories (adaptive mode, non-blocking): CONTROLLER_TOOL_OUTPUT" in context
     assert "task-mode" in context
 
@@ -707,7 +717,7 @@ def test_a_withheld_check_is_shown_with_no_open_observation_and_stays_bounded(ty
     assert packet["Verification"]["uncovered_requirements"] == ["R1"] and "no declared check: R1" in context
     assert _declare(root, task_id, capsys, _check())[0] == 0
     context, packet = _packet(lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response="ok")))
-    assert packet["unincorporated_total"] == packet["unresolved_judgments_total"] == packet["latest_judgments_total"] == 0
+    assert set(packet) == {"task_revision", "on_demand", "Verification"}
     assert packet["Verification"] == {"checks_total": 1, "green": 0, "red": 0, "stale": 0, "unrun": 1,
                                       "not_green": [{"id": "C1", "status": "unrun"}], "withheld_requirements": ["R1"]}
     assert "Verification: 1 unrun of 1 declared checks" in context and "--override-reason" in context
@@ -774,7 +784,7 @@ def test_child_guidance_states_task_verify_and_the_exact_claim_block():
     for policy in (None, "luna-only"):
         for name, (model, effort, role) in roles.agent_profiles(policy).items():
             text = tomllib.loads(codex_adapter._agent_profile(name[:-5], role, model, effort).decode())["developer_instructions"]
-            assert "task-verify --role <your role> --check <id>" in text
+            assert "task-verify --check <id>" in text
             verify = next(line for line in text.splitlines() if "task-verify" in line)
             assert {"only", "declared", "ids", "handoff", "none", "evidence"} <= set(re.findall(r"\w+", verify.lower()))
             # The block shown to children is exactly what Core's parser reads.
@@ -802,7 +812,97 @@ def test_handoff_example_and_child_template_assign_support_to_selected_requireme
     lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
     assert _handoff(root, handoff)["claims"]["supports"] == [
         {"requirement": "empty-rows", "evidence": "csv-roundtrip", "basis": "check"}]
+    item, = _state(root)["evidence_continuity"]["observations"]
+    assert item["requirement_refs"] == ["empty-rows"] and item["handoff_id"] == handoff
+    assert not _state(root)["evidence_continuity"]["judgments"]
+
+
+def test_one_direct_finding_can_be_judged_without_retyping_or_granting_acceptance(typed_task, capsys):
+    root, task_id = typed_task
+    _, handoff = _spawn(root, "verifier", "direct", marker=_selected_message("C1", ["R1", "R2"]))
+    fact = _claim("supports", "The parser emits a blank row.", requirement="R2")
+    # No prose, no prior task-observe, and no SubagentStop.
+    message = _claims(fact, fact).split("\n\n", 1)[1]
+    revision = _revision(root)
+    delivery = _list_agents(root, ("direct", {"completed": message}))
+    state = _state(root)
+    assert state["revision"] == revision + 1
+    assert not state["evidence_continuity"]["judgments"]
+    item, = state["evidence_continuity"]["observations"]
+    assert item["id"] in delivery
+    assert item["producer"] == "handoff:" + handoff and item["handoff_id"] == handoff
+    assert item["native_actor"] == lifecycle._identity_hash("direct")
+    assert item["text"] == fact["text"] and item["requirement_refs"] == ["R2"]
+    assert item["candidate"] == "C1"
+    source = core.task_get(root, item["source_refs"][0])["object"]
+    assert source["locator"] == fact["evidence"] and source["kind"] == "claim-evidence"
+    _list_agents(root, ("direct", {"completed": message}))
+    assert _revision(root) == revision + 1
+    code, result = _judge(root, task_id, capsys, "J1", "R2", [item["id"]])
+    assert code == 0 and result["ok"], result
+    assert task_authority.check(root) is not None
+
+
+def test_only_sourced_direct_supports_produce_observations(typed_task, capsys):
+    root, task_id = typed_task
+    child, handoff = _spawn(root, "investigator", "mixed", marker=_selected_message("C1"))
+    message = _claims({**_claim("supports", "I expect this works."), "basis": "inference"},
+                      _claim("supports", "No source.", evidence=""),
+                      _claim("supports", "x" * 301),
+                      _claim("supports", "Clipped source.", evidence="x" * 301),
+                      {**_claim("supports", "The fixture passed.", evidence="C1"), "basis": "check"})
+    assert lifecycle._record_subagent_stop(root, _stop(child, message))
+    observation, = _state(root)["evidence_continuity"]["observations"]
+    assert observation["text"] == "The fixture passed." and observation["handoff_id"] == handoff
+    code, withheld = _judge(root, task_id, capsys, "J1", "R1", [observation["id"]])
+    assert code == 2 and withheld["code"] == "VERIFICATION_WITHHELD"
+
+
+def test_existing_native_observation_is_not_repeated_in_final(typed_task):
+    root, _ = typed_task
+    child, handoff = _spawn(root, "investigator", "early", marker=_selected_message("C1"))
+    claim = _claim("supports", "The parser emitted a blank row.")
+    body = {"text": claim["text"], "sources": [
+        {"locator": claim["evidence"], "kind": "local", "summary": "inspected parser"}]}
+    codex_adapter.task_observe(root, "investigator", handoff, lifecycle._identity_hash("early"),
+                               observation_json=json.dumps(body))
+    before = _state(root)["evidence_continuity"]["observations"]
+    assert lifecycle._record_subagent_stop(root, _stop(child, _claims(claim)))
+    assert _state(root)["evidence_continuity"]["observations"] == before
+
+
+def test_clipped_requirement_prefix_cannot_bind_positive_evidence(evidence_task, capsys):
+    root, task_id = evidence_task
+    ref = "r" * 64
+    _register(root, task_id, capsys, {"id": ref, "workchain_ref": "opaque-ref"})
+    child, _ = _spawn(root, "investigator", "prefix", marker=_selected_message("C1", [ref]))
+    claim = _claim("supports", "This is about another requirement.", requirement=ref + "-other")
+    assert lifecycle._record_subagent_stop(root, _stop(child, _claims(claim)))
     assert not _state(root)["evidence_continuity"]["observations"]
+
+
+def test_failed_support_projection_keeps_adverse_finding_and_inbox_receipt(typed_task, monkeypatch):
+    from thaliris import recovery
+
+    root, task_id = typed_task
+    child, handoff = _spawn(root, "investigator", "partial", marker=_selected_message("C1"))
+    message = _claims(_claim("contradicts", "Blank rows disappeared."),
+                      _claim("supports", "Quoted rows passed."))
+
+    def refuse(*args):
+        raise core.ThalirisError("TASK_STATE_CAPACITY_EXCEEDED", "no space for positive observations")
+
+    monkeypatch.setattr(core, "append_observations", refuse)
+    assert lifecycle._record_subagent_stop(root, _stop(child, message))
+    item, = _state(root)["evidence_continuity"]["observations"]
+    assert item["claim"]["polarity"] == "contradicts"
+    assert _child_record(root, task_id, "partial")["claim_ingest"]["claims"] == "error:TASK_STATE_CAPACITY_EXCEEDED"
+    pending, = recovery.inbox_pending(root, task_id)
+    receipt = recovery.inbox_get(root, task_id, pending)
+    assert receipt["handoff_id"] == handoff and receipt["raw"]["message"] == message
+    _, packet = _packet(lifecycle._controller_evidence_context(root, _event(tool_name="Bash", tool_response="ok")))
+    assert pending in packet["inbox_pending"]["refs"]
+    assert task_authority.check(root) is not None
 
 
 def test_controller_guidance_states_the_verification_first_routine():

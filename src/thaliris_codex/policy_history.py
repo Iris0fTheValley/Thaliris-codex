@@ -69,6 +69,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "b52fcc1508b965c7150cf8634fe93a99017210499310f340f4bd24bf3b507f06",  # 882f90db2d
         "9b366b5e2277fffabfcff1f8ac7b20bc0e8acca17c819f0241e02b9ac4b4444b",  # creative workflow
         "80f494f3a7cb03561cc1da443868e7b329702181f758d19fbe7d11f75baddbf1",  # bounded discovery and verification
+        "7d2e640e8464b67cb27adfa344f72e45baa866e5d3dba2340882ebfa6fde519f",  # native evidence delivery
     }),
     "registry": frozenset({
         "8a1393b2e175860242923d7387a6207b44fb13fc5b2900b10219458264ca3fad",  # 981bf6d06e
@@ -110,6 +111,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5",  # 4bfeb60c74
         "f793ea285866ae53f40dd064a7dd08231d268b3feb8e9417c1e4bb71e7d6edd1",  # 882f90db2d
         "29d609a7040190a99070c0218203488be92625e5e6330ab86b965611acae9705",  # creative workflow
+        "b12dfe46abb6712efdd6f3603a019d31ae71afa605326036a62c905d1d1753c1",  # native evidence delivery
     }),
     "agents": frozenset({
         "3e83f44acb548025c5cda7cf073b6adafdf2eb88c0c67e4975a5791af044a8c9",  # 981bf6d06e

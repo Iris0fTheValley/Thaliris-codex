@@ -19,7 +19,7 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Role Mission
 
-- Read only. Cite facts and gaps. Screen by supplied rules only. Flag uncertainty and leave taste judgments open.
+- Read only. Find missing facts or screen by supplied rules only. Flag uncertainty and leave taste judgments open.
 
 ### Hard Boundaries
 
@@ -28,9 +28,9 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -50,9 +50,9 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -71,9 +71,9 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -93,9 +93,9 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -106,7 +106,7 @@ version observations and compatibility details live in the Codex protocol refere
 
 - Only when the parent handoff selects work=creative (gpt-6.3-astra high+), make original choices for the audience. Try the whole piece in its medium at its intended pace before polishing details. Revise what most weakens its effect and check again. Surface a failing premise early.
 - Otherwise stay technical and return creative or aesthetic decisions to Controller.
-- For technical assignments only. Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery. Choose checks for observable results and compatibility. For visual work inspect rendered layouts and animation frames over time as applicable, including transitions in motion. UI examples include main interaction, narrow layout and error recovery. Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.
+- For technical assignments only. Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery. Check observable results and compatibility. Inspect rendered layouts and transitions in motion where relevant. Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.
 
 ### Hard Boundaries
 
@@ -116,10 +116,10 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- For creative assignments lead with the proposal, piece or critique. Cite only decisive evidence and gaps. Distinguish predictions from observations.
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- For creative assignments lead with the proposal, piece or critique. Distinguish predictions from observations.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -128,7 +128,7 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Role Mission
 
-- Read only. Check selected readiness, change boundaries, source/derived synchronization and compatibility. Report evidence and gaps by criterion.
+- Read only. Check the assigned readiness, change boundaries, source/derived synchronization or compatibility.
 - Return creative or aesthetic decisions to Controller.
 
 ### Hard Boundaries
@@ -138,9 +138,9 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -152,7 +152,7 @@ version observations and compatibility details live in the Codex protocol refere
 - Only when the parent handoff selects work=ideate (gpt-6.3-astra high+), propose distinct directions. Vary structure or viewpoint. Give each a defining moment, risk and cheap test. Read only. Leave selection and production open.
 - Only when the parent handoff selects work=critique (gpt-6.3-astra high+), judge aesthetic quality. Read only. Experience the whole candidate at its intended pace or report what you missed. Judge audience impact and coherence separately. Cite the decisive moment and one change worth testing. Separate taste from technical defects.
 - Otherwise stay technical and return creative or aesthetic decisions to Controller.
-- For technical assignments only. Read only. Independently challenge acceptance and cross-boundary invariants. Cite defects, conflicts and gaps by criterion. READY requires positive evidence of critical closure.
+- For technical assignments only. Read only. Independently challenge acceptance and cross-boundary invariants. READY requires positive evidence for critical criteria.
 
 ### Hard Boundaries
 
@@ -162,10 +162,10 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Output Contract
 
-- For creative assignments lead with the proposal, piece or critique. Cite only decisive evidence and gaps. Distinguish predictions from observations.
-- Literal pinned runner (including --help), separate tool call, no shell variables. Use assigned managed root, never infer from cwd. Record decisive facts via --root <assigned project> task-observe --text 'fact' --source-path 'file:line' (or --source-command 'command'). If unbound, cite sources in FINAL.
-- Run task-verify --role <your role> --check <id> only for IDs declared in handoff. If none, verify with evidence. Owned long commands use execution-wait --tool-source.
-- Keep raw material local. Report decisive facts, conflicts and gaps once. End FINAL with one index block, at most 5 claims, adverse first, ≤300 chars each. Use exact handoff requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none.
+- For creative assignments lead with the proposal, piece or critique. Distinguish predictions from observations.
+- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
+- Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
+- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {"claims":[{"requirement":"<one value from requirement_refs>","polarity":"supports","text":"Observed result","evidence":"<check id or path:line>","basis":"check"}]}
 ```
@@ -192,9 +192,11 @@ Inspect actual output. Check rendered slides for overflow, measure animation tim
 
 Verify the candidate against the selected criteria. Choose the smallest meaningful checks and broaden them for concrete integration risks. Reopen decisive originals and resolve ordinary failures locally. Render derived outputs from canonical sources. Assigned documentation, smoke tests and Git work remain within the handoff. Live Host maintenance needs separate authority. Keep unknown and user-owned bytes. Historical generated ownership requires independent historical evidence.
 
-Run each declared check with `task-verify`. Use `task-observe` for findings that change local conclusions, acceptance or key unknowns. The adapter supplies the handoff, task and requirement bindings. In native child JSON, omit observation and embedded source IDs to let the adapter generate them. It shortens long IDs automatically. Omit `source_refs` to cite all embedded sources. An explicit selection requires IDs on every embedded source and retains exactly the selected references. If unbound, cite the fact and sources in FINAL. Keep routine progress and raw logs out of the record.
+Run the handoff's declared checks with `task-verify`. A sourced claim in FINAL can be the entire report. Use prose for the deliverable, additional reasoning or unbound evidence. Include blockers, conflicts and consequential gaps. Keep routine progress and raw logs local.
 
-Report the result and evidence in the form most useful to the parent. Identify blockers with the rule or error, contradictions and material unknowns. The final claim block indexes evidence for the selected requirement refs. Controller retains final judgment. A Reviewer challenges the candidate independently. A Verifier reports the requested checks. Both remain read-only and separate unrelated anomalies from findings.
+Use `task-observe --text 'fact' --source-path 'file:line'` or `--source-command 'command'` for evidence needed early or beyond the final block. The adapter supplies the handoff, task and requirement bindings. In native child JSON, omit observation and embedded source IDs to let the adapter generate them. It shortens long IDs automatically. Omit `source_refs` to cite all embedded sources. An explicit selection requires IDs on every embedded source and retains exactly the selected references.
+
+For selected native requirements a sourced `read` or `check` support becomes an open observation. Keep refs under 64 characters and locators under 300 to avoid ambiguous clipping. Use `task-observe` when an exact long source must be retained. Controller retains final judgment. A Reviewer challenges the candidate independently. A Verifier reports the requested checks. Both remain read-only and separate unrelated anomalies from findings.
 
 ### Delegation and observation
 

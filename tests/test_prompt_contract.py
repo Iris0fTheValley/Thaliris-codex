@@ -321,13 +321,14 @@ def test_technical_design_reaches_every_focused_executor():
     for name, (model, effort, role) in roles.agent_profiles().items():
         native = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
         text = native["developer_instructions"]
-        assert "--root <assigned project> task-observe --text 'fact' --source-path 'file:line'" in text
-        concepts(text, ("assigned managed root", "never infer from cwd"))
-        assert "--source-command 'command'" in text and "including --help" in text
+        assert "Reserve task-observe for evidence needed early or beyond the block" in text
+        assert "block alone can suffice" in text and "task-observe --text" not in text
+        concepts(text, ("assigned --root", "never infer from cwd"))
+        assert "including --help" in text
         assert "separate tool call" in text and "no shell variables" in text
         if role == "focused-implementer":
             assert "separable bulk discovery" in text
-            concepts(text, ("choose checks", "visual work", "rendered layouts", "transitions in motion", "UI examples"))
+            concepts(text, ("observable results", "compatibility", "rendered layouts", "transitions in motion"))
 
 
 def test_reviewer_is_not_repo_writing():

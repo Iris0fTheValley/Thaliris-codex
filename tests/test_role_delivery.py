@@ -83,6 +83,20 @@ def test_creative_predecessor_ownership_is_filename_bound():
                 if digest in hashes} == {name}
 
 
+def test_lean_predecessor_ownership_is_filename_bound():
+    # Independent render of archive 538c38f04c3f9e48e14571ea02ea94398bb0df6e.
+    # Default bytes also verified against all eleven committed native TOMLs.
+    profiles = adapter._LEAN_PREDECESSOR_PROFILE_HASHES
+    assert hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() == (
+        "e2fdef4d9a253a9176b28ac1dcaabbc280ee93461d3d22178cccac816920343b"
+    )
+    for table in profiles.values():
+        for name, digest in table.items():
+            assert {key for key, hashes in adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+                    if digest in hashes} == {name}
+    assert "29d609a7040190a99070c0218203488be92625e5e6330ab86b965611acae9705" in adapter._KNOWN_GENERATED_ROLE_PACK_HASHES
+
+
 def test_delivery_predecessor_ownership_is_filename_bound():
     # bdbafe5f9447abc41df77de00fc7e6b9fac96041, Git blobs e0b89417 (roles)
     # and 17668cef (adapter). SHA-256 of both independently rendered tables,

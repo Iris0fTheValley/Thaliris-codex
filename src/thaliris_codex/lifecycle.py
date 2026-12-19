@@ -23,7 +23,7 @@ from typing import Any
 from thaliris import core, fulfillment, recovery
 
 from . import roles, runtime_identity, host_preflight, task_authority, diagnostics, write_detection, foreign_session
-from . import dispatch, recovery_context
+from . import dispatch, recovery_context, work_prompts
 
 HOOK_COMMAND_PREFIX = "thaliris audit-hook"
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "Stop")
@@ -192,7 +192,7 @@ _CONSTRAINT_EXEMPT_OPERATIONS = frozenset({
     "controller-instructions", "version", "doctor", "catalog", "document-get",
 })
 _RAW_CORE_IDENTITY_STATE = re.compile(r"(?i)thaliris[-_]?(?:core)?[^|;&]*identity-(?:offer|note|suggest)(?![-\w])")
-_CONTROL_STATE_TARGET = re.compile(r"(?i)(?:\.thaliris[\\/]+(?:task-authority|host-capability|xhost-sessions)|\.project-identity[\\/]+(?:IDENTITY\.md|ledger\.json|versions|amendments|challenges|relations)|\.context[\\/](?:state\.json|tasks[\\/][^\s\"']+|audit[\\/](?:lifecycle|external-recovery|abandoned|session-tasks|agent-tasks)(?:[\\/][^\s\"']+)?))")
+_CONTROL_STATE_TARGET = re.compile(r"(?i)(?:\.thaliris[\\/]+(?:task-authority|host-capability|xhost-sessions|work-prompts\.json)|\.project-identity[\\/]+(?:IDENTITY\.md|ledger\.json|versions|amendments|challenges|relations)|\.context[\\/](?:state\.json|tasks[\\/][^\s\"']+|audit[\\/](?:lifecycle|external-recovery|abandoned|session-tasks|agent-tasks)(?:[\\/][^\s\"']+)?))")
 _DURABLE_PATH_TARGET = re.compile(r"(?i)(?:^|[\s\"'=])((?:\.agent-memory|\.milestones)(?:[\\/][^\s\"'|;&<>]*)?)")
 _START_ATTESTATION_TTL_NS = 120 * 1_000_000_000
 
@@ -1777,6 +1777,7 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
                 return _permission_deny("THALIRIS_CHILD_TASK_ASSOCIATION_CONFLICT") if event == "PreToolUse" else ""
             selected = requested
         core.select_task(root, selected)
+        prompt_pending = False
         if event == "PreToolUse" and selected is not None and payload.get("agent_id") is not None:
             _best_effort_record(_observe_child_turn_reuse, root, payload)
         if event == "PreToolUse" and selected is not None:
@@ -1802,6 +1803,8 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
                     and child.get("agent_type") in _native_agent_roles()
                     and _native_agent_roles()[child["agent_type"]] == child.get("role")]
                 if len(known) == 1:
+                    # Hint only. Delivery rechecks the exact binding under the authority lock.
+                    prompt_pending = known[0].get("work_prompt_pending") is True
                     binding = roles.get_codex_binding(known[0]["role"])
                     if mutating and binding is not None and not binding.repo_write_allowed:
                         return _permission_deny("THALIRIS_READONLY_ACTOR: the known handoff role remains readonly despite missing fields or damaged authority")
@@ -1834,6 +1837,8 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
                     if wait_decision:
                         return wait_decision
                 _best_effort_record(_record_native_status_call, root, payload, normalized)
+        if prompt_pending:
+            return _child_work_output(root, event, payload, output)
         return output
     except (OSError, ValueError, TypeError, KeyError):
         if event == "PreToolUse" and (_managed_control_dependency(payload, root)
@@ -2049,8 +2054,14 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
             if (event == "PostToolUse" and isinstance(tool, str)
                     and _tool_basename(tool) in _OBSERVED_EXECUTION_TOOL_NAMES + _COLLABORATION_TOOL_NAMES):
                 _best_effort_record(_record_execution_observation, root, payload)
-            if event == "PostToolUse" and isinstance(tool, str) and _bound_managed_child(root, payload):
-                _best_effort_record(_reconcile_lifecycle_post_tool, root, payload, _tool_basename(tool))
+            if event == "PostToolUse" and isinstance(tool, str):
+                child = _live_managed_child(root, payload)
+                if child is not None:
+                    _best_effort_record(_reconcile_lifecycle_post_tool, root, payload, _tool_basename(tool))
+                    if child.get("work_prompt_pending") is True:
+                        return _child_work_output(root, event, payload)
+            if event == "SessionStart" and payload.get("source") == "compact":
+                return _child_work_output(root, event, payload)
             return ""
         if event == "PreToolUse":
             tool = payload.get("tool_name") or payload.get("tool")
@@ -2194,16 +2205,31 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     packet.update(lines)
     if routing and first_screen:
         _best_effort_record(_remember_routing, root, payload, routing)
+    intro = f"Evidence Continuity at task revision {state['revision']}"
+    if compact:
+        intro += (" (the next write's --base-revision) before your next requirement/completion judgment. "
+                  "Models decide applicability; PASS, READY and Completed do not dispose evidence.")
+    else:
+        intro += " (next --base-revision)."
+        if packet["unincorporated"] or packet["unresolved_judgments"]:
+            intro += " Judge applicability before acceptance. PASS, READY and Completed do not dispose evidence."
+        # Project only the receipt, after cursor comparison. A nonzero total
+        # with an empty delta denotes unchanged carry. UNKNOWN is never zero.
+        for field in ("unassociated_handoffs", "unincorporated", "unresolved_judgments", "latest_judgments"):
+            if packet[field + "_total"] == 0:
+                packet.pop(field, None)
+                del packet[field + "_total"]
+        claims = packet.get("Claims", {})
+        if claims.get("without_typed_claims", {}).get("total") == 0:
+            del claims["without_typed_claims"]
     return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
-        (first_screen + "\n\n" if first_screen else "") +
-        f"Evidence Continuity at task revision {state['revision']} (the next write's --base-revision) before your next requirement/completion judgment. Models decide applicability; "
-        "PASS, READY and Completed do not dispose evidence.\n" +
+        (first_screen + "\n\n" if first_screen else "") + intro + "\n" +
         ("Selected observations for unassociated handoffs are not durably linked. If selected for this task, "
          "use Controller task-evidence-register with the exact handoff identity, candidate and requirement refs. "
          "An opaque or unmarked Host message supplies no association; do not infer it from role or lineage.\n"
          if packet.get("unassociated_handoffs") else "") +
         _verification_line_text(lines) +
-        json.dumps(packet, ensure_ascii=False)}}, ensure_ascii=False)
+        json.dumps(packet, ensure_ascii=False, separators=None if compact else (",", ":"))}}, ensure_ascii=False)
 
 
 _PACKET_LIST_MAX = 8
@@ -3283,16 +3309,20 @@ def _explicit_fresh_spawn(tool_input: dict[str, Any]) -> bool:
 
 
 def _bound_managed_child(root: Path, payload: dict[str, Any]) -> bool:
+    return _live_managed_child(root, payload) is not None
+
+
+def _live_managed_child(root: Path, payload: dict[str, Any]) -> dict[str, Any] | None:
     """Match a child PreToolUse call to one live, handoff-bound role session."""
     task_id = _active_task_id(root)
     if task_id is None:
-        return False
+        return None
     try:
         with task_authority._lock(root):
             state = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
-            return _bound_child_record(state, payload) is not None
+            return _bound_child_record(state, payload)
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return False
+        return None
 
 
 def _child_binding_field_statuses(
@@ -4496,6 +4526,47 @@ def _usage_outcome(child: dict[str, Any]) -> str:
     return {"completed": "completed", "errored": "failed"}.get(str(child.get("native_terminal_status")), "unknown")
 
 
+def _observe_native_supports(task: dict, handoff: dict, agent_hash: str, message: str) -> None:
+    """Keep direct evidence from a newly ingested native FINAL available to task-judge.
+
+    Core counts supports by candidate and locator. That index has no finding
+    text or observation id. Keep the actual report under its own producer,
+    even if another handoff has already cited the same file or check.
+    """
+    from thaliris.claims import CLAIM_EVIDENCE_MAX, CLAIM_REQUIREMENT_MAX, CLAIM_EVIDENCE_UNSPECIFIED
+    from .codex_adapter import namespaced_observation
+
+    identifier = handoff["id"]
+    if handoff["producer"] != "handoff:" + identifier or "executor_host" in handoff:
+        return
+    sources = {item["id"]: item["locator"] for item in task["evidence_refs"]}
+    seen = {(ref, item["text"], sources.get(source))
+            for item in task["evidence_continuity"]["observations"] if item["handoff_id"] == identifier
+            for ref in item["requirement_refs"] for source in item["source_refs"]}
+    entries = []
+    for claim in core.parse_claim_block(message)["claims"]:
+        ref, locator = claim["requirement"], claim["evidence"]
+        # The parser may clip refs and locators to these lengths without
+        # flagging truncation. Never turn an ambiguous prefix into a binding.
+        if (claim["polarity"] != "supports" or claim["basis"] not in {"read", "check"}
+                or claim.get("normalized") or claim.get("text_truncated")
+                or ref not in handoff["requirement_refs"] or len(ref) >= CLAIM_REQUIREMENT_MAX
+                or locator == CLAIM_EVIDENCE_UNSPECIFIED or len(locator) >= CLAIM_EVIDENCE_MAX):
+            continue
+        key = (ref, claim["text"], locator)
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append((handoff["producer"], namespaced_observation(identifier, {
+            "handoff_id": identifier, "native_actor": agent_hash, "candidate": handoff["candidate"],
+            "requirement_refs": [ref], "text": claim["text"],
+            "sources": [{"kind": "claim-evidence", "locator": locator,
+                         "summary": f"{claim['basis']} evidence cited by a typed supports claim"}],
+        })))
+    if entries:
+        core.append_observations(task, entries)
+
+
 def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
                           entries: list[tuple[dict[str, Any], object, bool, object]], source: str
                           ) -> tuple[dict[str, Any] | None, list[str]]:
@@ -4506,8 +4577,8 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
     returned state together with the lifecycle ledger (``_write_child_result``);
     ``None`` means the task ledger is unchanged. An Inbox projection receipt
     may be written only after the task ledger commits. Mechanism only records here.
-    Core parses the claim block: adverse claims become ordinary open
-    observations, a missing or malformed block leaves Core's marker, and
+    Core records adverse claims and missing or malformed blocks. Direct
+    native supports also become open observations in this transaction and
     nothing is judged, dismissed or closed. No hook payload carries tokens,
     cost or tool-use counts, so usage holds only the observed model, an
     explicit spawn effort, the handoff-to-observation duration and the
@@ -4562,6 +4633,8 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
                     ingested = core.ingest_claims(task_state, handoff_id, message)
                     diagnostic["claims"] = "already_ingested" if ingested["already_ingested"] else str(ingested["status"])
                     if inbox_ref is not None and ingested["changed"]:
+                        if ingested["status"] == "present":
+                            _observe_native_supports(task_state, handoff, child["agent_id_hash"], message)
                         projected.append(inbox_ref)
             except core.ThalirisError as exc:
                 diagnostic["claims"] = "error:" + str(exc.code)[:64]
@@ -4850,6 +4923,10 @@ def _corroborate_dispatch_identity(root: Path, task_id: str, state: dict[str, An
             "handoff_created_at_ns": pending["created_at_ns"], "task_name_hash": pending.get("task_name_hash"),
             "native_identity_source": source,
             **{key: pending.get(key) for key in ("parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work")}})
+        # Start preceded this exact native identity. Only a later child event
+        # can deliver guidance. Never return it to this parent callback.
+        if pending.get("work") and work_prompts.available():
+            prior["work_prompt_pending"] = True
         _remove_pending_reservation(state, pending.get("handoff_id"))
 
 
@@ -5040,11 +5117,45 @@ def _terminal_result_entries(results: list[tuple[dict[str, Any], object, bool]])
 
 
 def _subagent_start_output(root: Path, payload: dict[str, Any]) -> str:
-    # SubagentStart is lifecycle-only. The native spawn message is the sole
-    # task-specific semantic input; returning additionalContext here would
-    # create a second router and duplicate the Controller's handoff.
-    _record_subagent_start(root, payload)
+    if _record_subagent_start(root, payload) and work_prompts.available():
+        return _child_work_output(root, "SubagentStart", payload)
     return ""
+
+
+def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: str = "") -> str:
+    """Add optional preferences only to an exact child. Never change tool policy."""
+    try:
+        response = json.loads(output) if output else {"hookSpecificOutput": {"hookEventName": event}}
+        specific = response["hookSpecificOutput"]
+        if payload.get("fenced") or specific.get("permissionDecision") == "deny":
+            return output
+        with task_authority._lock(root):
+            task_id = _active_task_id(root)
+            if task_id is None or _session_fenced(root, _session_id_hash(payload)) or _abandoned_child_fenced(root, payload):
+                return output
+            authority = task_authority.check(root)
+            if (authority is None or _session_id_hash(payload) in authority["fenced_sessions"]
+                    or _identity_hash(payload.get("agent_id")) in authority["fenced_agents"]):
+                return output
+            path = _lifecycle_path(root, task_id)
+            state = _load_lifecycle(path, task_id, verify_authority=False)
+            child = _bound_child_record(state, payload)
+            if (child is None or child.get("depth") != 1 or child.get("stop_observed") is not None
+                    or not child.get("work") or dispatch.WORK_ROLES.get(child["work"]) != child["role"]
+                    or _undisposed_identity_conflicts(state)):
+                return output
+            pending = child.pop("work_prompt_pending", False)
+            if pending:
+                _write_capture(path, state)
+            elif event in {"PreToolUse", "PostToolUse"}:
+                return output
+            context = work_prompts.context(root, child["work"])
+            if context:
+                specific["additionalContext"] = "\n".join(filter(None, (specific.get("additionalContext"), context)))
+                return json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, core.ThalirisError):
+        pass
+    return output
 
 
 def _bounded_append(state: dict[str, Any], key: str, value: str | None) -> None:

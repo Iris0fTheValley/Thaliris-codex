@@ -577,8 +577,17 @@ change the task revision. Hooks classify the mutations with the Controller-owned
 operations (a child session is denied) and the reads with the other read-only context
 operations. When an identity exists, `codex-bootstrap` (`project_identity_summary`) and
 `task-status` (`Project Identity`) give the Controller Core's one-line summary; with no identity
-both outputs are unchanged, and no identity text is ever injected into children (SubagentStart
-output stays empty). The identity files are not Task Authority protected paths, so a checked
+both outputs are unchanged, and no project identity text is injected into children.
+An exact child binding can deliver [personal work preferences](../../docs/work-prompts.md).
+
+The shared protocol counts supporting claims. Codex also records a sourced,
+direct reading or check from a bound native FINAL as a child observation for
+the selected requirement. The Controller considers that observation during
+judgment. The child can report the fact once. Use an explicit observation
+for early delivery or material that does not fit the final claim block.
+This never runs a declared check or grants acceptance.
+
+The identity files are not Task Authority protected paths, so a checked
 amendment never changes the task security baseline. The obvious-path control-state guard also
 denies an apparent direct write to the identity record files (`IDENTITY.md`, `ledger.json`,
 `versions/`, `amendments/`, `challenges/`, `relations/`), for children and for the Controller;
