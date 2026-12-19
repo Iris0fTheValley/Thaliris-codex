@@ -15,9 +15,6 @@ from thaliris_codex import cli, codex_adapter, host_transition, lifecycle, task_
 from tests.test_evidence_continuity_adapter import evidence_task
 
 
-transactional = pytest.mark.skipif(not hasattr(core, "task_transaction"), reason="requires reentrant Core")
-
-
 def _update(root, task_id, *source):
     return cli.main(["--root", str(root), "--task-id", task_id, "task-update", "--role", "controller",
                      "--base-revision", "1", *source])
@@ -34,7 +31,7 @@ def test_one_checked_anchor_keeps_lifecycle_guard(evidence_task, monkeypatch):
 
     monkeypatch.setattr(authority.AuthorityStore, "read", read)
     assert task_authority.check(root)["task_id"] == task_id
-    assert len(reads) == (1 if hasattr(authority.AuthorityStore, "check_with_evidence") else 2)
+    assert len(reads) == 1
     path = lifecycle._lifecycle_path(root, task_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"{}")
@@ -63,7 +60,6 @@ def lock_events(monkeypatch):
     return events
 
 
-@transactional
 def test_update_holds_one_os_lock_through_checkpoint_and_cas(evidence_task, monkeypatch, capsys, lock_events):
     root, task_id = evidence_task
     events = lock_events
@@ -100,6 +96,16 @@ def test_update_holds_one_os_lock_through_checkpoint_and_cas(evidence_task, monk
     assert core._load_state(root)["active_work"] == ["prepared"]
 
 
+def test_rejected_input_never_takes_the_task_lock(evidence_task, capsys, lock_events):
+    root, task_id = evidence_task
+    before = task_authority.path(root).read_bytes()
+    lock_events.clear()
+    assert _update(root, task_id, "--json", '{"active_work":["bad\\u0000text"]}') == 2
+    assert "control characters" in json.loads(capsys.readouterr().out)["error"]
+    assert lock_events == []
+    assert task_authority.path(root).read_bytes() == before
+
+
 def test_verification_runs_between_two_transactions(evidence_task, monkeypatch, lock_events):
     root, task_id = evidence_task
     select = ["--root", str(root), "--task-id", task_id]
@@ -122,7 +128,6 @@ def test_verification_runs_between_two_transactions(evidence_task, monkeypatch, 
     assert task_authority.check(root)["state_sha256"] == task_authority.digest(core._state_path(root))
 
 
-@transactional
 def test_reader_at_write_boundary_only_observes_reanchored_state(evidence_task, monkeypatch):
     root, task_id = evidence_task
     lock = core._file_lock
@@ -188,20 +193,14 @@ def test_artifact_and_promotion_publish_valid_anchors(evidence_task, capsys):
     assert task_authority.check(root)["state_sha256"] == task_authority.digest(core._state_path(root))
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_update_and_close_skip_surface_scan_even_on_legacy_core(evidence_task, monkeypatch, legacy, lock_events):
+def test_update_and_close_skip_surface_scan(evidence_task, monkeypatch, lock_events):
     root, task_id = evidence_task
-    if legacy:
-        monkeypatch.delattr(core, "task_transaction", raising=False)
-        monkeypatch.delattr(core, "task_state", raising=False)
-        monkeypatch.delattr(authority.AuthorityStore, "check_with_evidence", raising=False)
     monkeypatch.setattr(core, "_surface_delta", lambda *_: pytest.fail("unexpected task-show scan"))
     assert _update(root, task_id, "--json", '{"active_work":[]}') == 0
     assert task_authority.check(root)["task_id"] == task_id
     lock_events.clear()
     assert codex_adapter.task_close(root, 2)["status"] == "DONE"
-    if hasattr(core, "task_transaction"):
-        assert lock_events == ["held", "released"]
+    assert lock_events == ["held", "released"]
     assert task_authority.read(root)["status"] == "DONE"
     assert task_authority.check(root) is None
 

@@ -5,6 +5,7 @@ import tomllib
 
 import pytest
 
+from tests.support.history import historical_profile_modes, historical_profiles
 from thaliris_codex import codex_adapter as adapter
 from thaliris_codex import dispatch, roles
 
@@ -74,40 +75,40 @@ def test_fixed_ineligible_route_never_invites_taste_work(work, model, effort):
 
 def test_creative_predecessor_ownership_is_filename_bound():
     # Independent render of archive a8f48f8bb5, changed outputs only.
-    profiles = adapter._CREATIVE_PREDECESSOR_PROFILE_HASHES
+    profiles = historical_profiles("a8f48f8")
     assert hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() == (
         "c81c58497aa80b25a48b74d7c1e0808d22d8a40394429c8df669eec9b4d03427"
     )
     for name, digest in profiles.items():
-        assert {key for key, hashes in adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+        assert {key for key, hashes in adapter.profile_history.WITNESSES.items()
                 if digest in hashes} == {name}
 
 
 def test_lean_predecessor_ownership_is_filename_bound():
     # Independent render of archive 538c38f04c3f9e48e14571ea02ea94398bb0df6e.
     # Default bytes also verified against all eleven committed native TOMLs.
-    profiles = adapter._LEAN_PREDECESSOR_PROFILE_HASHES
+    profiles = historical_profile_modes("538c38f")
     assert hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() == (
         "e2fdef4d9a253a9176b28ac1dcaabbc280ee93461d3d22178cccac816920343b"
     )
     for table in profiles.values():
         for name, digest in table.items():
-            assert {key for key, hashes in adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+            assert {key for key, hashes in adapter.profile_history.WITNESSES.items()
                     if digest in hashes} == {name}
-    assert "29d609a7040190a99070c0218203488be92625e5e6330ab86b965611acae9705" in adapter._KNOWN_GENERATED_ROLE_PACK_HASHES
+    assert "29d609a7040190a99070c0218203488be92625e5e6330ab86b965611acae9705" in adapter.HISTORY["packs"]
 
 
 def test_delivery_predecessor_ownership_is_filename_bound():
     # bdbafe5f9447abc41df77de00fc7e6b9fac96041, Git blobs e0b89417 (roles)
     # and 17668cef (adapter). SHA-256 of both independently rendered tables,
     # default bytes also checked against the eleven committed TOMLs.
-    profiles = adapter._DELIVERY_PREDECESSOR_PROFILE_HASHES
+    profiles = historical_profile_modes("bdbafe5f")
     assert hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() == (
         "353cada540fd2f8edea65905ea3061a670b637da528ec66f5835ebb2ce3c19ca"
     )
     for table in profiles.values():
         for name, digest in table.items():
-            assert {key for key, hashes in adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+            assert {key for key, hashes in adapter.profile_history.WITNESSES.items()
                     if digest in hashes} == {name}
     # Committed docs/thaliris-role-packs.md (Git blob 64d1628b).
-    assert "2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5" in adapter._KNOWN_GENERATED_ROLE_PACK_HASHES
+    assert "2f3197324e2cfbca6b6db34f823e5a352ff48ee68d4096f1db6fbc737228c6f5" in adapter.HISTORY["packs"]

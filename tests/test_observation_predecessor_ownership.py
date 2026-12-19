@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import types
 
+from tests.support.history import historical_profile_modes
 from thaliris_codex import codex_adapter
 
 
@@ -27,7 +28,7 @@ def test_released_profiles_upgrade_only_with_exact_bytes_and_filename():
         exec(compile(roles, "released_roles.py", "exec"), module.__dict__)
         namespace = {"json": json, "roles": module}
         exec(compile(renderer, "released_renderer.py", "exec"), namespace)
-        assert proof["profiles"] == codex_adapter._EXECUTION_OBSERVATION_PREDECESSOR_PROFILE_HASHES
+        assert proof["profiles"] == historical_profile_modes("96b4c724")
         for constraint in (None, "luna-only"):
             for name, (model, effort, role) in module.agent_profiles(constraint).items():
                 raw = namespace["_agent_profile"](name[:-5], role, model, effort)

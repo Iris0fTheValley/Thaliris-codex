@@ -1,9 +1,10 @@
 from __future__ import annotations
 from tests.host_maintenance_test_support import authorized_host_install, authorized_host_uninstall, legacy_file_hashes
 
-from tests.support.history import historical_blob
+from tests.support.history import historical_blob, historical_profiles
 
 import ast
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -119,7 +120,7 @@ def test_ordinary_profiles_inherit_selection_and_static_astra_profiles_stay_fixe
         for effort, suffix in (("medium", "astra-medium"), ("xhigh", "xhigh")):
             name = f"thaliris-{role}-{suffix}.toml"
             assert roles.agent_profiles()[name] == ("gpt-6.3-astra", effort, role)
-            assert codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.get(name, frozenset())
+            assert codex_adapter.profile_history.WITNESSES.get(name, frozenset())
     for name, (model, effort, role) in roles.agent_profiles("luna-only").items():
         value = tomllib.loads(codex_adapter._agent_profile(name[:-5], role, model, effort).decode())
         expected = ("gpt-6.3-astra", effort) if "astra-medium" in name or name.endswith("-xhigh.toml") else ("gpt-6-luna", "xhigh")
@@ -204,11 +205,11 @@ def test_ba84553_profiles_migrate_by_exact_filename_and_preserve_edits(tmp_path:
         "thaliris-reviewer.toml": "39c4396ea903bc58477dc329f670a34cc8e2b553c7a9e604fb85c8bfdfba0624",
         "thaliris-verifier.toml": "67f965ebb7566330cdf771bfb78da20d4a0248c34c231b6ec336657bb529df0f",
     }
-    assert codex_adapter._BA84553_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("ba84553") == expected
     assert {
         name: digest
         for name, digest in expected.items()
-        if digest in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES[name]
+        if digest in codex_adapter.profile_history.WITNESSES[name]
     } == expected
 
     tracked = (
@@ -271,11 +272,11 @@ def test_1f98dae_profiles_migrate_by_exact_filename_and_preserve_edits(tmp_path:
         "thaliris-reviewer.toml": "01f1b4163a98bdf752c1bda84f45c6d53c662f86350739ac720d8027e680eff2",
         "thaliris-verifier.toml": "44fb8af36bb7b668b71eccd73aa8a21f9870f252c17c07cc41753499136a35da",
     }
-    assert codex_adapter._1F98DAE_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("1f98dae") == expected
     assert {
         name: digest
         for name, digest in expected.items()
-        if digest in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES[name]
+        if digest in codex_adapter.profile_history.WITNESSES[name]
     } == expected
 
     tracked = tuple(expected)
@@ -321,7 +322,7 @@ def test_40fd5f2_focused_profiles_upgrade_only_exact_historical_bytes(tmp_path: 
         "thaliris-focused-implementer-astra-medium.toml": "3f7142b441521aca5b978b38a7c5de081eab7326c327524bdc9214b20c5b2971",
         "thaliris-focused-implementer-xhigh.toml": "774b28e8a99a5f7396013cb94b2e183e57a940c482919526cf814fc54e018287",
     }
-    assert codex_adapter._40FD5F2_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("40fd5f2") == expected
     historical = {name: _historical_profile("40fd5f2", name) for name in expected}
     for name, value in historical.items():
         assert hashlib.sha256(value).hexdigest() == expected[name]
@@ -372,9 +373,9 @@ def test_fd4fba36_profiles_upgrade_exact_historical_set_and_preserve_unknown_byt
         "thaliris-reviewer.toml": "44e684ed9a49c1f4d5e50e12b483136e148c9969c1cbc9ae6495fcd1b5a90a62",
         "thaliris-verifier.toml": "571bdd8c11d06a2393f1554f48621892c652dd6c09660a5d9fffe97844e6d59f",
     }
-    assert codex_adapter._FD4FBA36_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("fd4fba36") == expected
     assert all(
-        digest in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES[name]
+        digest in codex_adapter.profile_history.WITNESSES[name]
         for name, digest in expected.items()
     )
 
@@ -443,7 +444,7 @@ def test_8a3fe930_changed_profiles_upgrade_exact_bytes_and_preserve_edits(
         "thaliris-focused-implementer-xhigh.toml": "1f4311da03a5ee0185253156c3510ed3c2855f0a8091a4699a80b1ebe7b9ca9a",
         "thaliris-reviewer.toml": "4b1593d4269bccd7e86da5fabaa129f9da431302e072469e60f273abb36a05a0",
     }
-    assert codex_adapter._8A3FE930_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("8a3fe930") == expected
     historical = {name: _historical_profile("8a3fe930", name) for name in expected}
     for name, value in historical.items():
         assert hashlib.sha256(value).hexdigest() == expected[name]
@@ -492,7 +493,7 @@ def test_210782b1_all_profiles_migrate_and_unknown_modifications_stay_manual(
         "thaliris-reviewer.toml": "f0998da30f8029536151fdb155a80548b6093e1866b387d0dd98b459c9f0b3b2",
         "thaliris-verifier.toml": "81a9e2a9526962c0facf064e40b22b9ec261b1af9d2a6545bb41da21b1033f90",
     }
-    assert codex_adapter._210782B1_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("210782b1") == expected
     assert set(expected) == set(roles.agent_profiles())
 
     historical = {
@@ -541,7 +542,7 @@ def test_ec1ad7b_investigator_generated_outputs_remain_upgradeable() -> None:
     old_role_packs = historical_blob("ec1ad7b:docs/thaliris-role-packs.md")
     role_pack_digest = hashlib.sha256(old_role_packs).hexdigest()
     assert role_pack_digest == "4e4a1af986df48f8c9e0e632506ef13636531dba163fa7ae7032a7d18ab2c36a"
-    assert role_pack_digest in codex_adapter._KNOWN_GENERATED_ROLE_PACK_HASHES
+    assert role_pack_digest in codex_adapter.HISTORY["packs"]
     assert codex_adapter._role_pack_state(old_role_packs) == "legacy"
 
 
@@ -572,7 +573,7 @@ def test_current_focused_profile_bytes_remain_upgradeable_by_exact_identity() ->
     assert {hashlib.sha256(_historical_profile("99a58fc", name)).hexdigest() for name in expected} == set(expected.values())
     assert set(expected.values()) <= binding.legacy_profile_hashes
     assert all(
-        digest in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES[name]
+        digest in codex_adapter.profile_history.WITNESSES[name]
         for name, digest in expected.items()
     )
     for name in expected:
@@ -589,19 +590,20 @@ def test_current_focused_profile_bytes_remain_upgradeable_by_exact_identity() ->
 
 
 def test_ec1ad7b_project_focused_profiles_have_exact_historical_ownership() -> None:
-    for name, digest in codex_adapter._EC1AD7B_FOCUSED_PROFILE_HASHES.items():
+    profiles = historical_profiles("ec1ad7b")
+    for name, digest in profiles.items():
         historical = _historical_profile("ec1ad7b", name)
         assert hashlib.sha256(historical).hexdigest() == digest
         assert codex_adapter._agent_profile_state(historical, name) == "legacy"
         assert codex_adapter._agent_profile_state(historical + b"\nuser edit\n", name) == "user"
-        other_name = next(other for other in codex_adapter._EC1AD7B_FOCUSED_PROFILE_HASHES if other != name)
+        other_name = next(other for other in profiles if other != name)
         assert codex_adapter._agent_profile_state(historical, other_name) == "user"
         # Project-local .codex profiles are ignored user state. The generated
         # current template is verified below without relying on those files.
 
 
 def test_pre_split_host_profiles_migrate_by_exact_historical_identity() -> None:
-    for name, digest in codex_adapter._DDE3D0F_GENERATED_AGENT_PROFILE_HASHES.items():
+    for name, digest in historical_profiles("dde3d0f").items():
         historical = _historical_profile("dde3d0f", name)
         assert hashlib.sha256(historical).hexdigest() == digest
         assert codex_adapter._agent_profile_state(historical, name) == "legacy"
@@ -624,12 +626,12 @@ def test_e4b6975_host_profiles_are_recognized_only_by_exact_identity() -> None:
         "thaliris-focused-implementer-astra-medium.toml": "37dacbc67a27f3551d6e60b26bc520113c274d233c01fd85c2d507806f62e625",
         "thaliris-focused-implementer-xhigh.toml": "c66aa6e934a6fdc354eda44d60145d6e92a4e7c4b65be796a18094ce03817a3e",
     }
-    assert codex_adapter._E4B6975_GENERATED_AGENT_PROFILE_HASHES == expected
+    assert historical_profiles("e4b6975") == expected
 
     for name, digest in expected.items():
         historical = _historical_profile("e4b6975889ef348e13e94521dc300f1e572b42a3", name)
         assert hashlib.sha256(historical).hexdigest() == digest
-        assert digest in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES[name]
+        assert digest in codex_adapter.profile_history.WITNESSES[name]
         assert codex_adapter._agent_profile_state(historical, name) == "legacy"
         assert codex_adapter._agent_profile_state(historical + b"\nuser edit\n", name) == "user"
         other_name = next(candidate for candidate in expected if candidate != name)
@@ -771,13 +773,13 @@ def test_controller_acceptance_prompt_update_keeps_exact_predecessor_profile_own
     base = Path(__file__).parent / "fixtures/role-acceptance-predecessor"
     proof = json.loads((base / "provenance.json").read_text(encoding="utf-8-sig"))
     assert proof["revision"] == "257df596fd2047b4ca819992fe1a388ed23b4ef9"
-    assert proof["profiles"] == codex_adapter._PRE_ACCEPTANCE_UPDATE_PROFILE_HASHES
+    assert proof["profiles"] == historical_profiles("257df596")
     current_profiles = roles.agent_profiles()
 
     for name, digest in proof["profiles"].items():
         predecessor = (base / name).read_bytes()
         assert hashlib.sha256(predecessor).hexdigest() == digest
-        assert digest in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES[name]
+        assert digest in codex_adapter.profile_history.WITNESSES[name]
         assert codex_adapter._agent_profile_state(predecessor, name) == "legacy"
         assert codex_adapter._agent_profile_state(predecessor + b"\n# user edit\n", name) == "user"
         other_name = next(candidate for candidate in proof["profiles"] if candidate != name)
@@ -796,7 +798,7 @@ def test_role_model_routing_prompt_predecessor_profiles_have_exact_ownership() -
     expected = {
         name: entry["sha256"] for name, entry in proof["profiles"].items()
     }
-    assert expected == codex_adapter._ROLE_MODEL_ROUTING_PROMPT_PREDECESSOR_PROFILE_HASHES
+    assert expected == historical_profiles("7e1c11d")
 
     for name, digest in expected.items():
         predecessor = (base / name).read_bytes()
@@ -817,8 +819,8 @@ def test_role_model_routing_prompt_predecessor_profiles_have_exact_ownership() -
 
 
 @pytest.mark.parametrize("revision,hashes", [
-    ("28e4297d2e489a8f893cb75aec7291cbb3518dcb", codex_adapter._HISTORICAL_28E4297_PROFILE_HASHES),
-    ("69d9a33", codex_adapter._HISTORICAL_69D9A33_PROFILE_HASHES),
+    ("28e4297d2e489a8f893cb75aec7291cbb3518dcb", historical_profiles("28e4297")),
+    ("69d9a33", historical_profiles("69d9a33")),
 ])
 def test_retained_profile_ownership_is_witnessed_by_immutable_renderer(revision, hashes):
     for name, digest in hashes.items():
@@ -869,7 +871,7 @@ def _historical_registry_document() -> bytes:
     # Fixed LF/UTF-8 bytes captured from immutable commit b1d517f (blob
     # 9c410a4d2af5d3780f4b415429227150d08626bd), not regenerated at test time.
     value = (Path(__file__).parent / "fixtures" / "thaliris-role-registry-v1.md").read_bytes()
-    assert hashlib.sha256(value).hexdigest() in codex_adapter._KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES
+    assert hashlib.sha256(value).hexdigest() in codex_adapter.HISTORY["registry"]
     return value
 
 
@@ -938,6 +940,20 @@ def test_doctor_reports_missing_registry_document(tmp_path: Path) -> None:
     result = codex_adapter.doctor(root)
 
     assert result["role_registry"]["generated_role_document"] == "MISSING"
+
+
+def test_custom_binding_history_only_owns_its_exact_base_profile(monkeypatch):
+    spec, binding = _formal_sentinel_registration()
+    raw = b"# pre-receipt extension render\n"
+    digest = hashlib.sha256(raw).hexdigest()
+    monkeypatch.setitem(roles.ROLE_REGISTRY, spec.id, (
+        spec, replace(binding, legacy_profile_hashes=frozenset({digest}),
+                      exceptional_native_profile="thaliris-formal-sentinel-xhigh"),
+    ))
+    assert codex_adapter._agent_profile_state(raw, binding.profile_filename) == "legacy"
+    assert codex_adapter._agent_profile_state(raw + b" ", binding.profile_filename) == "user"
+    assert codex_adapter._agent_profile_state(raw, "thaliris-formal-sentinel-xhigh.toml") == "user"
+    assert codex_adapter._agent_profile_state(raw, "unknown.toml", owned={"unknown.toml": digest}) == "user"
 
 
 def test_formal_seventh_role_requires_only_spec_and_binding(tmp_path: Path, monkeypatch, pinned_test_thaliris) -> None:
@@ -1024,12 +1040,12 @@ def test_9b5bcf2_managed_and_role_pack_outputs_are_recognized_as_legacy() -> Non
     role_pack_digest = hashlib.sha256(role_packs).hexdigest()
 
     assert managed_digest == "adebcedf67d1e3aa3e33d42da1174ea36d9e4199beb8453d8076a1de72cd638a"
-    assert managed_digest in codex_adapter._KNOWN_GENERATED_MANAGED_INSTRUCTION_HASHES
+    assert managed_digest in codex_adapter.HISTORY["agents"]
     assert codex_adapter._managed_agents_state(managed) == "legacy"
     edited_managed = managed.replace(codex_adapter.MANAGED_END, "user edit\n" + codex_adapter.MANAGED_END)
     assert codex_adapter._managed_agents_state(edited_managed) == "user"
     assert role_pack_digest == "7009fc69d97ca403404c57d739e354cc3ebf7656fdca690c0fd60b2cfa9f6267"
-    assert role_pack_digest in codex_adapter._KNOWN_GENERATED_ROLE_PACK_HASHES
+    assert role_pack_digest in codex_adapter.HISTORY["packs"]
     assert codex_adapter._role_pack_state(role_packs) == "legacy"
     assert codex_adapter._role_pack_state(role_packs + b"\nuser edit") == "user"
 
@@ -1057,8 +1073,8 @@ def test_evidence_continuity_predecessor_ownership_from_immutable_renderer():
                     if isinstance(node, ast.FunctionDef) and node.name == "_agent_profile")
     namespace = {"json": json, "roles": module}
     exec(compile(ast.Module([function], type_ignores=[]), "predecessor_renderer.py", "exec"), namespace)
-    for constraint, hashes in ((None, codex_adapter._EVIDENCE_CONTINUITY_PREDECESSOR_PROFILE_HASHES),
-                               ("luna-only", codex_adapter._EVIDENCE_CONTINUITY_PREDECESSOR_LUNA_PROFILE_HASHES)):
+    for constraint, hashes in ((None, historical_profiles("96b6f0a")),
+                               ("luna-only", historical_profiles("96b6f0a/luna-only"))):
         for name, (model, effort, role) in module.agent_profiles(constraint).items():
             raw = namespace["_agent_profile"](name.removesuffix(".toml"), role, model, effort)
             assert hashlib.sha256(raw).hexdigest() == hashes[name]

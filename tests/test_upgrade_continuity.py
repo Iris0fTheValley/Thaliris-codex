@@ -313,7 +313,7 @@ def test_receipt_owns_previously_written_profiles_after_a_changed_render(tmp_pat
     # A new release renders different profile text; no historical table entry exists.
     render = codex_adapter._agent_profile
     monkeypatch.setattr(codex_adapter, "_agent_profile", lambda *args: render(*args) + b"# next release\n")
-    assert hashlib.sha256(written).hexdigest() not in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.get(name, ())
+    assert hashlib.sha256(written).hexdigest() not in codex_adapter.profile_history.WITNESSES.get(name, ())
     assert codex_adapter._agent_profile_state(written, name) == "user"  # tables alone cannot see it
     assert codex_adapter._agent_profile_state(written, name, home=home) == "legacy"
     assert codex_adapter._host_profile_definition_present(home) == "YES"

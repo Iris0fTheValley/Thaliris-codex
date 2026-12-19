@@ -1,5 +1,5 @@
 {
   "repository": "Iris0fTheValley/Thaliris",
-  "commit": "7d9ae750853f2759ff07c7dd896c9e8abae111ce",
-  "reason": "Core 0.6.4 (checked task transactions and bounded routing spillover)"
+  "commit": "a7896081daed7516501ef7d1ed0c0c6922212773",
+  "reason": "Core 0.6.4 (unified ledger transactions and staged evidence updates)"
 }

@@ -3638,7 +3638,7 @@ def test_exact_role_keyed_historical_profiles_migrate_without_claiming_edits(tmp
     root = repo(tmp_path)
     agents = root / ".codex" / "agents"
     agents.mkdir(parents=True)
-    for name, hashes in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items():
+    for name, hashes in codex_adapter.profile_history.WITNESSES.items():
         assert hashes or name == "thaliris-focused-implementer.toml"
         # State recognition is hash-only and role-keyed: an unknown edit stays user-owned.
         assert codex_adapter._agent_profile_state(b"generated-looking but edited", name) == "user"

@@ -9,6 +9,7 @@ import types
 
 import pytest
 
+from tests.support.history import historical_profile_modes
 from thaliris_codex import codex_adapter as adapter, controller_instructions, roles
 
 FIXTURES = Path(__file__).parent / "fixtures/all-layer-wait-predecessor"
@@ -32,8 +33,8 @@ def test_controller_uses_the_canonical_parent_wait_policy_once():
 
 
 @pytest.mark.parametrize("fixture_name,hash_registry", [
-    ("all-layer-wait-predecessor", adapter._ALL_LAYER_WAIT_PREDECESSOR_PROFILE_HASHES),
-    ("role-wait-scope-predecessor", adapter._ROLE_WAIT_SCOPE_PREDECESSOR_PROFILE_HASHES),
+    ("all-layer-wait-predecessor", historical_profile_modes("41157f59")),
+    ("role-wait-scope-predecessor", historical_profile_modes("5d65c128")),
 ])
 def test_exact_previous_profiles_keep_filename_bound_ownership(fixture_name, hash_registry):
     FIXTURES = Path(__file__).parent / "fixtures" / fixture_name

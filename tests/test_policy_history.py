@@ -1,8 +1,27 @@
 """Keep lazy policy refresh safe across releases, even without Git at runtime."""
 from hashlib import sha256
+import json
 
-from thaliris_codex import codex_adapter, controller_instructions
+from thaliris_codex import codex_adapter, controller_instructions, profile_history
 from thaliris_codex.policy_history import HISTORY
+
+
+def test_pre_receipt_ownership_and_constraint_evidence_match_62e583e():
+    # Fingerprints of the effective filename index and the two narrower
+    # installation indexes from an independent archive of 62e583e. New
+    # installs carry receipts and need no changes to these fallback sets.
+    profiles = {name: sorted(entries) for name, entries in profile_history.WITNESSES.items()}
+    assert sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() == (
+        "16a9b24d1bc0aeeec2fd8729a4e1d08e856c280cfee36c02a3c8815744244a97"
+    )
+    modes = {
+        mode: {name: [h for h in hashes if profile_history.installation_modes(name, h)[index]]
+               for name, hashes in profiles.items()}
+        for index, mode in enumerate(("default", "luna-only"))
+    }
+    assert sha256(json.dumps(modes, sort_keys=True).encode()).hexdigest() == (
+        "f39a8dd38553241c84816a44b308a7499ccdddc64a6ecc375e31b0c80065e48e"
+    )
 
 
 def test_every_current_render_is_pinned_for_the_next_upgrade():

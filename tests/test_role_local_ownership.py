@@ -12,6 +12,7 @@ import sys
 import tomllib
 import types
 
+from tests.support.history import historical_profile_modes
 from thaliris_codex import codex_adapter as adapter, codex_bootstrap, controller_instructions, roles
 
 
@@ -50,7 +51,7 @@ def test_role_ownership_predecessor_migrates_only_exact_filename_bound_bytes():
         exec(compile(source, "immutable_roles.py", "exec"), old.__dict__)
         namespace = {"roles": old, "json": json}
         exec(compile(renderer, "immutable_profile_renderer.py", "exec"), namespace)
-        assert proof["profiles"] == adapter._ROLE_OWNERSHIP_PREDECESSOR_PROFILE_HASHES
+        assert proof["profiles"] == historical_profile_modes("936fac07")
         for policy, expected in proof["profiles"].items():
             constraint = None if policy == "default" else policy
             for name, (model, effort, role) in old.agent_profiles(constraint).items():

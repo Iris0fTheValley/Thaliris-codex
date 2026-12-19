@@ -7,15 +7,14 @@ layer proves human authorship or universal native Root identity.
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
-import threading
 
 from thaliris import authority, core
 from thaliris.authority import MODES, digest
+from thaliris.core import task_transaction as _lock
 
 SECURITY_PATHS = (".context/config.json", ".codex/thaliris.json", ".codex/hooks.json", ".codex/config.toml")
-_held_task_locks = threading.local()
 # Adapter-owned anchor fields and the value an anchor written before the field
 # existed implies. Reads tolerate their absence so an older anchor loads; the
 # next checked capture persists them. An absent lifecycle digest still fails
@@ -38,33 +37,6 @@ def _with_adapter_defaults(record: dict | None) -> dict | None:
         if name not in record:
             record[name] = list(default) if isinstance(default, tuple) else default
     return record
-
-
-@contextmanager
-def _lock(root: Path):
-    """Share Core's task lock across adapter reads and coupled writes.
-
-    Adapter helpers may reenter on the same thread; Core remains the single
-    cross-process lock owner. This prevents checking an intermediate digest
-    between a checked state append and its authority checkpoint.
-    """
-    transaction = getattr(core, "task_transaction", None)
-    if transaction is not None:
-        with transaction(root):
-            yield
-        return
-    # Older Core locks are not reentrant. Only nest adapter calls on them.
-    key = root.resolve()
-    held = getattr(_held_task_locks, "roots", set())
-    if key in held:
-        yield
-        return
-    with core._lock(root):
-        _held_task_locks.roots = held | {key}
-        try:
-            yield
-        finally:
-            _held_task_locks.roots = held
 
 
 def directory() -> Path:
@@ -175,14 +147,7 @@ def _check_locked(root: Path, enforce_execution_constraint: bool = True) -> dict
                 raise ExecutionConstraintUnsatisfied(str(exc)) from None
         return _evidence(root, record)
 
-    check_once = getattr(store, "check_with_evidence", None)
-    if check_once is not None:
-        checked = check_once(evidence)
-    else:
-        # 0.6.3 needs the validated anchor to select lifecycle evidence.
-        record = store.check()
-        checked = store.check(evidence=evidence(record)) if record is not None else None
-    checked = _with_adapter_defaults(checked)
+    checked = _with_adapter_defaults(store.check_with_evidence(evidence))
     if constraint is not None and checked is not None:
         # Callers compare the current name; the stored contract is unchanged.
         checked["contract"] = {**checked["contract"], "execution_constraint": constraint}
@@ -191,13 +156,8 @@ def _check_locked(root: Path, enforce_execution_constraint: bool = True) -> dict
 
 @contextmanager
 def checked_transaction(root: Path, *, enforce_execution_constraint: bool = True):
-    """Check before a nested Core mutation, holding through its checkpoint.
-
-    Core 0.6.3 takes a non-reentrant lock inside each mutation. Keep its
-    original split check/write/checkpoint sequence on that version only.
-    """
-    transaction = getattr(core, "task_transaction", None)
-    with transaction(root) if transaction is not None else nullcontext():
+    """Hold Core's reentrant transaction from the check through the checkpoint."""
+    with _lock(root):
         check(root, enforce_execution_constraint=enforce_execution_constraint)
         yield
 

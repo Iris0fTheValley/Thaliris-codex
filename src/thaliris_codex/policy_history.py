@@ -1,6 +1,7 @@
 """Exact SHA-256 of policy bytes produced by the Codex adapter.
 
-Each comment identifies a trusted Thaliris-codex commit. Reproduce in a clean
+Comments marked 62e583e preserve earlier adapter entries whose original
+revision was unspecified. For a named renderer revision, reproduce in a clean
 archive of that commit with its src first on sys.path, using the renderers in
 tests/test_policy_history.py. Hash UTF-8 documents including the final newline.
 For AGENTS, hash only the inclusive marker span from _managed_agents applied to
@@ -72,6 +73,8 @@ HISTORY: dict[str, frozenset[str]] = {
         "7d2e640e8464b67cb27adfa344f72e45baa866e5d3dba2340882ebfa6fde519f",  # native evidence delivery
     }),
     "registry": frozenset({
+        "b4ed3e53315009c79bb48f3b221e8599c36a47574b90e6ba56e0e7791a2fe982",  # immutable 4a754d2 document, blob f3ed5169eb5ed53e1c3bde4445ce0c275fb64e4a
+        "b55b370ac265e4802f19d4034b234d8725437ade2e286eb52d1f0c4142a04e91",  # b1d517f
         "8a1393b2e175860242923d7387a6207b44fb13fc5b2900b10219458264ca3fad",  # 981bf6d06e
         "04d6b201ff2329e8e203808a041d7243335eecebedcdbcb9094aee2dd4067014",  # 2a53520677
         "ffecc599a0e593d7634d837a9b32150c1782602f4bdd0ec3941673de3efe5dc6",  # 77d5263a64
@@ -80,6 +83,24 @@ HISTORY: dict[str, frozenset[str]] = {
         "1160818490b2c41b830f26a664d4fc4b8a4748c4eecf5cfc3703698346aba932",  # eb5fafc9c3
     }),
     "packs": frozenset({
+        "4e4a1af986df48f8c9e0e632506ef13636531dba163fa7ae7032a7d18ab2c36a",  # ec1ad7b committed generated role pack
+        "4f6f4a41baedc5bc0b01fa8a37b86d3bdee2384846e260bf8f896cff12b650f4",  # e4b6975 committed generated role pack
+        "7009fc69d97ca403404c57d739e354cc3ebf7656fdca690c0fd60b2cfa9f6267",  # 9b5bcf2
+        "0a51833bf936b14053c08a6502a6a1d27ecd1518263e7eea5c4e43f53fa1c5f1",  # 5e655419
+        "b6dba8d5d5e855face02667993601f84c4a54e77d7c33012d542a6b91483ec6c",  # 62e583e
+        "c019c41505c8bc000a5d00151fe837d4d1e9000f242bdb9f98bb7add905104bc",  # 62e583e
+        "844a2278b311c253c2da3a06133b503edb822a2929eeb082b50ecd2925e4cd30",  # 62e583e
+        "e14a01cfb3444ed553e43472581b6bf59b5858d6bdc279f61fda17823b4670b0",  # 62e583e
+        "e3473113697a9343d0ca108468434b26a53b8d8175a4f344e86067e93bf2c853",  # 62e583e
+        "ea1f1c8386b41a0138bcdf3691cae95cc9c816db47bfa14dcdcbf36d2e87f0d9",  # 62e583e
+        "cc609291e31edb07d89784a1fe6f6d933dc8351229c1e66f5eb909da2db99e34",  # 62e583e
+        "2636a41ddd2f5cc3c9ee4efc522acc891b36068b67c1839593a1336c155497e8",  # 62e583e
+        "5d798d5a45e522db623a4d22b618e1e674905aa46da95acba6733a51f9d63a9d",  # 62e583e
+        "df6daef7e33c0032179c462f25afdc9af8883d2677c3d34c98b735039c0ad3e0",  # 62e583e
+        "4ee70a3c36b2c76d74c03179359181dfd34c96bbfae5bf1e5e7ee1c71b6f13d7",  # 8a3fe930, blob 3253fc8
+        "d2b3a1c5a776f6a1dbb3be52a907c1704903f64a92d2388f64dc2171096e92e8",  # 99a58fc renderer output before focused-work guidance update
+        "44fad20e3e751dcaaa4d055d567bf3875242b158e62c58f312c4ea0bfdcb025c",  # dde3d0f exact committed generated role pack
+        "411188829d23a709901ae00137397a038d2168a990ec375e67425beffe63d181",  # 3094c0a
         "fd5542ef501e16bc3d409f1e463e465080e1e7e0063164ce113a917ef397a95d",  # 981bf6d06e
         "cf78d66214db9d9ae07f0e2f872fce6feee497b8a370b171d17487374d0c1a1c",  # 2a53520677
         "0f8db6dc0f89c5ae6d82a84de8e38b7e63bca877cdf0e20fa1fe452ae5dd82c8",  # 9cce14c271
@@ -114,6 +135,22 @@ HISTORY: dict[str, frozenset[str]] = {
         "b12dfe46abb6712efdd6f3603a019d31ae71afa605326036a62c905d1d1753c1",  # native evidence delivery
     }),
     "agents": frozenset({
+        "90c383ae48e7a0c0bac9e6f9cff5191bef01ecd901a58d8cb475570b5b42984c",  # immutable 4a754d2 renderer; not its user-edited AGENTS block
+        "df7c8832a47f59fac6ba2692bb54166a629cc4bdbc4b58661582a42bc04fb152",  # e4b6975 committed managed span
+        "d249d418ccf38ca3f159065715c3930d492682e93402025d067e99e2225b91fd",  # 3485ec4
+        "1b1cb7331dddc504a0908af91e32fba2b72cced74af1b56007099bb088b36c56",  # a33db5b
+        "c0072af2e11ee5ed315712c301a33c39a993af13d6243816b319700b432ef2ed",  # 729809f
+        "0238e56f242ca68c31d8b63c6d34ffcecc88ace6e245cad986ca3bd1c21e78d2",  # 3ae1b21
+        "66c1ac81e010fba307cb579b519142124ddca128e028890f48c7e33f8fac6a11",  # 8eb1707
+        "bc47c81d7004bc8a4095cc5d9079068af9ca3d2804a5a557d17a5abaf371f494",  # f316910
+        "943c67bb7683785403429063bec0a0174119e8c2dbbe70f6684b8c46d1434c0b",  # e02b953
+        "96102e74cd2812e2f06382173807939c79e856371180f94c1413ba8e26e8facb",  # 8a3fe930, blob 93d73da
+        "3c1e3475797d0c9270d9adafa210492b8b305748f5e7bd7fc9411752f74d959d",  # 11e0cc9:AGENTS.md, exact published managed span
+        "adebcedf67d1e3aa3e33d42da1174ea36d9e4199beb8453d8076a1de72cd638a",  # 9b5bcf2 renderer output
+        "9b3ae3c7edbfc74255a3c743dc9a1c430c6c936ea3101b3f0777f2a78eb4c7b8",  # 99a58fc managed span before focused-work guidance update
+        "3787a539d15224a357bc2703215dea7a474b43f8b3fe85f43f43b30cea854807",  # dde3d0f exact committed managed span
+        "febde2dd8181652986a05d27ff9763a57e9cbc21b7916d84616802cdc9c40e9f",  # 3094c0a
+        "0fc5f465d6543b0ab4a2087b4de41511991a20683902fe8e5fc48b971b8f0692",  # 62e583e
         "3e83f44acb548025c5cda7cf073b6adafdf2eb88c0c67e4975a5791af044a8c9",  # 981bf6d06e
         "e93462e61a40f738e34eed91d73308f91e647a0fbff09dbcef870a257f40dd62",  # 981bf6d06e CRLF
         "2c3d39cad9fdb0b73ba66766ae8605d90d5dae4ebb0e1c17d864561ad662d629",  # 2a53520677

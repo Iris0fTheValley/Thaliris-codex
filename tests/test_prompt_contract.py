@@ -18,7 +18,7 @@ import shlex
 import pytest
 
 from thaliris_codex import codex_adapter as adapter, codex_bootstrap, controller_instructions, dispatch, roles
-from tests.support.history import historical_blob
+from tests.support.history import historical_blob, historical_profile_modes, historical_profiles
 
 
 def normalized(text):
@@ -521,7 +521,7 @@ def test_role_model_predecessor_is_independent_and_filename_bound():
     renderers = {"_agent_profile", "_render_managed", "_render_role_packs", "_native_profile_facts", "_native_role_labels"}
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in renderers]
     exec(compile(ast.Module(functions, type_ignores=[]), "immutable_adapter.py", "exec"), namespace)
-    assert proof["profiles"] == adapter._ROLE_MODEL_PREDECESSOR_PROFILE_HASHES
+    assert proof["profiles"] == historical_profile_modes("5f80214")
     for constraint in (None, "luna-only"):
         label = constraint or "default"
         for name, (model, effort, role) in module.agent_profiles(constraint).items():
@@ -570,7 +570,7 @@ def test_prompt_slimming_recognizes_exact_independently_rendered_predecessor_byt
     base = Path(__file__).parent / "fixtures/prompt-slimming-predecessor"
     proof = json.loads((base / "provenance.json").read_text(encoding="utf-8"))
     assert proof["revision"] == "3f76c204037eb799321a3b6c6a33e959d0f6709b"
-    assert proof["profiles"] == adapter._PROMPT_SLIMMING_PREDECESSOR_PROFILE_HASHES
+    assert proof["profiles"] == historical_profile_modes("3f76c204")
 
     def git_blob(raw):
         return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
@@ -631,7 +631,7 @@ def test_pre_normalization_luna_profiles_upgrade_and_remove_only_owned_bytes(
     provenance = json.loads((fixture_dir / "provenance.json").read_text(encoding="utf-8"))
     assert provenance["revision"] == "6396e138a0ccde3e4e34e961912fa627c30c7ff1"
     assert provenance["execution_constraint"] == "luna-only"
-    assert provenance["profiles"] == adapter._PRE_NORMALIZATION_LUNA_ONLY_PROFILE_HASHES
+    assert provenance["profiles"] == historical_profiles("6396e138/luna-only")
 
     historical = {name: (fixture_dir / name).read_bytes() for name in provenance["profiles"]}
     for name, raw in historical.items():

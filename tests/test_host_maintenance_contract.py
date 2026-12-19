@@ -889,6 +889,37 @@ def test_refresh_intent_requires_install_and_boolean(tmp_path, pinned_test_thali
         maintenance.contract(path, "codex-uninstall", home)
 
 
+def test_install_checks_executor_and_candidate_once_before_options(tmp_path, monkeypatch, pinned_test_thaliris):
+    exe, _ = pinned_test_thaliris
+    home = tmp_path / "home"
+    path = intent(tmp_path, home, exe)
+    checks = []
+    monkeypatch.setattr(runtime_identity, "console_smoke", lambda path, _: checks.append(path))
+    result = maintenance.install(home, exe, "0" * 64, None, path)
+    assert "candidate executable hash differs" in result["manual_action_required"][0]
+    assert checks == [exe, exe]
+    assert not home.exists()
+
+
+def test_host_snapshot_reads_each_owned_profile_and_receipt_once(monkeypatch, installed):
+    from collections import Counter
+
+    home, _ = installed
+    reads = Counter()
+    read_bytes = Path.read_bytes
+
+    def read(path):
+        reads[path.relative_to(home).as_posix()] += 1
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    before = maintenance._files(home)
+    profile = next(name for name in before if name.startswith("agents/"))
+    assert reads[maintenance.RECEIPT_NAME] == reads[profile] == 1, reads
+    (home / profile).write_bytes(b"changed")
+    assert maintenance._files(home)[profile] == b"changed"
+
+
 def test_release_selection_validated_before_candidate_smoke(tmp_path, monkeypatch, pinned_test_thaliris):
     from thaliris_codex import release_identity
     exe, _ = pinned_test_thaliris

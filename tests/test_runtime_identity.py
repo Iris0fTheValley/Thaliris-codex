@@ -705,6 +705,93 @@ def _real_windows_interpreter() -> bytes:
     return Path(sys.executable).read_bytes()
 
 
+@pytest.fixture
+def location_bound_runtime(tmp_path):
+    root = tmp_path / "runtime"
+    root.mkdir()
+    anchor = root / runtime_identity.LOCATION_NAME
+    anchor.write_bytes(runtime_identity.location_bytes(root))
+    location = json.loads(anchor.read_bytes())
+    exe, interpreter = Path(location["executable"]), Path(location["interpreter"])
+    exe.parent.mkdir()
+    interpreter.write_bytes(b"test interpreter")
+    _console_launcher(exe, interpreter, b"\n")
+    (root / "pyvenv.cfg").write_text("include-system-site-packages = false\n")
+    site = root / ("Lib" if os.name == "nt" else "lib/python3.11") / "site-packages"
+    package = site / "thaliris_codex"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_bytes(b"")
+    target = package / "cli.py"
+    target.write_bytes(b"original")
+    metadata = site / "thaliris_codex-1.dist-info/direct_url.json"
+    metadata.parent.mkdir()
+    metadata.write_text(json.dumps({"archive_info": {"hashes": {"sha256": "a" * 64}}}))
+    return exe, package, location
+
+
+def test_selected_capture_requires_the_checked_anchor_in_the_manifest(location_bound_runtime, monkeypatch):
+    exe, _, _ = location_bound_runtime
+    anchor = exe.parent.parent / runtime_identity.LOCATION_NAME
+    observed = anchor.read_bytes()
+    anchor.unlink()
+    unanchored = runtime_identity.manifest_identity(runtime_identity.manifest_bytes(exe))
+    with pytest.raises(ValueError, match="lacks final-location"):
+        runtime_identity.capture_selected_manifest(exe, unanchored)
+    anchor.write_bytes(observed)
+    scan = runtime_identity._files
+
+    def changed(root):
+        anchor.unlink()
+        return scan(root)
+
+    monkeypatch.setattr(runtime_identity, "_files", changed)
+    with pytest.raises(ValueError, match="location changed"):
+        runtime_identity.capture_selected_manifest(exe, unanchored)
+
+
+@pytest.mark.parametrize("drift", [None, "provenance", "smoke"])
+def test_selected_runtime_checks_each_side_of_provenance_and_smoke(location_bound_runtime, monkeypatch, drift):
+    from thaliris_codex import host_maintenance, release_identity
+
+    exe, package, location = location_bound_runtime
+    target = package / "cli.py"
+    contents = runtime_identity.manifest_bytes(exe)
+    selection = {"executable": str(exe), "runtime_sha256": runtime_identity.manifest_identity(contents),
+                 "source_pin": "sha256:" + "a" * 64, "release_binding": {}}
+    events = []
+    walk = os.walk
+
+    def scan(*args, **kwargs):
+        events.append("scan")
+        return walk(*args, **kwargs)
+
+    def provenance(*_):
+        events.append("provenance")
+        if drift == "provenance":
+            target.write_bytes(b"modified")
+
+    def probe(*args, **kwargs):
+        events.append("smoke")
+        if drift == "smoke":
+            target.write_bytes(b"modified")
+        observed = dict(location, ok=True, package_dir=str(package), bytecode_disabled=True)
+        del observed["format"]
+        return subprocess.CompletedProcess(args, 0, json.dumps(observed), "")
+
+    monkeypatch.setattr(os, "walk", scan)
+    monkeypatch.setattr(release_identity, "validate_selected", provenance)
+    monkeypatch.setattr(subprocess, "run", probe)
+    if drift:
+        with pytest.raises(ValueError, match="runtime changed"):
+            host_maintenance.selected_runtime(selection)
+    else:
+        assert host_maintenance.selected_runtime(selection) == (exe, contents)
+    expected = ["scan", "provenance", "scan"]
+    if drift != "provenance":
+        expected.extend(["smoke", "scan"])
+    assert events == expected
+
+
 @pytest.mark.skipif(os.name != "nt", reason="actual Windows pip console launcher ABI")
 def test_console_launcher_binding_accepts_both_distlib_terminators(tmp_path: Path) -> None:
     """A long interpreter path must not be rejected as an unavailable binding.

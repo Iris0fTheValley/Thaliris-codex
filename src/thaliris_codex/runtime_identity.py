@@ -80,17 +80,19 @@ def location_bytes(venv: Path) -> bytes:
     return (json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def _assert_location(launcher: Path, *, required: bool = False) -> None:
+def _assert_location(launcher: Path, *, required: bool = False) -> str | None:
     anchor = launcher.parent.parent / LOCATION_NAME
     # Older owned generations have separate historical verification. Candidate
     # launcher binding is checked independently; absence grants no relocation.
-    if required and not anchor.exists():
-        raise ValueError("candidate runtime lacks final-location setup anchor")
-    if anchor.exists():
-        expected = location_bytes(launcher.parent.parent)
-        if (_safe_file(anchor).read_bytes() != expected
-                or os.path.normcase(str(launcher)) != os.path.normcase(json.loads(expected)["executable"])):
-            raise ValueError("runtime location changed: installed venv may not be relocated")
+    if not anchor.exists():
+        if required:
+            raise ValueError("candidate runtime lacks final-location setup anchor")
+        return
+    expected = location_bytes(launcher.parent.parent)
+    if (_safe_file(anchor).read_bytes() != expected
+            or os.path.normcase(str(launcher)) != os.path.normcase(json.loads(expected)["executable"])):
+        raise ValueError("runtime location changed: installed venv may not be relocated")
+    return hashlib.sha256(expected).hexdigest()
 
 
 def _assert_launcher_binding(launcher: Path) -> None:
@@ -134,7 +136,8 @@ def child_environment() -> dict[str, str]:
 
 def console_smoke(executable: Path, contents: bytes, *, standalone: bool = False) -> dict[str, object]:
     """Exercise the ordinary public launcher before selecting maintenance intent."""
-    record = validate_manifest(contents, executable, manifest_identity(contents))
+    record = validate_manifest_record(contents)
+    _verify_files(contents, record, executable, candidate=True)
     try:
         environment = child_environment()
         if standalone:  # Only new launchers promise this. Protect existing installations.
@@ -269,14 +272,17 @@ def _files(venv: Path) -> dict[str, str]:
     return dict(sorted(result.items()))
 
 
-def _manifest_bytes(executable: Path, *, candidate: bool) -> bytes:
+def _manifest_bytes(executable: Path, *, candidate: bool, require_location: bool = False) -> bytes:
     launcher = _safe_file(executable)
     package = _package_dir(launcher)
     venv = launcher.parent.parent.resolve(strict=True)
+    location = None
     if candidate or (venv / LOCATION_NAME).exists():
-        _assert_location(launcher)
+        location = _assert_location(launcher, required=require_location)
         _assert_launcher_binding(launcher)
     files = _files(venv)
+    if files.get(LOCATION_NAME) != location:
+        raise ValueError("runtime location changed during manifest capture")
     launcher_key = launcher.relative_to(venv).as_posix()
     if launcher_key not in files:
         raise ValueError("installed runtime lacks launcher pin")
@@ -300,8 +306,22 @@ def manifest_identity(contents: bytes) -> str:
     return hashlib.sha256(contents).hexdigest()
 
 
+def _pinned_record(contents: bytes, identity: str) -> dict[str, object]:
+    if not re.fullmatch(r"[0-9a-f]{64}", identity) or manifest_identity(contents) != identity:
+        raise ValueError("installed runtime manifest identity mismatch")
+    return validate_manifest_record(contents)
+
+
+def capture_selected_manifest(executable: Path, identity: str) -> tuple[bytes, dict[str, object]]:
+    """Check the independent selection against one fresh, location-bound capture."""
+    contents = _manifest_bytes(executable, candidate=True, require_location=True)
+    return contents, _pinned_record(contents, identity)
+
+
 def validate_manifest(contents: bytes, executable: Path, identity: str) -> dict[str, object]:
-    return _validate_manifest(contents, executable, identity, candidate=True)
+    record = _pinned_record(contents, identity)
+    _verify_files(contents, record, executable, candidate=True)
+    return record
 
 
 def validate_existing_manifest(contents: bytes, executable: Path, identity: str) -> dict[str, object]:
@@ -312,19 +332,23 @@ def validate_existing_manifest(contents: bytes, executable: Path, identity: str)
     exact legacy approval. No new runnable/location assurance is attributed to
     them. Candidate selection always uses the strict public validator.
     """
-    return _validate_manifest(contents, executable, identity, candidate=False)
+    record = _pinned_record(contents, identity)
+    _verify_files(contents, record, executable, candidate=False)
+    return record
 
 
-def _validate_manifest(contents: bytes, executable: Path, identity: str, *, candidate: bool) -> dict[str, object]:
-    if not re.fullmatch(r"[0-9a-f]{64}", identity) or manifest_identity(contents) != identity:
-        raise ValueError("installed runtime manifest identity mismatch")
+def verify_installed_files(contents: bytes) -> None:
+    """Check the recorded prior runtime on disk. Ownership and approval are separate."""
     record = validate_manifest_record(contents)
+    _verify_files(contents, record, Path(record["executable"]), candidate=False)
+
+
+def _verify_files(contents: bytes, record: dict[str, object], executable: Path, *, candidate: bool) -> None:
     # Removing a newer generation's anchor is still exact pinned-file drift.
     current_bytes = _manifest_bytes(executable, candidate=candidate or LOCATION_NAME in record["files"])
     if contents != current_bytes:
         raise ValueError("installed Thaliris runtime changed: " + json.dumps(
             manifest_diff(record, json.loads(current_bytes)), sort_keys=True, separators=(",", ":")))
-    return record
 
 
 def manifest_diff(expected: dict[str, object], actual: dict[str, object]) -> list[dict[str, object]]:

@@ -53,9 +53,7 @@ def _selected_runtime(value: object) -> tuple[Path, bytes]:
     if not isinstance(source, str) or re.search(r"(?:@|/commit/)[0-9a-f]{40}(?:$|[#/])|sha256:[0-9a-f]{64}$", source) is None:
         raise ValueError("maintenance source pin must name an immutable commit or artifact SHA-256")
     exe = Path(value["executable"])
-    contents = runtime_identity.manifest_bytes(exe)
-    runtime_identity._assert_location(exe.resolve(strict=True), required=True)
-    runtime = runtime_identity.validate_manifest(contents, exe, value["runtime_sha256"])
+    contents, runtime = runtime_identity.capture_selected_manifest(exe, value["runtime_sha256"])
     # pip's installed direct_url.json independently carries the fetched wheel
     # digest or resolved immutable VCS commit. A plausible label is not enough.
     metadata = list(Path(runtime["package_dir"]).parent.glob("thaliris_codex-*.dist-info/direct_url.json"))
@@ -83,15 +81,21 @@ def _selected_runtime(value: object) -> tuple[Path, bytes]:
 
 
 def contract(filename: str | Path | None, operation: str, home: Path, *, actor: dict | None = None) -> dict:
+    intent, _ = _checked_contract(filename, operation, home, actor=actor)
+    return intent
+
+
+def _checked_contract(filename, operation, home, *, actor=None) -> tuple[dict, tuple[Path, bytes]]:
+    """Return the intent and the runtime checked for this operation, for immediate use only."""
     try:
         value, raw = _contract_document(filename, operation, home, actor=actor)
         instruction_targets(value, home)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError):
         diagnostics.failure("maintenance-contract")
         raise
-    selected_runtime(value.get("executor"))
+    selected = selected_runtime(value.get("executor"))
     if operation == "codex-install":
-        selected_runtime(value.get("candidate"))
+        selected = selected_runtime(value.get("candidate"))
     legacy = value.get("legacy_owned_bytes", {})
     if not isinstance(legacy, dict):
         diagnostics.failure("maintenance-contract")
@@ -102,7 +106,7 @@ def contract(filename: str | Path | None, operation: str, home: Path, *, actor: 
         diagnostics.failure("maintenance-contract")
         raise ValueError("legacy ownership approval requires exact reviewed byte hashes")
     value["contract_sha256"] = digest(raw)
-    return value
+    return value, selected
 
 
 def _contract_document(filename: str | Path | None, operation: str, home: Path, *, actor: dict | None = None) -> tuple[dict, bytes]:
@@ -418,8 +422,7 @@ def _installed(home: Path) -> bytes | None:
     if not path.exists():
         return None
     contents = path.read_bytes()
-    record = runtime_identity.validate_manifest_record(contents)
-    runtime_identity.validate_existing_manifest(contents, Path(record["executable"]), digest(contents))
+    runtime_identity.verify_installed_files(contents)
     return contents
 
 
@@ -520,7 +523,7 @@ def _files(home: Path) -> dict[str, bytes]:
     from . import lifecycle, host_preflight, roles, host_transition
     if any(character in str(home) for character in ('"', "%", "!", "\r", "\n")):
         raise ValueError("host_hook_script_path_not_safe_for_cmd_trampoline")
-    names = [runtime_identity.MANIFEST_NAME, RECEIPT_NAME, "AGENTS.md", "hooks.json",
+    names = [runtime_identity.MANIFEST_NAME, "AGENTS.md", "hooks.json",
              lifecycle.HOST_HOOK_SCRIPT_NAME, lifecycle.HOST_RUN_SCRIPT_NAME, host_preflight.NAME]
     names += ["agents/" + name for name in roles.agent_profiles()]
     safe(home / host_transition.NAME)
@@ -531,9 +534,11 @@ def _files(home: Path) -> dict[str, bytes]:
         raise ValueError("unowned Host maintenance lock file; preserve for review")
     receipt = home / RECEIPT_NAME
     safe(receipt)
+    result = {}
     if receipt.exists():
         from .host_transition import _profile_name
-        value = json.loads(receipt.read_bytes())
+        result[RECEIPT_NAME] = receipt.read_bytes()
+        value = json.loads(result[RECEIPT_NAME])
         if not isinstance(value, dict) or not isinstance(value.get("owned_bytes"), dict):
             raise ValueError("invalid installed ownership record structure")
         for name in value["owned_bytes"]:
@@ -542,8 +547,7 @@ def _files(home: Path) -> dict[str, bytes]:
                     raise ValueError("invalid installed ownership profile path")
                 names.append(name)
     safe(home / "agents" / ".maintenance-path-check")
-    result = {}
-    for name in names:
+    for name in dict.fromkeys(names):
         path = home / name
         safe(path)
         if path.exists():
@@ -568,8 +572,7 @@ def install(home: Path, executable, executable_sha256, execution_constraint, fil
     from . import codex_adapter as adapter, lifecycle, host_preflight, roles, host_transition, mode_hint_config, wait_guidance_config
     # No disk, audit, profile or trust mutation occurs before this complete plan.
     try:
-        intent = contract(filename, "codex-install", home)
-        candidate, approved = selected_runtime(intent["candidate"])
+        intent, (candidate, approved) = _checked_contract(filename, "codex-install", home)
         if executable is not None and Path(executable).resolve() != candidate:
             raise ValueError("candidate executable differs from approved maintenance identity")
         if executable_sha256 is not None and executable_sha256 != json.loads(approved)["executable_sha256"]:
@@ -587,7 +590,7 @@ def install(home: Path, executable, executable_sha256, execution_constraint, fil
         targets = instruction_targets(intent, home)
         before.update(host_transition._observe(home, targets, targets=targets))
         safe(home / "config.toml")
-        record = ownership(home, prior, intent)
+        record = validate_ownership(before.get(RECEIPT_NAME), prior, intent)
         hint_record, hint_status = mode_hint_config.plan_install(home, record)
         wait_guidance_record, wait_guidance_status, wait_guidance_previous_record = wait_guidance_config.plan_install(home, record)
         catalog_record, catalog_status, catalog_bytes = catalog.plan_install(
@@ -730,8 +733,9 @@ def install(home: Path, executable, executable_sha256, execution_constraint, fil
             receipt["required_capabilities"] = [CATALOG_CAPABILITY]
         writes[RECEIPT_NAME] = (json.dumps(receipt, sort_keys=True, ensure_ascii=False) + "\n").encode()
         observed = _files(home)
-        if catalog.read_catalog(home) is not None:
-            observed[catalog.NAME] = catalog.read_catalog(home)
+        observed_catalog = catalog.read_catalog(home)
+        if observed_catalog is not None:
+            observed[catalog.NAME] = observed_catalog
         observed.update(host_transition._observe(home, targets, targets=targets))
         if observed != before or runtime_identity.manifest_bytes(candidate) != runtime:
             raise ValueError("maintenance input changed during preflight")

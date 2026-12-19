@@ -22,6 +22,7 @@ import threading
 
 import pytest
 
+from tests.support.history import historical_profiles
 from thaliris import core
 from thaliris_codex import codex_adapter, lifecycle, roles, task_authority
 
@@ -702,10 +703,12 @@ def test_independent_phase_two_profile_migration_and_user_edits(tmp_path, monkey
     monkeypatch.setenv("CODEX_HOME", str(host_home))
     host_agents = host_home / "agents"
     host_agents.mkdir(parents=True)
-    for role, digest in roles._PHASE_TWO_PROFILE_HASHES.items():
+    phase_two = historical_profiles("5e655419")
+    assert len(phase_two) == 6
+    for name, digest in phase_two.items():
+        role = name.removeprefix("thaliris-").removesuffix(".toml")
         value = (Path(__file__).parent / "fixtures" / f"phase2-{role}.toml").read_bytes()
         assert hashlib.sha256(value).hexdigest() == digest
-        name = f"thaliris-{role}.toml"
         assert codex_adapter._agent_profile_state(value, name) == "legacy"
         assert codex_adapter._agent_profile_state(value + b"\n# user edit\n", name) == "user"
         (host_agents / name).write_bytes(value)
@@ -716,13 +719,12 @@ def test_independent_phase_two_profile_migration_and_user_edits(tmp_path, monkey
     install = authorized_host_install(
         tmp_path, pinned_test_thaliris,
         _legacy_owned_bytes=legacy_file_hashes(
-            host_home, [f"agents/thaliris-{role}.toml" for role in roles._PHASE_TWO_PROFILE_HASHES]
+            host_home, [f"agents/{name}" for name in phase_two]
         ),
     )
     assert install["host_profile_definition_present"] == "YES"
     assert install["host_role_catalog_status"] == "HOST_ROLE_CATALOG_UNKNOWN"
-    migrated = {f"thaliris-{role}.toml" for role in roles._PHASE_TWO_PROFILE_HASHES}
-    assert {f"agents/{name}" for name in migrated} <= set(install["files"])
+    assert {f"agents/{name}" for name in phase_two} <= set(install["files"])
     for name in host_agents.glob("thaliris-*.toml"):
         assert codex_adapter._agent_profile_state(name.read_bytes(), name.name) == "current"
     result = codex_adapter.init(tmp_path)

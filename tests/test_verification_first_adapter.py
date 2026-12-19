@@ -20,6 +20,7 @@ import types
 
 import pytest
 
+from tests.support.history import historical_profile_modes
 from thaliris import core
 from thaliris_codex import (
     cli, codex_adapter, controller_instructions, lifecycle, observation_transport, roles, task_authority,
@@ -972,7 +973,7 @@ def test_released_predecessor_profiles_still_upgrade_only_with_exact_bytes_and_f
         exec(compile(blobs["roles.py.blob"], "released_roles.py", "exec"), module.__dict__)
         namespace = {"json": json, "roles": module}
         exec(compile(blobs["profile_renderer.py.blob"], "released_renderer.py", "exec"), namespace)
-        assert proof["profiles"] == codex_adapter._VERIFICATION_FIRST_PREDECESSOR_PROFILE_HASHES
+        assert proof["profiles"] == historical_profile_modes("af80cf94")
         for constraint in (None, "luna-only"):
             for name, (model, effort, role) in module.agent_profiles(constraint).items():
                 raw = namespace["_agent_profile"](name[:-5], role, model, effort)

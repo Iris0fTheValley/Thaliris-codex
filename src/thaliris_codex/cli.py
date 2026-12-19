@@ -102,22 +102,18 @@ def _controller_evidence_output(root: Path, args: argparse.Namespace, out: dict)
     return {**out, **{key: value for key, value in lines.items() if key not in out}}
 
 
-@contextlib.contextmanager
-def _inline_input(value: str | None, input_path: str | None, *, parsed: bool = False):
-    """Yield a validated object or a Core-compatible input path.
+def _input_source(value: str | None, input_path: str | None) -> str | dict:
+    """Return the requested path or decode one inline object.
 
     ``--input`` is a file path (``-`` reads stdin). ``--json`` carries one inline
     JSON object, optionally in the ``utf8-base64:`` transport that the PreToolUse
     hook applies to a single-quoted literal so shell quoting cannot alter it.
-    Path-only consumers get a private temporary file for inline input.
-    Transactional writes need a completed input before taking the task lock.
     """
     if (value is None) == (input_path is None):
         raise ThalirisError("INPUT_SOURCE_INVALID", "exactly one of --input or --json is required",
                             recovery="pass --input <file|-> or --json '<one JSON object>'")
     if input_path is not None:
-        yield core._read_input(input_path) if parsed else input_path
-        return
+        return input_path
     try:
         body = observation_transport.decode(value)
     except ValueError as exc:
@@ -128,37 +124,43 @@ def _inline_input(value: str | None, input_path: str | None, *, parsed: bool = F
     if not isinstance(body, dict):
         raise ThalirisError("INPUT_NOT_OBJECT", "task input must be a JSON object",
                             recovery="wrap the payload in a JSON object")
-    if parsed:
-        core._check_json(body)
-        yield body
+    return body
+
+
+@contextlib.contextmanager
+def _input_path(value: str | None, input_path: str | None):
+    """Keep evidence registration and byte-limited identity notes on their file readers."""
+    source = _input_source(value, input_path)
+    if isinstance(source, str):
+        yield source
         return
     with tempfile.TemporaryDirectory(prefix="thaliris-json-") as directory:
         path = Path(directory) / "input.json"
-        path.write_bytes(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        path.write_bytes(json.dumps(source, ensure_ascii=False).encode("utf-8"))
         yield str(path)
 
 
 _LEDGER_WRITES = {"task-update", "task-judge", "task-check", "task-promote", "task-artifact", *project_identity.MUTATIONS}
 
 
-@contextlib.contextmanager
-def _ledger_input(args: argparse.Namespace):
-    # The Core release with task_transaction accepts parsed task writes.
-    # Identity has a separate byte limit and input validation contract.
-    parsed = hasattr(core, "task_transaction")
+def _ledger_input(args: argparse.Namespace) -> dict | None:
+    """Finish all blocking input and validation before taking the task lock."""
     if args.command == "task-artifact":
-        yield None
-    elif args.command in project_identity.MUTATIONS:
-        yield identity._read_identity_input(args.input) if parsed else args.input
-    else:
-        with _inline_input(getattr(args, "json", None), args.input, parsed=parsed) as source:
-            yield source
+        return None
+    if args.command in project_identity.MUTATIONS:
+        return identity._read_identity_input(args.input)
+    source = _input_source(getattr(args, "json", None), args.input)
+    if isinstance(source, str):
+        return core._read_input(source)
+    core._check_json(source)
+    return source
 
 
 def _ledger_write(root: Path, args: argparse.Namespace) -> dict:
     actor = codex_adapter.controller_actor(args.role)
     revision = args.base_revision
-    with _ledger_input(args) as source, task_authority.checked_transaction(root):
+    source = _ledger_input(args)
+    with task_authority.checked_transaction(root):
         if args.command == "task-update":
             out = task_update(root, actor, revision, source)
         elif args.command == "task-judge":
@@ -740,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in _LEDGER_WRITES:
             out = _ledger_write(root, args)
         elif args.command == "task-evidence-register":
-            with _inline_input(args.json, args.input) as source:
+            with _input_path(args.json, args.input) as source:
                 out = codex_adapter.task_evidence_register(root, args.role, args.base_revision, source, args.controller_session_id_hash)
         elif args.command == "task-verify":
             out = codex_adapter.task_verify(root, args.role, args.check, args.handoff_id, args.agent_id_hash,
@@ -753,8 +755,7 @@ def main(argv: list[str] | None = None) -> int:
                                              observation_text=args.text, source_path=args.source_path,
                                              source_command=args.source_command, uncertainty=args.uncertainty, base_dir=args.base_dir)
         elif args.command == "task-fulfillment":
-            with _inline_input(args.json, args.input) as source:
-                out = codex_adapter.task_fulfillment(root, core._read_input(source), args.expected_sha256, args.controller_session_id_hash)
+            out = codex_adapter.task_fulfillment(root, _ledger_input(args), args.expected_sha256, args.controller_session_id_hash)
         elif args.command == "task-fulfillment-list":
             if (args.request_id is None) != (args.case_id is None):
                 raise ValueError("specify both --request-id and --case-id for an exact fulfillment lookup")
@@ -771,7 +772,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.list:
                 out = identity_basis.identity_note_list(root, include_retracted=args.include_retracted)
             else:
-                with _inline_input(args.json, args.input) as source:
+                with _input_path(args.json, args.input) as source:
                     out = identity_basis.identity_note(root, actor, source)
         elif args.command == "identity-suggest":
             from thaliris import identity_basis

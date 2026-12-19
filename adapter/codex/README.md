@@ -768,9 +768,12 @@ the anchored lifecycle digest are still checked exactly. Task state is read forw
   visible and disposable but can never bind (fail closed for that dispatch only). An
   unknown frozen constraint refuses managed control but not close-out.
 - **Ownership.** Install and admission recognize Thaliris-owned profiles first by the
-  installation receipt (`thaliris-ownership.json`, path and SHA-256 written), so a release
-  that changes rendered text needs no new historical hash entry; the historical tables
-  remain only for receipt-less legacy installations. Unknown user bytes are preserved.
+  installation receipt (`thaliris-ownership.json`, path and SHA-256 written). New
+  releases can change generated text without adding a hash. When the receipt provides
+  no match, [profile history](../../src/thaliris_codex/profile_history.py) recognizes
+  only documented filename and SHA-256 pairs. Four older installations also supply
+  evidence for recovering the execution constraint. Bytes shared by both modes
+  cannot establish Luna-only on their own. Unknown user bytes are preserved.
 - **Anchor fields.** Adapter fields absent from an older anchor (`fenced_sessions`,
   `fenced_agents`, `lifecycle_sha256`) read as their empty/`ABSENT` defaults; an absent
   lifecycle digest still refuses a ledger the anchor never recorded.

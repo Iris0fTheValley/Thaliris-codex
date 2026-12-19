@@ -152,7 +152,7 @@ def test_6_3_astra_preserves_its_target_free_instructions_and_rejects_drift(sour
 
 def test_6_2_registry_and_profile_ownership_is_filename_bound():
     # Immutable Git blobs at 13cc11a, independent of subsequent prompt changes.
-    assert "83d4c033e5340cb6000d5fd3a52a1e9d5f5862be7010c4c8fe39932093615238" in codex_adapter._KNOWN_GENERATED_ROLE_REGISTRY_DOC_HASHES
+    assert "83d4c033e5340cb6000d5fd3a52a1e9d5f5862be7010c4c8fe39932093615238" in codex_adapter.HISTORY["registry"]
     expected = {
         "thaliris-reasoning-specialist-astra-medium.toml": "74e2da41a8d5c0590ad10913317adbdd801d56fcf69a48cba98bd6cce1a58006",
         "thaliris-reasoning-specialist-xhigh.toml": "54cd19d4f834cb48fb92148184c59fa37bd7ebfdc07a27e85c8d7b2f0f3c820d",
@@ -160,7 +160,7 @@ def test_6_2_registry_and_profile_ownership_is_filename_bound():
         "thaliris-focused-implementer-xhigh.toml": "6222990f7ede58685d90b691cd64214e45bf0e5d564b8c8e74f6aaaa13e17d40",
     }
     for name, digest in expected.items():
-        assert {n for n, hashes in codex_adapter._KNOWN_GENERATED_AGENT_PROFILE_HASHES.items()
+        assert {n for n, hashes in codex_adapter.profile_history.WITNESSES.items()
                 if digest in hashes} == {name}
 
 

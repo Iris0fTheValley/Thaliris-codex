@@ -10,6 +10,7 @@ import types
 
 import pytest
 
+from tests.support.history import historical_profile_modes
 from tests.host_maintenance_test_support import authorized_host_install, legacy_file_hashes
 from thaliris_codex import codex_adapter as adapter, roles
 
@@ -91,7 +92,7 @@ def predecessor():
         assert hashlib.sha256(packs).hexdigest() == proof["role_packs_sha256"]
         assert adapter._role_pack_state(packs) == "legacy"
         assert adapter._role_pack_state(packs + b"\nuser edit") == "user"
-        assert proof["profiles"] == adapter._ROLE_SELECTION_PREDECESSOR_PROFILE_HASHES
+        assert proof["profiles"] == historical_profile_modes("ad0432ab")
         profiles = {}
         for constraint in (None, "luna-only"):
             previous = {
