@@ -322,10 +322,14 @@ def test_same_name_new_dispatch_cannot_inherit_old_call_or_completion(evidence_t
     lifecycle.handle_hook(root, "PostToolUse", {**first, "tool_response": {"task_name": NAME}})
     assert ledger(root, task_id)["pending_authorized_spawn"] == pending
     lifecycle.handle_hook(root, "PostToolUse", {**second, "tool_response": {"task_name": NAME}})
+    followup = _event(tool_name="collaboration.followup_task",
+        tool_input={"target": NAME.removeprefix("/root/"), "message": "more"})
+    assert "THALIRIS_FRESH_ROLE_SESSION_REQUIRED" in lifecycle.handle_hook(root, "PreToolUse", followup)
     lifecycle.handle_hook(root, "SubagentStart", _identity("implementer", fresh))
     records = ledger(root, task_id)["children"]
     assert all(record["managed"] and record["handoff_bound"] for record in records)
     assert records[0]["handoff_id"] != records[1]["handoff_id"]
+    assert "THALIRIS_FRESH_ROLE_SESSION_REQUIRED" in lifecycle.handle_hook(root, "PreToolUse", followup)
     lifecycle.handle_hook(root, "PostToolUse", completed)
     assert ledger(root, task_id)["children"][-1]["native_terminal_status"] is None
     assert not lifecycle.native_execution_closed(root)

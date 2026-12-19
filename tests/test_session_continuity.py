@@ -17,6 +17,7 @@ from thaliris_codex import codex_adapter, task_authority
 from thaliris_codex import lifecycle as lifecycle_module
 from tests.test_single_handoff import (  # noqa: F401  (autouse fixture import)
     _owned_task_start, handle_hook, hook_payload, hypothetical_controller_contract, lifecycle, reconcile, repo, spawn_start,
+    spawn_start_with_host_task_name,
 )
 from tests.test_evidence_continuity_adapter import (  # noqa: F401  (fixture import)
     _event, _opaque_request, _preselect, _protected_evidence_bytes, _register_requirement, _spawn, evidence_task,
@@ -67,6 +68,35 @@ def test_followup_to_managed_child_is_refused_before_it_starts_a_new_turn(tmp_pa
         tool_input={"target": "ordinary-native", "message": "ordinary"})) == ""
     after = lifecycle(root)
     assert after["children"] == before["children"] and after["pending_authorized_spawn"] is None
+
+
+def test_completed_v2_followup_redirects_relative_name_before_native_reuse(tmp_path):
+    root = repo(tmp_path)
+    _owned_task_start(root, "V2 native task name differs from thread ID", None, None)
+    spawn_start_with_host_task_name(root, "/root/integrity_1219", "native-thread-id")
+
+    def request(target, tool="collaborationfollowup_task"):
+        return handle_hook(root, "PreToolUse", hook_payload(tool_name=tool,
+            tool_input={"target": target, "message": "selected evidence"}))
+
+    assert request("integrity_1219", "collaborationsend_message") == ""
+    assert "THALIRIS_FOLLOWUP_NEW_TURN" in _reason(request("integrity_1219"))
+    # Controller-relative input is never a native status observation alias.
+    reconcile(root, "integrity_1219", {"completed": "unmatched"})
+    assert not lifecycle_module.native_execution_closed(root)
+    reconcile(root, "/root/integrity_1219", {"completed": "done"})
+    assert lifecycle_module.native_execution_closed(root)
+    before = lifecycle(root)
+    for target in ("integrity_1219", "/root/integrity_1219", "native-thread-id"):
+        reason = _reason(request(target))
+        assert "THALIRIS_FOLLOWUP_NEW_TURN" in reason
+        assert "new handoff" in reason and 'fork_turns="none"' in reason
+        assert "send_message" not in reason
+    assert not _allowed(request("integrity_1219", "send_message"))
+    assert request("/root/other/integrity_1219") == ""
+    assert request("ordinary-native") == ""
+    assert lifecycle(root) == before
+    assert _allowed(handle_hook(root, "PreToolUse", _spawn_request()))
 
 
 def test_new_turn_conflict_is_local_and_disposal_restores_the_next_dispatch(tmp_path):

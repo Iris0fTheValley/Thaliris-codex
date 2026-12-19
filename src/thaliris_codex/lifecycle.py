@@ -1850,11 +1850,30 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
         core.select_task(root, prior)
 
 
-def _managed_collaboration_target(root: Path, payload: dict[str, Any]) -> bool:
-    """Deny-only exact target evidence; unknown native targets gain no binding."""
+def _collaboration_targets(rows: list[dict[str, Any]], payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Resolve tool inputs only. Native status still requires the exact observed name."""
     tool_input = _delegation_input(payload)
     target = next((tool_input[key] for key in ("target", "agent_id", "id", "task_id", "task_name")
                    if isinstance(tool_input.get(key), str)), None)
+    if not target:
+        return []
+    target_hash = _identity_hash(target)
+    names = {target_hash}
+    tool = _tool_basename(payload.get("tool_name") or payload.get("tool") or "")
+    # V2 accepts Controller-relative task paths. A child has a different
+    # base, and its parent-message authorization remains exact and separate.
+    if (tool in {"followup_task", "send_message"} and tool_input.get("target") == target
+            and not target.startswith("/") and _controller_actor_assurance(payload) != "CHILD"):
+        names.add(_identity_hash("/root/" + target))
+    # An exact thread ID can also rule out followup, never prove V2 status.
+    return [row for row in rows if isinstance(row, dict) and (
+        row.get("task_name_hash") in names or row.get("native_agent_id_hash") == target_hash
+        or (row.get("agent_id_hash") == target_hash
+            and (tool == "followup_task" or row.get("task_name_hash") is None)))]
+
+
+def _managed_collaboration_target(root: Path, payload: dict[str, Any]) -> bool:
+    """Deny-only target evidence; unknown native targets gain no binding."""
     task_id = _active_task_id(root)
     if task_id is None:
         return _session_associated_managed_actor(root, payload)
@@ -1866,11 +1885,7 @@ def _managed_collaboration_target(root: Path, payload: dict[str, Any]) -> bool:
     if actor_hash is not None and any(child.get("managed") is True and child.get("handoff_bound") is True
             and child.get("agent_id_hash") == actor_hash for child in state["children"]):
         return True
-    if target is None:
-        return False
-    pending = _pending_reservations(state)
-    return (_child_for_native_name(state["children"], target) is not None
-        or any(_identity_hash(target) in {item.get("task_name_hash"), item.get("native_agent_id_hash")} for item in pending))
+    return bool(_collaboration_targets(state["children"] + _pending_reservations(state), payload))
 
 
 def _managed_wait_dependency(root: Path, payload: dict[str, Any]) -> bool:
@@ -7670,38 +7685,31 @@ def _isolation_classification(tool: str, tool_input: dict[str, Any], _role: str)
     return {"required": "YES", "fork_turns": "OTHER", "status": "FAIL"}
 
 
-def _managed_handoff_target(root: Path, payload: dict[str, Any]) -> dict[str, Any] | None:
-    """Find a handoff-bound collaboration target for deny-only checks."""
+def _managed_handoff_target(root: Path, payload: dict[str, Any], *, verify_authority: bool = False) -> dict[str, Any] | None:
+    """Require a unique bound recipient. Only deny-only checks may skip authority verification."""
     task_id = _active_task_id(root)
-    tool_input = _delegation_input(payload)
-    target = next((tool_input[key] for key in ("target", "agent_id", "id", "task_id", "task_name")
-                   if isinstance(tool_input.get(key), str)), None)
-    if task_id is None or target is None:
+    if task_id is None:
         return None
     try:
-        state = _load_lifecycle(_lifecycle_path(root, task_id), task_id, verify_authority=False)
+        state = _load_lifecycle(_lifecycle_path(root, task_id), task_id, verify_authority=verify_authority)
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        if verify_authority:
+            raise
         return None
-    child = _child_for_native_name(state["children"], target)
-    if child is not None and child.get("managed") is True and child.get("handoff_bound") is True:
-        return child
+    matches = _collaboration_targets(state["children"] + _pending_reservations(state), payload)
+    if len(matches) == 1 and matches[0].get("managed") is True and matches[0].get("handoff_bound") is True:
+        return matches[0]
     return None
 
 
 def _active_child_communication(root: Path, payload: dict[str, Any]) -> bool:
     """Supplement an existing live handoff before its Stop observation."""
-    task_id = _active_task_id(root)
-    if task_id is None:
-        return False
-    tool_input = _delegation_input(payload)
-    target = next((tool_input[key] for key in ("target", "agent_id", "id", "task_id", "task_name")
-                   if isinstance(tool_input.get(key), str)), None)
-    if target is None:
-        return False
-    state = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
-    child = _child_for_native_name(state["children"], target)
-    return bool(child is not None and child.get("managed") is True and child.get("handoff_bound") is True
-        and child.get("management_disposition") != "ABANDONED_DEPENDENCY"
+    child = _managed_handoff_target(root, payload, verify_authority=True)
+    return child is not None and _can_supplement(child)
+
+
+def _can_supplement(child: dict[str, Any]) -> bool:
+    return (child.get("management_disposition") != _DISPOSED
         and not _native_execution_terminal(child) and child.get("native_terminal_status") != "not_found"
         and not child.get("native_status_conflict") and child.get("stop_observed") is None)
 
@@ -7859,16 +7867,16 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             if _managed_control_dependency(payload, root):
                 return _permission_deny("THALIRIS_ACTIVE_OWNER_REQUIRED: ACTIVE control requires the owning Hook session; use direct codex-bootstrap for recovery evidence.")
             return ""
-        if normalized == "followup_task" and _managed_handoff_target(root, payload):
+        if normalized == "followup_task" and (child := _managed_handoff_target(root, payload)):
             # followup_task asks the native child to run another turn. A new
             # turn never inherits the old handoff, so refuse it before it
             # becomes an after-the-fact identity conflict.
             _best_effort_record(_record_controller_guard_event, root, payload, "CHILD_FOLLOWUP", "blocked")
+            hint = " For a live child, send supplemental evidence with send_message." if _can_supplement(child) else ""
             return _permission_deny(
-                "THALIRIS_FOLLOWUP_NEW_TURN: followup_task starts a new native turn on a managed child, and that turn"
-                " cannot inherit its handoff. Give a live child selected supplemental evidence with send_message, or put"
-                " the selected evidence in a new handoff and spawn a fresh named-role child with fork_turns=\"none\".")
-        if normalized in {"send_message", "followup_task", "send_input"} and _active_child_communication(root, payload):
+                "THALIRIS_FOLLOWUP_NEW_TURN: a new native turn cannot inherit this child's handoff."
+                ' Put the selected evidence in a new handoff and spawn a fresh named-role child with fork_turns="none".' + hint)
+        if normalized in {"send_message", "send_input"} and _active_child_communication(root, payload):
             return ""
         if operation == "task-verify" and payload.get("readonly") is True:
             # A bound readonly role verifies through its own exact handoff, never as the Controller.
