@@ -22,11 +22,11 @@ from .runtime_identity import WINDOWS_LAUNCHER_BINDING
 NAME = "thaliris-preflight.ps1"
 
 
-def degraded_source(previous: bool = False) -> str:
+def degraded_source(previous: bool = False, *, pre_parity: bool = False) -> str:
     """Small inline policy also survives a damaged preflight/trampoline.
 
     ``previous`` renders the exact 0.5.4 policy for installed-byte recognition;
-    the current policy also classifies every parallel reservation as managed.
+    pre-parity generations checked parallel reservations but only exact names.
     """
     source = r'''
 function Present($path) {
@@ -74,11 +74,12 @@ function FreshUnmanaged($h) {
 }
 function ManagedTarget($h) {
   try {
-    $target=$h.tool_input.target; if (-not $target) { $target=$h.tool_input.id }
+    #TARGET_INPUT
     if (-not $target) { return $false }
     $path=if ($h.cwd) {[IO.Path]::GetFullPath([string]$h.cwd)} else {[Environment]::CurrentDirectory}
+    #TARGET_BASE
     while ($path -and -not (Present (Join-Path $path '.git'))) { $path=[IO.Path]::GetDirectoryName($path) }
-    if (-not $path) { return $false }
+    #TARGET_ROOT
     $p=Join-Path $path '.context/audit/lifecycle'; Unlinked $p
     if (-not (Present $p)) { return $false }
     if (-not $h.session_id) { return $false }
@@ -90,9 +91,7 @@ function ManagedTarget($h) {
     $f=Join-Path $p ($key+'.json'); Unlinked $f
     $v=[IO.File]::ReadAllText($f)|ConvertFrom-Json
     if ($v.task_id -cne $a.task_id) { return $false }
-    foreach ($child in $v.children) { if ($child.managed -eq $true -and ($child.task_name_hash -ceq $hash -or ($null -eq $child.task_name_hash -and $child.agent_id_hash -ceq $hash))) { return $true } }
-    if ($v.pending_authorized_spawn.task_name_hash -ceq $hash -or $v.pending_authorized_spawn.native_agent_id_hash -ceq $hash) { return $true }
-    #PARALLEL_RESERVATIONS
+    #TARGET_ROWS
   } catch {}
   return $false
 }
@@ -127,9 +126,48 @@ function Degraded($detail,$code='THALIRIS_RUNTIME_DRIFT') {
   @{hookSpecificOutput=$o}|ConvertTo-Json -Depth 32 -Compress|Write-Output
 }
 '''
-    source = source.replace("    #PARALLEL_RESERVATIONS\n", "" if previous else
-        "    foreach ($item in @($v.pending_authorized_spawns)) { if ($null -ne $item -and ($item.task_name_hash -ceq $hash"
-        " -or $item.native_agent_id_hash -ceq $hash)) { return $true } }\n")
+    if previous or pre_parity:
+        target_input = "$target=$h.tool_input.target; if (-not $target) { $target=$h.tool_input.id }"
+        target_base = ""
+        target_root = "if (-not $path) { return $false }"
+        rows = r'''
+    foreach ($child in $v.children) { if ($child.managed -eq $true -and ($child.task_name_hash -ceq $hash -or ($null -eq $child.task_name_hash -and $child.agent_id_hash -ceq $hash))) { return $true } }
+    if ($v.pending_authorized_spawn.task_name_hash -ceq $hash -or $v.pending_authorized_spawn.native_agent_id_hash -ceq $hash) { return $true }
+'''
+        if not previous:
+            rows += "foreach ($item in @($v.pending_authorized_spawns)) { if ($null -ne $item -and ($item.task_name_hash -ceq $hash -or $item.native_agent_id_hash -ceq $hash)) { return $true } }"
+    else:
+        # Mirror lifecycle._collaboration_targets. Only the task-name candidate
+        # set expands. A thread ID remains exact and grants no status or binding.
+        target_input = r'''
+    $i=$h.tool_input
+    if ($i -isnot [pscustomobject] -or !$i.psobject.Properties.Name) {
+      if ($h.input -is [pscustomobject]) { $i=$h.input } elseif ($i -isnot [pscustomobject]) { $i=$h }
+    }
+    $target=$null
+    foreach ($k in 'target','agent_id','id','task_id','task_name') { if ($i.$k -is [string]) { $target=$i.$k;break } }
+'''
+        # Use only the marked cwd without Git. The marker grants no authority.
+        # Association and ledger reads below still check every ancestor.
+        from .lifecycle import PROJECT_ACTIVATION_MARKER
+        target_base = "$root=$path"
+        target_root = r'''
+    if (!$path) {
+      $path=$root
+      $p=Join-Path $path '__MARKER__'; Unlinked $p
+      if (([IO.File]::ReadAllText($p)|ConvertFrom-Json).format -cne 'thaliris-project-activation-v1') { return $false }
+    }
+'''.replace("__MARKER__", PROJECT_ACTIVATION_MARKER)
+        rows = r'''
+    $follow=$tool -cmatch '(^|\.|^collaboration)followup_task$'
+    $names=@($hash)
+    if (($follow -or $tool -cmatch '(^|\.|^collaboration)send_message$') -and $i.target -is [string] -and !$target.StartsWith('/') -and $null -eq $h.agent_id -and $null -eq $h.agent_type) { $names+=IdentityHash ('/root/'+$target) }
+    foreach ($r in @($v.children|Where-Object managed -eq $true)+@($v.pending_authorized_spawn)+@($v.pending_authorized_spawns)) {
+      if ($names -ccontains $r.task_name_hash -or $r.native_agent_id_hash -ceq $hash -or ($r.agent_id_hash -ceq $hash -and ($follow -or $null -eq $r.task_name_hash))) { return $true }
+    }
+'''
+    source = source.replace("#TARGET_INPUT", target_input).replace("#TARGET_ROWS", rows)
+    source = source.replace("#TARGET_BASE", target_base).replace("#TARGET_ROOT", target_root)
     source = source.replace("  #XHOST_REFUSAL\n", "" if previous else r'''
 if ($env:THALIRIS_HANDOFF_ID -or (Present "$env:USERPROFILE/.thaliris/xhost-sessions/$(IdentityHash $h.session_id).json")) { $control=$true }
 ''')
@@ -138,7 +176,23 @@ if ($env:THALIRIS_HANDOFF_ID -or (Present "$env:USERPROFILE/.thaliris/xhost-sess
     return "\n".join(line.strip() for line in source.splitlines() if line.strip() and not line.lstrip().startswith("#"))
 
 
-def _runtime_scan(legacy: bool) -> str:
+def _runtime_scan(legacy: bool, *, inline: bool = False) -> str:
+    if inline:
+        # The recovery literal must fit cmd's 8191 characters. Stop at the
+        # first mismatch. Only a complete scan can admit replay or prove a
+        # stale Host. The on-disk preflight still reports a full drift list.
+        return r'''
+  $missing=$expected.Clone()
+  foreach ($item in (Get-ChildItem -LiteralPath $venv -Recurse -Force)) {
+    SafePath $item.FullName
+    if ($item.PSIsContainer) { continue }
+    $name=$item.FullName.Substring($venv.Length).TrimStart('\').Replace('\','/')
+    if ((FileHash $item.FullName) -cne $expected[$name]) { throw ('runtime file mismatch: '+$name) }
+    $missing.Remove($name)
+  }
+  if ($missing.Count) { throw ('missing runtime files: '+($missing.Keys -join ',')) }
+  if ((FileHash $exe) -cne $m.executable_sha256) { throw 'launcher manifest hash mismatch' }
+'''
     if legacy:
         # Frozen inline recovery policy. Its literal bytes are part of both
         # historical ownership and the Windows command line size contract.
@@ -202,7 +256,7 @@ def _runtime_scan(legacy: bool) -> str:
 '''
 
 
-def _platform_source(previous: bool = False, *, legacy: bool = False) -> str:
+def _platform_source(previous: bool = False, *, legacy: bool = False, pre_parity: bool = False) -> str:
     legacy = legacy or previous
     return (r'''$ErrorActionPreference='Stop'
 function HashBytes($bytes) {
@@ -217,12 +271,12 @@ function SafePath($path) {
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('linked path: '+$path) }
     if ($item -is [IO.FileInfo]) { $item=$item.Directory } else { $item=$item.Parent }
   }
-''' if legacy else r'''  while ($path) {
+''' if previous or pre_parity else r'''  while ($path) {
     if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw ('linked path: '+$path) }
     $path=[IO.Path]::GetDirectoryName($path)
   }
 ''') + r'''}
-''' + degraded_source(previous) + r'''
+''' + degraded_source(previous, pre_parity=pre_parity) + r'''
 function AssertRuntime($bytes,$exe,$identity) {
   if ($identity -cnotmatch '^[0-9a-f]{64}$' -or (HashBytes $bytes) -cne $identity) { throw 'runtime manifest identity mismatch' }
   $m=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
@@ -234,7 +288,7 @@ function AssertRuntime($bytes,$exe,$identity) {
     if ($e.Name -match '(^|/)\.\.?(/|$)|\\|^/|:' -or $e.Value -cnotmatch '^[0-9a-f]{64}$') { throw 'invalid manifest entry' }
     $expected[$e.Name]=$e.Value
   }
-  if (-not $expected.ContainsKey('pyvenv.cfg')) { throw 'missing venv configuration pin' }''' + _runtime_scan(legacy) + r'''  $location=Join-Path $venv 'thaliris-runtime-location.json'
+  if (-not $expected.ContainsKey('pyvenv.cfg')) { throw 'missing venv configuration pin' }''' + _runtime_scan(legacy, inline=legacy and not (previous or pre_parity)) + r'''  $location=Join-Path $venv 'thaliris-runtime-location.json'
   if (Test-Path -LiteralPath $location) {
     SafePath $location
     if (-not $expected.ContainsKey('thaliris-runtime-location.json')) { throw 'runtime location anchor is not pinned' }
@@ -434,7 +488,7 @@ try {
                          + result.stderr.decode("utf-8", errors="replace").strip())
 
 
-def recovery_source(previous: bool = False, pin: bool = False) -> str:
+def recovery_source(previous: bool = False, pin: bool = False, *, pre_parity: bool = False) -> str:
     """Literal recovery policy survives removed uninstall entrypoints.
 
     Inline recovery retains the original full scan and shared replay parser.
@@ -477,7 +531,7 @@ function Stale($m,$n,$w) {
   } catch { return $false }
 }
 ''' if pin else ""
-    return _strip(_platform_source(legacy=True) + stale + r'''
+    return _strip(_platform_source(legacy=True, pre_parity=pre_parity) + stale + r'''
 try {
   $hostHome=[IO.Path]::GetDirectoryName($env:THALIRIS_INSTALL_MANIFEST)
   $journal=Join-Path $hostHome 'thaliris-host-transition.json'
@@ -505,11 +559,14 @@ def _strip(source: str) -> str:
 
 # The on-disk preflight digest pinned by 0.5.4 and earlier entry literals.
 _PREVIOUS_PREFLIGHT_SHA256 = "e8974be7983125d9c3d592df9e1121b07608623f87926302984f7c24b436c542"
-# Exact script pin before the single-pass scan and pending diagnostic.
-_PRE_SCAN_PREFLIGHT_SHA256 = "ab366cabdfe24329d578e4d876ea92c69c6895f01328b87e7675e3a5d4f7f278"
+# These generations share one frozen inline recovery policy.
+PRIOR_PREFLIGHT_PINS = {
+    "pre_scan": "ab366cabdfe24329d578e4d876ea92c69c6895f01328b87e7675e3a5d4f7f278",
+    "pre_parity": "c23fe667efb891b273de8a65a39787895ae3c41bd5e06f6d08623f00c8fbaa64",
+}
 
 
-def entry_source(previous: bool = False, *, pre_scan: bool = False) -> str:
+def entry_source(previous: bool = False, *, prior: str | None = None) -> str:
     if previous:
         return (
             "$ErrorActionPreference='Stop';try{"
@@ -523,7 +580,7 @@ def entry_source(previous: bool = False, *, pre_scan: bool = False) -> str:
             + "}else{"
             + "@{ok=$false;status='THALIRIS_RUNTIME_IDENTITY_MISMATCH';execution_assurance='UNKNOWN';diagnostic=$_.Exception.Message}|ConvertTo-Json -Compress|Write-Output};exit 1}"
         )
-    digest = _PRE_SCAN_PREFLIGHT_SHA256 if pre_scan else hashlib.sha256(script_bytes()).hexdigest()
+    digest = PRIOR_PREFLIGHT_PINS[prior] if prior else hashlib.sha256(script_bytes()).hexdigest()
     # Run the hashed bytes themselves: `& file.ps1` is refused under the
     # default Restricted execution policy and would reread a mutable file.
     # The preflight digest is part of the Hook script the Host pins, so a
@@ -536,16 +593,16 @@ def entry_source(previous: bool = False, *, pre_scan: bool = False) -> str:
         f"if($a -cne '{digest}'){{throw 'preflight hash mismatch'}};"
         "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($b)));exit $LASTEXITCODE}catch{"
         + "$cause=$_.Exception.Message;if($env:THALIRIS_HOOK_EVENT){"
-        + recovery_source()
+        + recovery_source(pre_parity=bool(prior))
         + "}else{"
         + "@{ok=$false;status='THALIRIS_RUNTIME_IDENTITY_MISMATCH';execution_assurance='UNKNOWN';diagnostic=$cause}|ConvertTo-Json -Compress|Write-Output};exit 1}"
     )
 
 
 @cache
-def command_entry(previous: bool = False, *, pre_scan: bool = False) -> str:
+def command_entry(previous: bool = False, *, prior: str | None = None) -> str:
     """Pack one literal policy to fit cmd's physical 8191-character line."""
-    return packed_literal_without_variables(entry_source(previous, pre_scan=pre_scan))
+    return packed_literal_without_variables(entry_source(previous, prior=prior))
 
 
 def encoded_entry() -> str:

@@ -58,29 +58,40 @@ def test_frozen_054_renderings_keep_installed_bytes_recognizable():
     assert "& $p;" not in host_preflight.entry_source()  # never a policy-gated script file
 
 
-def test_prior_scan_generation_is_owned_but_not_current(tmp_path, pinned_test_thaliris):
+@pytest.mark.parametrize(("prior", "entry_sha", "pack"), [
+    ("pre_scan", "4ba4c792b267abc1770d06b45550ff55999e168e1f9b9160264910e41dda2dba",
+     host_preflight.packed_literal_without_variables),
+    ("pre_parity", "2b6cd34c27f9b2696706273a013493ede50ec8acfaf989c75526a832b07266dd",
+     host_preflight.packed_literal_without_variables),
+    ("pre_parity", "2b6cd34c27f9b2696706273a013493ede50ec8acfaf989c75526a832b07266dd",
+     host_preflight.packed_hook_literal),
+])
+def test_prior_generation_is_owned_but_not_current(tmp_path, pinned_test_thaliris, prior, entry_sha, pack):
     exe, sha = pinned_test_thaliris
     manifest = runtime_identity.manifest_bytes(exe)
     pin = runtime_identity.manifest_identity(manifest)
-    assert hashlib.sha256(host_preflight.entry_source(pre_scan=True).encode()).hexdigest() == (
-        "4ba4c792b267abc1770d06b45550ff55999e168e1f9b9160264910e41dda2dba")
-    old_runner = lifecycle.host_run_script_bytes(exe, pin, pre_scan=True)
+    assert hashlib.sha256(host_preflight.entry_source(prior=prior).encode()).hexdigest() == entry_sha
+    recovery = host_preflight.recovery_source(pin=True, pre_parity=True)
+    assert hashlib.sha256(recovery.encode()).hexdigest() == (
+        "8693a7443f1915567db8b8192c942c1bd09c9bed81d45a7a1800e7a2d6f459d7")
+    old_runner = lifecycle.host_run_script_bytes(exe, pin, prior=prior)
     assert lifecycle.installed_run_script_identity(old_runner) == (exe, pin)
     assert lifecycle.installed_run_script_identity(old_runner + b"rem user change") is None
     script = tmp_path / lifecycle.HOST_HOOK_SCRIPT_NAME
     script.write_bytes(lifecycle.host_hook_script_bytes())
     (tmp_path / host_preflight.NAME).write_bytes(host_preflight.script_bytes())
     (tmp_path / runtime_identity.MANIFEST_NAME).write_bytes(manifest)
-    old = lifecycle._pinned_host_source(script, exe, sha, pin, "Stop", pre_scan=True)
-    old_hook = lifecycle.host_hook_script_bytes(pre_scan=True)
-    assert host_preflight.command_entry(pre_scan=True).encode() in old_hook
+    old = lifecycle._pinned_host_source(script, exe, sha, pin, "Stop", prior=prior)
+    old_hook = lifecycle.host_hook_script_bytes(prior=prior)
+    assert recovery in old
+    assert host_preflight.command_entry(prior=prior).encode() in old_hook
     assert hashlib.sha256(old_hook).hexdigest() in old
     prefix = 'powershell.exe -NoProfile -NonInteractive -Command "'
     handler = {"type": "command", "timeout": 60,
-               "command": prefix + host_preflight.packed_literal_without_variables(old) + '"'}
+               "command": prefix + pack(old) + '"'}
     assert lifecycle._host_hook_command_is_managed(handler, "Stop", tmp_path)
     assert not lifecycle._host_hook_command_is_managed(handler, "Stop", tmp_path, require_current_pin=True)
-    handler["command"] = prefix + host_preflight.packed_literal_without_variables(old + ";echo changed") + '"'
+    handler["command"] = prefix + pack(old + ";echo changed") + '"'
     assert not lifecycle._host_hook_command_is_managed(handler, "Stop", tmp_path)
 
 
@@ -149,11 +160,78 @@ def test_genuine_drift_reports_its_cause_under_restricted_policy(tmp_path, pinne
     assert "platform preflight unavailable" not in context and "thaliris_codex/cli.py" in context
 
 
+@windows
+@pytest.mark.parametrize("damage", ["runtime", "preflight", "trampoline", "non_git"])
+def test_degraded_collaboration_matches_lifecycle(tmp_path, pinned_test_thaliris, damage):
+    """Exercise both packed recovery entries and the on-disk preflight."""
+    repo = tmp_path
+    if damage == "non_git":
+        repo = tmp_path / "nested"
+        repo.mkdir()
+        marker = tmp_path / lifecycle.PROJECT_ACTIVATION_MARKER
+        marker.parent.mkdir()
+        marker.write_text('{"format":"thaliris-project-activation-v1"}')
+    command, home = _windows_hook(repo, pinned_test_thaliris[0])
+    if damage == "preflight":
+        (home / host_preflight.NAME).unlink()
+    if damage == "trampoline":
+        (home / lifecycle.HOST_HOOK_SCRIPT_NAME).unlink()
+    digest = lifecycle._identity_hash
+    task = "adf16584-f390-4bfe-9c1f-af7eec63a006"
+    audit = tmp_path / ".context/audit"
+    association = audit / f"session-tasks/{digest('owner')}.json"
+    association.parent.mkdir(parents=True)
+    association.write_text(json.dumps({"version": 1, "task_id": task}))
+    ledger = audit / f"lifecycle/{digest(task)[:24]}.json"
+    ledger.parent.mkdir()
+    named = {"managed": True, "task_name_hash": digest("/root/one"), "agent_id_hash": digest("thread")}
+    pending = {"task_name_hash": digest("/root/two")}
+    parallel = {"task_name_hash": digest("/root/group/three"), "native_agent_id_hash": digest("reserved")}
+    ordinary = {"managed": False, "task_name_hash": digest("/root/ordinary")}
+    data = json.dumps({"task_id": task, "children": [named, ordinary], "pending_authorized_spawn": pending,
+                       "pending_authorized_spawns": [parallel]})
+    ledger.write_text(data)
+    cases = [
+        ("collaboration.followup_task", {"target": "one"}, {}),
+        ("collaborationsend_message", {"target": "group/three"}, {}),
+        ("followup_task", {"agent_id": "thread"}, {}),
+        ("send_message", {"target": "ordinary"}, {}),
+    ]
+    if damage == "runtime":
+        cases += [
+            ("send_message", {"target": "two"}, {}),
+            ("send_message", {"target": "/root/one"}, {"agent_id": "child"}),
+            ("followup_task", {"target": "thread"}, {}),
+            ("send_message", {"target": "thread"}, {}),
+            ("send_message", {"target": "one"}, {"agent_id": "child"}),
+            ("followup_task", {"target": "one"}, {"agent_type": "worker"}),
+            ("followup_task", {"target": "unknown", "id": "thread"}, {}),
+            ("followup_task", {"task_name": "two"}, {}),
+            ("followup_task", {"task_id": "/root/two"}, {}),
+            ("send_input", {"target": "one"}, {}),
+            ("send_input", {}, {"input": {"id": "reserved"}}),
+        ]
+    for tool, arguments, extra in cases:
+        payload = {"session_id": "owner", "tool_name": tool, "tool_input": arguments, **extra}
+        expected = lifecycle._collaboration_targets([named, pending, parallel], payload)
+        output = _context(_run(command, tmp_path, home, payload, THALIRIS_HANDOFF_ID="", **RESTRICTED))
+        assert "THALIRIS_RUNTIME_DRIFT" in output["additionalContext"]
+        assert output.get("permissionDecision") == ("deny" if expected else None), payload
+    if damage == "non_git":
+        payload = {"session_id": "owner", "tool_name": "followup_task", "tool_input": {"target": "one"}}
+        for cwd in (repo, tmp_path):
+            if cwd == tmp_path:
+                marker.write_text("{}")
+            output = _context(_run(command, repo, home, {**payload, "cwd": str(cwd)}, THALIRIS_HANDOFF_ID=""))
+            assert "permissionDecision" not in output
+    assert ledger.read_text() == data
+
+
 def _upgrade(tmp_path, exe, monkeypatch, generation):
     """Host loaded hooks for generation G0; disk now holds committed G1."""
     real = lifecycle.host_hook_script_bytes
     earlier = real() + b"rem earlier committed generation\r\n"
-    monkeypatch.setattr(lifecycle, "host_hook_script_bytes", lambda previous=False, *, pre_scan=False: earlier)
+    monkeypatch.setattr(lifecycle, "host_hook_script_bytes", lambda previous=False, *, prior=None: earlier)
     stale_command, home = _windows_hook(tmp_path, exe, drift=False)
     monkeypatch.setattr(lifecycle, "host_hook_script_bytes", real)
     hook = home / lifecycle.HOST_HOOK_SCRIPT_NAME
@@ -170,6 +248,10 @@ def _upgrade(tmp_path, exe, monkeypatch, generation):
         archive.write_text(json.dumps(record, sort_keys=True) + "\n")
     if generation == "damaged_current":
         (exe.parent.parent / "Lib/site-packages/thaliris_codex/cli.py").write_text("tampered runtime")
+    if generation == "missing_file":
+        (exe.parent.parent / "Lib/site-packages/thaliris_codex/cli.py").unlink()
+    if generation == "extra_file":
+        (exe.parent.parent / "Lib/site-packages/unlisted.py").write_text("unexpected runtime file")
     if generation == "foreign_hook":
         hook.write_bytes(real() + b"rem not the committed generation\r\n")
     if generation == "damaged_preflight":
@@ -181,6 +263,7 @@ def _upgrade(tmp_path, exe, monkeypatch, generation):
 
 @windows
 @pytest.mark.parametrize("generation", ["committed", "absent", "uncommitted", "unrelated", "damaged_current",
+                                        "missing_file", "extra_file",
                                         "foreign_hook", "damaged_preflight", "missing_preflight"])
 def test_unrestarted_host_after_upgrade_is_distinguished_from_drift(tmp_path, pinned_test_thaliris, monkeypatch,
                                                                      generation):

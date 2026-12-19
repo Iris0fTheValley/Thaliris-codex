@@ -433,7 +433,7 @@ def _v041_host_run_script_bytes(executable: Path, runtime_sha256: str) -> bytes:
     ).encode("ascii")
 
 
-def host_hook_script_bytes(previous: bool = False, *, pre_scan: bool = False) -> bytes:
+def host_hook_script_bytes(previous: bool = False, *, prior: str | None = None) -> bytes:
     """Reach exact actor navigation even when cwd has no ancestor marker.
 
     The verified receiver performs repository selection. This does not create
@@ -443,10 +443,9 @@ def host_hook_script_bytes(previous: bool = False, *, pre_scan: bool = False) ->
     begin = old.index(b'set "_thaliris_search_dir=%CD%"\r\n')
     end = old.index(b':thaliris_dispatch\r\n', begin)
     script = old[:begin] + old[end:]
-    if pre_scan:
-        # Only the preflight pin changed in this generation's entry.
+    if prior:
         script = script.replace(host_preflight.command_entry().encode("ascii"),
-                                host_preflight.command_entry(pre_scan=True).encode("ascii"))
+                                host_preflight.command_entry(prior=prior).encode("ascii"))
     return script
 
 
@@ -508,13 +507,13 @@ def _pre_catalog_recovery_host_hook_script_bytes(previous: bool = True) -> bytes
     ).encode("ascii")
 
 
-def host_run_script_bytes(executable: Path, runtime_sha256: str, previous: bool = False, *, pre_scan: bool = False) -> bytes:
+def host_run_script_bytes(executable: Path, runtime_sha256: str, previous: bool = False, *, prior: str | None = None) -> bytes:
     """Render the installed command used for bootstrap and managed CLI calls."""
     if not re.fullmatch(r"[0-9a-f]{64}", runtime_sha256):
         raise ValueError("invalid installed runtime identity")
     if any(character in str(executable) for character in ('"', "%", "!", "`", "\r", "\n")):
         raise ValueError("runtime path is unsafe for cmd")
-    entry = host_preflight.command_entry(previous, pre_scan=pre_scan)
+    entry = host_preflight.command_entry(previous, prior=prior)
     return (
         "@echo off\r\n"
         "setlocal DisableDelayedExpansion\r\n"
@@ -553,7 +552,7 @@ def installed_run_script_identity(contents: bytes) -> tuple[Path, str] | None:
     try:
         return (path, identity.group(1)) if contents in {
             host_run_script_bytes(path, identity.group(1)),
-            host_run_script_bytes(path, identity.group(1), pre_scan=True),
+            *(host_run_script_bytes(path, identity.group(1), prior=key) for key in host_preflight.PRIOR_PREFLIGHT_PINS),
             host_run_script_bytes(path, identity.group(1), previous=True),
             _previous_host_run_script_bytes(path, identity.group(1)),
             _v041_host_run_script_bytes(path, identity.group(1)),
@@ -655,7 +654,7 @@ def _v041_pinned_host_command(script: Path, executable: Path, executable_sha256:
 
 def _pinned_host_source(script: Path, executable: Path, executable_sha256: str,
                         runtime_sha256: str | None, event: str, *, previous: bool = False,
-                        v054: bool = False, pre_scan: bool = False) -> str:
+                        v054: bool = False, prior: str | None = None) -> str:
     """Build the generated inline Host check; modified trampoline bytes cannot skip it.
 
     The historical variants render earlier registrations for exact recognition.
@@ -666,7 +665,7 @@ def _pinned_host_source(script: Path, executable: Path, executable_sha256: str,
     }
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     script_sha = hashlib.sha256(_pre_repository_association_host_hook_script_bytes() if previous
-                                else host_hook_script_bytes(previous=v054, pre_scan=pre_scan)).hexdigest()
+                                else host_hook_script_bytes(previous=v054, prior=prior)).hexdigest()
     old = previous or v054
     if old:
         data = base64.b64encode(text.encode("utf-8")).decode("ascii")
@@ -688,7 +687,7 @@ def _pinned_host_source(script: Path, executable: Path, executable_sha256: str,
         "$env:THALIRIS_HOOK_EVENT=$p.event;$env:THALIRIS_EXECUTABLE=$p.executable;"
         "$env:THALIRIS_INSTALL_MANIFEST=Join-Path ([IO.Path]::GetDirectoryName($p.script)) 'thaliris-install.json';"
         + ("" if old else "$cause=$_.Exception.Message;")
-        + "\n" + host_preflight.recovery_source(previous=old, pin=not old)
+        + "\n" + host_preflight.recovery_source(previous=old, pin=not old, pre_parity=bool(prior))
         + "\nexit 0}"
 
     )
@@ -743,9 +742,12 @@ def _pinned_host_payload(command: str, *, current_only: bool = False) -> dict[st
             return payload
         if current_only:
             return None
+        prior = _pinned_host_source(*args, prior="pre_parity")
         if command not in {
+            packed_prefix + host_preflight.packed_hook_literal(prior) + '"',
+            packed_prefix + host_preflight.packed_literal_without_variables(prior) + '"',
             packed_prefix + host_preflight.packed_literal_without_variables(_pinned_host_source(*args)) + '"',
-            packed_prefix + host_preflight.packed_literal_without_variables(_pinned_host_source(*args, pre_scan=True)) + '"',
+            packed_prefix + host_preflight.packed_literal_without_variables(_pinned_host_source(*args, prior="pre_scan")) + '"',
             _legacy_pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"]),
             _v041_pinned_host_command(Path(payload["script"]), Path(payload["executable"]), payload["sha"], payload["runtime"], payload["event"], payload["abi"]),
             'powershell.exe -NoProfile -NonInteractive -Command "' + host_preflight.packed_literal_without_variables(
@@ -836,7 +838,8 @@ def _host_hook_command_is_managed(
         if not script.is_absolute() or script.resolve(strict=True) != (codex_home / HOST_HOOK_SCRIPT_NAME).resolve(strict=True):
             return False
         if script.is_symlink() or script.read_bytes() not in {
-            host_hook_script_bytes(), host_hook_script_bytes(pre_scan=True), host_hook_script_bytes(previous=True),
+            host_hook_script_bytes(), host_hook_script_bytes(previous=True),
+            *(host_hook_script_bytes(prior=key) for key in host_preflight.PRIOR_PREFLIGHT_PINS),
             _pre_repository_association_host_hook_script_bytes(), _pre_catalog_recovery_host_hook_script_bytes(),
             _v041_host_hook_script_bytes(), _previous_host_hook_script_bytes(), _legacy_host_hook_script_bytes()
         }:
