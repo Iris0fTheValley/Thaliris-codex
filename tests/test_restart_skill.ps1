@@ -1,6 +1,8 @@
 #requires -Version 7.3
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../skills/thaliris-restart/scripts/restart.ps1')
+Add-Type -LiteralPath (Join-Path $PSScriptRoot '../skills/thaliris-restart/scripts/DesktopRestart.cs')
+function New-DesktopRestart { throw 'Unexpected desktop access' }
 $temp = [IO.Directory]::CreateTempSubdirectory('thaliris-test-').FullName
 function Get-RestartDirectory { $temp }
 function Start-Process { throw 'Unexpected launch' }
@@ -140,31 +142,48 @@ try {
     $package.IsDevelopmentMode=$false
     Reject { Resolve-DesktopPair @($package,$package) $snapshot 5 } 'healthy Store'
 
-    # Exercise the Watch handshake and its actual guard, with simulated exit, time and launch.
+    # Real checkpoint and guard, simulated desktop, activation and monotonic time.
     & {
+        $claim = Join-Path $temp "desktop-10-$($pair.app.start).once"
+        $freshMain = New-TestProcess $desktop 40 1
+        $freshServer = New-TestProcess $patched 41 40 'codex.exe app-server'
+        $changedSource = New-TestProcess $current 42 40 'codex.exe app-server'
         $live[10] | Add-Member ScriptMethod WaitForExit {
             $this.calls++
+            if ($scenario -eq 'no-exit') { $events.clock.ElapsedMilliseconds = 120000; return $false }
             return $this.calls -ge 2
         }
         function Test-Expired { return $events.expired }
-        $openPending = ${function:Open-IfPending}
-        function Open-IfPending($Row, $Helpers, $Timer) {
-            if ($scenario -eq 'timeout') { $Timer = @{ElapsedMilliseconds=15000} }
-            & $openPending $Row $Helpers $Timer
+        function New-RestartTimer {
+            $events.clock = @{ElapsedMilliseconds=0}
+            $events.clock
         }
         function Start-Sleep($Milliseconds) {
             Expect $Milliseconds 500
             $events.sleeps++
+            $events.clock.ElapsedMilliseconds += 500
             if ($scenario -eq 'unlock') { $busy.Dispose() }
             if ($scenario -eq 'cancel') { Expect (Step Cancel $ticket).status CANCELLED }
             if ($scenario -eq 'expire') { $events.expired = $true }
         }
         function Get-CimInstance($ClassName, $Filter) {
-            if ($Filter -match 'codex\.exe') { return $snapshot }
+            if ($Filter -match 'codex\.exe') {
+                if ($events.closes -and $live[10].calls -ge 2) {
+                    $events.observations++
+                    if ($scenario -eq 'delayed' -and $events.observations -le 32) { return $freshMain }
+                    if ($scenario -eq 'unconfirmed') { return $freshMain }
+                    if ($scenario -eq 'source') { return @($freshMain,$changedSource) }
+                    return @($freshMain,$freshServer)
+                }
+                if ($scenario -eq 'changed' -and (Test-Path -LiteralPath "$path.$ticket.watch")) {
+                    return @($freshMain,$freshServer)
+                }
+                return $snapshot
+            }
             Expect $Filter "Name='ChatGPT.exe'"
             Expect $live[10].calls 2
             $events.scans++
-            if ($scenario -eq 'persistent') { return $bridge }
+            if ($scenario -eq 'persistent' -or ($scenario -eq 'delayed' -and $events.scans -le 32)) { return $bridge }
             if ($events.scans -eq 1) {
                 if ($scenario -in 'drain','cancel','expire','new') { return $bridge }
                 if ($scenario -eq 'unknown') { return @{SessionId=5; ExecutablePath=$null} }
@@ -175,22 +194,38 @@ try {
             if ($events.scans -eq 2) {
                 if ($scenario -in 'new','last-moment') { return $other }
                 if ($scenario -eq 'expire-at-launch') { $events.expired=$true }
+                if ($scenario -eq 'timeout') { $events.clock.ElapsedMilliseconds=120000 }
             }
         }
-        function Start-Process($FilePath,$ArgumentList,$WindowStyle) {
-            Expect $FilePath (Join-Path $env:WINDIR 'explorer.exe')
-            Expect $ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
-            Expect $WindowStyle Hidden
-            $events.launches++
-            if ($scenario -eq 'launch-error') { throw [IO.IOException]::new('Launch failed', -2147024864) }
+        function New-DesktopRestart {
+            $client = [pscustomobject]@{}
+            $client | Add-Member ScriptMethod RequestExit {
+                Expect $args[0] 10
+                Expect $args[1] $live[10].StartTime.ToFileTimeUtc()
+                Expect $args[2] 5
+                $events.closes++
+                if ($scenario -eq 'exit-error') { throw 'Exit refused' }
+                if ($scenario -eq 'denied') { return 5 }
+                if ($scenario -eq 'late-error') { $live[10].HasExited = $true; return 351 }
+                return 0
+            }
+            $client | Add-Member ScriptMethod OpenDesktop {
+                Expect (Test-Path -LiteralPath $claim) $true
+                $events.launches++
+                if ($scenario -eq 'launch-error') { throw [IO.IOException]::new('Launch failed', -2147024864) }
+                return 40
+            }
+            $client
         }
         function Test-WatchCase($scenario, $scans, $sleeps, $launches) {
             $events = @{scans=0; sleeps=0; launches=0; expired=$false}
             $live[10].calls = 0
             $ticket = (Step Save).ticket
+            [IO.File]::Delete($claim)
             $busy = if ($scenario -in 'unlock','locked') { [IO.File]::Open("$path.guard",'Open','ReadWrite','None') }
             try {
                 if ($scenario -eq 'launch-error') { Reject { Step Watch $ticket } 'Launch failed' }
+                elseif ($scenario -in 'persistent','locked') { Reject { Step Watch $ticket } 'did not clear' }
                 else { Step Watch $ticket }
             } finally { if ($busy) { $busy.Dispose() } }
             Expect $events.scans $scans
@@ -201,7 +236,7 @@ try {
         }
         Test-WatchCase clear 2 0 1
         Test-WatchCase drain 3 1 1
-        Test-WatchCase persistent 30 29 0
+        Test-WatchCase persistent 240 240 0
         Test-WatchCase unknown 1 0 0
         Test-WatchCase reused 1 0 0
         Test-WatchCase new 2 1 0
@@ -211,8 +246,48 @@ try {
         Test-WatchCase expire-at-launch 2 0 0
         Test-WatchCase timeout 2 0 0
         Test-WatchCase unlock 3 1 1
-        Test-WatchCase locked 30 29 0
+        Test-WatchCase locked 240 240 0
         Test-WatchCase launch-error 2 0 1
+
+        function Test-IndependentOperator { $scenario -ne 'internal' }
+        function Test-RestartCase($scenario, $closes, $launches, $failure) {
+            $events = @{scans=0; closes=0; launches=0; observations=0; expired=$false}
+            $live[10].calls = 0
+            if ($scenario -ne 'claimed') { [IO.File]::Delete($claim) }
+            $ticket = (Step Save).ticket
+            $IdleConfirmed = $true
+            if ($failure) {
+                Reject { Step Restart $ticket } $failure
+                if ($scenario -in 'exit-error','no-exit') { Reject { Step Restart $ticket } 'already armed' }
+            } else {
+                $result = Step Restart $ticket
+                Expect $result.status REOPENED
+                Expect $result.now.app.id 40
+                Expect $result.now.server.id 41
+                Expect $result.now.server.source core-patched
+                Expect $result.ticket $ticket
+                Expect $result.closeRequested $true
+                Expect $result.activation $(if ($launches) { 'Activated' } else { 'Occupied' })
+            }
+            Expect $events.closes $closes
+            Expect $events.launches $launches
+            $live[10].HasExited = $false
+            Expect (Step Cancel $ticket).status CANCELLED
+        }
+        Test-RestartCase internal 0 0 'independent operator'
+        Test-RestartCase changed 0 0 'target changed'
+        Test-RestartCase exit-error 1 0 'Exit refused'
+        Test-RestartCase denied 1 0 ([regex]::Escape([ComponentModel.Win32Exception]::new(5).Message))
+        Test-RestartCase late-error 1 1
+        Test-RestartCase no-exit 1 0 'did not exit'
+        Test-RestartCase unknown 1 0 'Activation stopped'
+        Test-RestartCase last-moment 1 0
+        Test-RestartCase delayed 1 1
+        Test-RestartCase source 1 1 'partially changed'
+        Test-RestartCase unconfirmed 1 1 'Reopen unconfirmed'
+        Test-RestartCase launch-error 1 1 'Launch failed'
+        Test-RestartCase claimed 1 0
+        Test-RestartCase clear 1 1
     }
 
     function Get-DesktopPair { $pair }
@@ -283,7 +358,7 @@ try {
     $d = (Step Save).ticket
     Reject { Step Finish $c } 'replaced'
     $snapshot = @($main)
-    Expect (Get-ReopenState @{}) Stop
+    Expect (Get-ReopenState @{}) Occupied
     $snapshot = @()
     $package.Status='Disabled'
     Reject { Get-ReopenState @{} } 'healthy Store'

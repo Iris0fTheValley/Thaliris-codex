@@ -5,7 +5,7 @@ description: Windows 上保存 Codex 桌面重启进度并在原线程续工，�
 
 # Thaliris 重启续工
 
-在原项目根目录用 PowerShell 7.3+ 运行本技能的 `scripts/restart.ps1`。安装后可用 `$tool = "$HOME/.codex/skills/thaliris-restart/scripts/restart.ps1"`。当前线程取自 CODEX_THREAD_ID。
+安装时复制整个技能目录，保留同目录的 `scripts/restart.ps1` 和 `scripts/DesktopRestart.cs`。在原项目根目录用 PowerShell 7.3+ 运行 `$tool = "$HOME/.codex/skills/thaliris-restart/scripts/restart.ps1"`。当前线程取自 CODEX_THREAD_ID。
 
 重启或续工前先运行 `& $tool Check`。如果桌面已经自动恢复原线程，沿用原 ticket，直接按“重启后”核对，避免再次重启或安排唤醒。跨项目、跨线程或无法确认身份时停下核查。
 
@@ -36,10 +36,13 @@ EXPIRED 表示已过期，取消对应唤醒后可重新 Save。每张票只选 
 - 若原线程能自动续工，跳过临时唤醒。仅在用户要求重启后继续、需要另行唤醒且当前模式允许计划任务时，使用 Codex 的 automation_update，在**当前线程**创建临时 heartbeat。名称用「Thaliris 续工」加 ticket。先查同名项，避免重复。选界面支持的短间隔并核对返回的线程、状态与 ID。提示中填入真实 ticket、技能和项目路径，按以下约定运行。不要安排定时关机。
   > 使用 $thaliris-restart 在原项目检查指定 ticket。仍为 WAITING 或 PARTIAL 时不要重启、发消息或重复登记。若原记录消失、被取消、已消费、已超过两小时或不匹配，删除本次 heartbeat 后停止。若为 REOPENED，核对原任务与最新用户决定，验证后消费记录，删除本次 heartbeat，继续原任务。不要自行恢复用户暂停的目标。
 - 仅在用户授权自动重新打开、确有近期退出计划时运行 `& $tool Arm -Ticket $ticket`。它启动一次性隐藏监听，原桌面正常退出后尝试拉起最新安装的 Codex。窗口为保存后两小时。它不关闭任何程序。没有可用的线程唤醒时说明限制，保留 Check 作为下次进入原线程的恢复入口。
-- 只有独立于 Codex 的操作方在确认**整个桌面**空闲、无未保存工作且有明确重启授权时，才可在原目录运行 `& $tool Restart -Thread $thread -Ticket $ticket -IdleConfirmed`，此操作已包含 Arm。不要清除环境变量模拟外部调用。当前轮结束、最近会话列表、定时器都不能证明全局空闲。没有这个条件时保持待重启，等待正常退出。若系统仅将窗口最小化，不强杀、不重复关闭。
+- 只有独立于 Codex 的操作方在确认**整个桌面**空闲、无未保存工作且有明确重启授权时，才可在原目录运行 `& $tool Restart -Thread $thread -Ticket $ticket -IdleConfirmed`。当前轮结束、最近会话列表、定时器都不能证明全局空闲。不要清除环境变量模拟外部调用。无法确认时保持待重启。
+- Restart 由同一个独立进程完成退出、启动和核验。保持该进程运行到命令返回，不要另行 Arm。脚本核对 Windows Restart Manager 的影响范围，仅向匹配进程号、启动时间和 Windows 会话的桌面请求一次正常退出。没有退出时不强杀、不重复关闭。
 - 取消时用 `& $tool Cancel -Ticket $ticket` 并删除对应的临时 heartbeat。检查点不能恢复已失效的会话权限。
 
-监听器确认原主进程退出后，若已识别的辅助进程还在退出，或检查点锁暂时被占用，会每隔半秒复查，最多检查 30 轮。退出后超过 15 秒、票据过期或取消、同会话出现新桌面或身份不明的 ChatGPT 进程时，监听器停止。启动前会持锁重查，最多向官方入口发出一次启动请求。若未自动打开，请手动打开 Codex，回原线程运行 `Check` 核对。
+两种方式都只在原主进程退出后才可打开桌面。辅助进程仍在退出或检查点锁被占用时，每半秒复查，最多等两分钟。过期、取消或身份不明时停止。启动前持锁重查，经 Windows 应用激活接口直接打开官方 Store 入口。同一旧桌面的多张票据共享一次启动机会，已有新桌面时只核验。
+
+Restart 最多再等两分钟核对新桌面和服务。成功返回 REOPENED，activation 为 Activated 表示已请求启动，Occupied 表示已有进程或其他票据已请求启动。若报错，保留错误和票据，先核对进程，不重发启动请求。确认桌面仍未打开且操作已结束时，可手动打开 Codex，回原线程运行 `Check`。Arm 返回 ARMED 只表示监听器当时已就绪。
 
 ## 重启后
 

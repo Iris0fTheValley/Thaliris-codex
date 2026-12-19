@@ -10,6 +10,7 @@ param(
     [switch]$Apply
 )
 $ErrorActionPreference = 'Stop'
+$phaseTimeoutMs = 120000
 
 function Get-UserString($Name) {
     $key = Get-Item -LiteralPath 'HKCU:\Environment'
@@ -197,23 +198,58 @@ function Test-ReopenPending($Row) {
     return $pending.ticket -eq $Row.ticket -and $pending.until -eq $Row.until -and !(Test-Expired $pending)
 }
 
-function Wait-ForExitAndReopen($Row, $AppProcess, $Helpers) {
-    # A timer can expire the request. Only exit of the exact process can trigger launch.
-    while (!$AppProcess.WaitForExit(5000)) {
-        if (!(Test-ReopenPending $Row)) { return }
+function New-DesktopRestart {
+    if (!('Thaliris.DesktopRestart' -as [type])) {
+        Add-Type -LiteralPath (Join-Path $PSScriptRoot 'DesktopRestart.cs')
     }
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    for ($attempt=0; $attempt -lt 30; $attempt++) {
-        if ($attempt) { Start-Sleep -Milliseconds 500 }
-        if ($timer.ElapsedMilliseconds -ge 15000 -or !(Test-ReopenPending $Row)) { return }
-        $state = Get-ReopenState $Helpers
-        if ($timer.ElapsedMilliseconds -ge 15000) { return }
-        if ($state -eq 'Retry') { continue }
-        if ($state -ne 'Clear') { return }
-        # Do not hold the checkpoint guard across sleeps. Cancel can win between probes.
-        $result = Invoke-Locked -RetryIfBusy { Open-IfPending $Row $Helpers $timer }
-        if ($result -ne 'Retry') { return }
+    [Thaliris.DesktopRestart]::new()
+}
+
+function New-RestartTimer { [Diagnostics.Stopwatch]::StartNew() }
+
+function Test-IndependentOperator { !$env:CODEX_THREAD_ID }
+
+function Wait-ForExitAndReopen($Plan) {
+    $row = $Plan.row
+    $timer = New-RestartTimer
+    # A timer can expire a request. Only exit of the exact process permits activation.
+    while (!$Plan.process.WaitForExit(1000)) {
+        if (!(Test-ReopenPending $row)) { return }
+        if ($Action -eq 'Restart' -and $timer.ElapsedMilliseconds -ge $phaseTimeoutMs) {
+            throw 'Desktop did not exit normally. No force used.'
+        }
     }
+    $timer = New-RestartTimer
+    do {
+        if (!(Test-ReopenPending $row)) { return }
+        $state = Get-ReopenState $Plan.helpers
+        if ($state -eq 'Clear') {
+            # Cancel can win between probes. Never retry a failed activation.
+            $state = Invoke-Locked -RetryIfBusy { Open-IfPending $Plan $timer }
+        }
+        if ($state -ne 'Retry') { return $state }
+        Start-Sleep -Milliseconds 500
+    } while ($timer.ElapsedMilliseconds -lt $phaseTimeoutMs)
+    throw 'Desktop exited but helpers or checkpoint guard did not clear'
+}
+
+function Confirm-DesktopRestart($Row, $State) {
+    if ($State -notin 'Activated','Occupied') { throw 'Activation stopped. Check ticket and desktop identity.' }
+    $timer = New-RestartTimer
+    do {
+        if (!(Test-ReopenPending $Row)) { throw 'Checkpoint expired or cancelled during startup' }
+        # The desktop can be visible before its app-server has started.
+        try { $now = Get-DesktopPair } catch { $now = $null; $reason = $_.Exception.Message }
+        if ($now) {
+            if ((Compare-DesktopPair $Row.before $now) -ne 'REOPENED') {
+                throw 'Desktop or app-server identity only partially changed'
+            }
+            return @{status='REOPENED'; ticket=$Row.ticket; before=$Row.before; now=$now
+                     closeRequested=$true; activation=$State}
+        }
+        Start-Sleep -Milliseconds 500
+    } while ($timer.ElapsedMilliseconds -lt $phaseTimeoutMs)
+    throw "Reopen unconfirmed ($State). Last observation: $reason"
 }
 
 function Get-ReopenState($Helpers) {
@@ -226,18 +262,28 @@ function Get-ReopenState($Helpers) {
     foreach ($process in Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop) {
         if ($null -eq $process.SessionId) { return 'Stop' }
         if ($process.SessionId -ne $session) { continue }
-        if ($process.ExecutablePath -ne $app -or !$process.CreationDate -or !$process.ProcessId -or
-            !$Helpers -or $Helpers[$process.ProcessId] -ne $process.CreationDate) { return 'Stop' }
+        if ($process.ExecutablePath -ne $app -or !$process.CreationDate -or !$process.ProcessId) { return 'Stop' }
+        if ($Helpers[$process.ProcessId] -ne $process.CreationDate) { return 'Occupied' }
         $state = 'Retry'
     }
     return $state
 }
 
-function Open-IfPending($Row, $Helpers, $Timer) {
-    $state = Get-ReopenState $Helpers
+function Open-IfPending($Plan, $Timer) {
+    $row = $Plan.row
+    $state = Get-ReopenState $Plan.helpers
     if ($state -ne 'Clear') { return $state }
-    if (!(Test-ReopenPending $Row) -or $Timer.ElapsedMilliseconds -ge 15000) { return }
-    $null = Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -WindowStyle Hidden
+    if (!(Test-ReopenPending $row) -or $Timer.ElapsedMilliseconds -ge $phaseTimeoutMs) { return 'Stop' }
+    # Different threads may have armed the same desktop. Claim this exact exit once.
+    $app = $row.before.app
+    $claim = Join-Path $base "desktop-$($app.id)-$($app.start).once"
+    try { [IO.File]::Open($claim,'CreateNew','Write','Read').Dispose() }
+    catch [IO.IOException] {
+        if (($_.Exception.HResult -band 0xffff) -in 80,183) { return 'Occupied' }
+        throw
+    }
+    $null = $Plan.client.OpenDesktop()
+    return 'Activated'
 }
 
 function Get-UserCliPin {
@@ -292,8 +338,11 @@ function Invoke-RestartStep {
     $file = Join-Path $base "$Thread.json"
     [void][IO.Directory]::CreateDirectory($base)
     # Watch acknowledges startup while its caller still owns the transaction.
-    if ($Action -eq 'Watch') { return Invoke-CheckpointAction }
-    Invoke-Locked { Invoke-CheckpointAction }
+    if ($Action -eq 'Watch') { $plan = Invoke-CheckpointAction }
+    else { $plan = Invoke-Locked { Invoke-CheckpointAction } }
+    if ($Action -notin 'Watch','Restart') { return $plan }
+    $state = Wait-ForExitAndReopen $plan
+    if ($Action -eq 'Restart') { Confirm-DesktopRestart $plan.row $state }
 }
 
 function Invoke-CheckpointAction {
@@ -324,7 +373,7 @@ function Invoke-CheckpointAction {
         if ($Action -eq 'Check') { return @{status='EXPIRED'; ticket=$row.ticket; until=$row.until} }
         throw 'Checkpoint expired'
     }
-    $helpers = if ($Action -eq 'Watch') { @{} }
+    $helpers = if ($Action -in 'Watch','Restart') { @{} }
     $pair = Get-DesktopPair -Helpers $helpers
     $status = Compare-DesktopPair $row.before $pair
     if ($Action -eq 'Check') {
@@ -339,39 +388,43 @@ function Invoke-CheckpointAction {
     if ($status -ne 'WAITING' -or [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge $row.until) {
         throw 'Desktop changed or launch window expired'
     }
-    $lock = "$file.$Ticket.watch"
-    $appProcess = Get-Process -Id $pair.app.id
-    if ($appProcess.StartTime.ToFileTimeUtc().ToString() -ne $pair.app.start) { throw 'Desktop changed' }
-    if ($Action -eq 'Watch') {
-        $handle = [IO.File]::Open($lock,'CreateNew','Write','Read')
-        try { $handle.Write([Text.Encoding]::ASCII.GetBytes("$PID")) } finally { $handle.Dispose() }
-        Wait-ForExitAndReopen $row $appProcess $helpers
-        return
-    }
-    if ($Action -eq 'Restart' -and (!$IdleConfirmed -or $env:CODEX_THREAD_ID)) {
+    if ($Action -eq 'Restart' -and (!$IdleConfirmed -or !(Test-IndependentOperator))) {
         throw 'Graceful close requires an independent operator with confirmed Host-wide idle'
     }
+    $lock = "$file.$Ticket.watch"
     if (Test-Path -LiteralPath $lock) { throw 'Already armed. Cancel before preparing another request.' }
+    if ($Action -in 'Watch','Restart') {
+        $client = New-DesktopRestart
+        $appProcess = Get-Process -Id $pair.app.id
+        # Pin the process handle before shutdown, even if it exits during RmShutdown.
+        $null = $appProcess.SafeHandle
+        if ($appProcess.StartTime.ToFileTimeUtc().ToString() -ne $pair.app.start) { throw 'Desktop changed' }
+        $handle = [IO.File]::Open($lock,'CreateNew','Write','Read')
+        try { $handle.Write([Text.Encoding]::ASCII.GetBytes("$PID")) } finally { $handle.Dispose() }
+        if ($Action -eq 'Restart') {
+            $helpers.Clear()
+            $current = Get-DesktopPair -Helpers $helpers
+            if ((Compare-DesktopPair $row.before $current) -ne 'WAITING' -or !(Test-ReopenPending $row)) {
+                throw 'Restart target changed'
+            }
+            $code = $client.RequestExit($pair.app.id, [long]$pair.app.start, $appProcess.SessionId)
+            # A late RM error cannot undo an observed exit. Never retry the request.
+            if ($code -and !$appProcess.HasExited) { throw [ComponentModel.Win32Exception]::new($code) }
+        }
+        return @{row=$row; process=$appProcess; helpers=$helpers; client=$client}
+    }
     $watcher = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -WindowStyle Hidden -PassThru -WorkingDirectory $root -ArgumentList @(
         '-NoProfile','-File',('"' + $PSCommandPath + '"'),'Watch','-Thread',$Thread,'-Ticket',$Ticket)
-    $ready = $false
-    for ($i=0; $i -lt 100 -and !$watcher.HasExited; $i++) {
+    $timer = New-RestartTimer
+    while (!$watcher.HasExited -and $timer.ElapsedMilliseconds -lt $phaseTimeoutMs -and !(Test-Expired $row)) {
         Start-Sleep -Milliseconds 100
         if (Test-Path -LiteralPath $lock) {
             if ([IO.File]::ReadAllText($lock) -eq "$($watcher.Id)" -and !$watcher.HasExited) {
-                $ready = $true
-                break
+                return @{status='ARMED'; watcher=$watcher.Id; closeRequested=$false; ticket=$Ticket}
             }
         }
     }
-    if (!$ready) { throw 'Watcher startup unconfirmed. Keep checkpoint and verify manually.' }
-    if ($Action -eq 'Restart') {
-        if ((Test-Expired $row) -or $watcher.HasExited -or (Read-Checkpoint).ticket -ne $Ticket -or (Compare-DesktopPair $row.before (Get-DesktopPair)) -ne 'WAITING') {
-            throw 'Restart target changed'
-        }
-        if (!$appProcess.CloseMainWindow()) { throw 'Normal exit unavailable. No force used.' }
-    }
-    return @{status='ARMED'; watcher=$watcher.Id; closeRequested=($Action -eq 'Restart'); ticket=$Ticket}
+    throw 'Watcher startup unconfirmed. Keep checkpoint and verify manually.'
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
