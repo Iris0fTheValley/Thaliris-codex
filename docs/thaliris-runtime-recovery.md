@@ -126,6 +126,27 @@ and policy are unchanged; this does not set or rely on any execution policy.
   `next_dispatch` with `{"cancel_next_dispatch":{"reason":"..."}}` in
   `task-evidence-register`.
 
+### Retrying a failed dispatch
+
+A duplicate name error or missing callback leaves the reservation pending until
+there is exact native terminal evidence or the Controller disposes the dependency
+as above. Disposal reports `retry_available` only when it releases a selection.
+After disposal of an unbound attempt, or an exact unbound failure,
+interruption or shutdown, retry the same profile and parallel workstream under
+a fresh name. The owning Controller's next matching spawn automatically reuses
+the selected work, candidate and requirement refs. It gets a new handoff and
+must pass all normal checks and establish its own native identity. Binding or
+native completion ends the selection, even if a bound child later fails.
+
+Other roles, workstreams and nested spawns leave an available retry alone.
+The Host may send opaque messages that change on every attempt. Two assignments
+for the same profile and stream can therefore look identical. For new work,
+register a fresh `next_dispatch` to supersede the retry, or withdraw it with
+`cancel_next_dispatch` for an unselected spawn. Older pending records with
+`work` retain the registered evidence association. Older role-only records
+lack proof of preselection, and older reservations omit fulfillment references.
+Reselect explicitly when those details are needed.
+
 ### Refreshing routing in an existing task
 
 When the current installed hooks receive `SessionStart` with `source=resume`

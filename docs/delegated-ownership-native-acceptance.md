@@ -84,8 +84,9 @@ task-evidence-register --role controller --base-revision REVISION --input FILE`.
 The Hook supplies existing Controller session association; no identity lookup or extra
 authorization operation is needed for this command.
 For later dispatches reuse registered requirement refs and omit `requirements`.
-Only the exact owning Controller's matching top-level reservation consumes this
-selection, once, and registers the generated exact handoff before Native execution.
+Only the owning Controller's matching top-level spawn uses this selection.
+Each attempt registers a fresh handoff before Native execution. Binding consumes
+the selection. See [unbound retries](thaliris-runtime-recovery.md#retrying-a-failed-dispatch).
 `next_dispatch` does not select model/effort; normal defaults and explicit permitted
 overrides still apply. Curator alone may include selected `durable_paths`.
 Optionally include an identical own-line `thaliris-evidence` marker; conflicting readable

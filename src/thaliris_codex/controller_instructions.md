@@ -696,15 +696,13 @@ In single-agent mode omit `next_dispatch`. In controller-direct mode
 implement locally and select only auxiliary roles. If the mode excludes a role,
 registration saves nothing, including any bundled requirements or cancellation.
 Omit `expected_agent_type` for the semantic role's registered default native
-profile. An explicit profile must match the role and the actual dispatch exactly. The current
-task authority protects this single selection. During the existing reservation, the
-exact owning Controller's matching top-level spawn consumes it once and registers the
-new exact handoff before Native execution. A wrong role/profile/owner refuses without
-consuming it; children cannot create, change or consume a top-level selection. Register
-each selection before its corresponding dispatch, after any preceding selection is
-consumed. The owning Controller may withdraw an unconsumed selection with
-`{"cancel_next_dispatch":{"reason":"<actual decision>"}}`, alone or with a replacement
-`next_dispatch`; the withdrawn selection is kept as history. No postspawn association, child retry or parent acknowledgement is needed.
+profile. Only the owning Controller can select or use it. Each matching top-level
+spawn reserves a fresh handoff before Native execution. Binding consumes the
+selection. After disposal or exact failure of an unbound attempt, retry with the
+same profile and workstream, even under a new name. A fresh `next_dispatch`
+supersedes that retry. Withdraw an available selection with
+`{"cancel_next_dispatch":{"reason":"<actual decision>"}}` alone or with a replacement.
+Cancellation preserves history and cannot clear an outstanding reservation.
 Optionally repeat the same association in an own-line readable handoff marker:
 `thaliris-evidence: {"candidate":"C1","requirement_refs":["R1"],"durable_paths":[".agent-memory/selected.md"]}`.
 Readable conflicting markers refuse; opaque messages use the preselected association

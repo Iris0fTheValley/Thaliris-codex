@@ -2988,7 +2988,8 @@ _RESERVATION_FIELDS = frozenset({
     "role", "expected_agent_type", "session_id_hash", "authorized_sequence", "task_name_hash", "handoff_id",
     "task_revision", "producer", "payload_hash", "created_at_ns", "parent_agent_id_hash", "parent_role",
     "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash"})
-_RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly", "role_resolution", "work", "expected_route"})
+_RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly",
+    "role_resolution", "work", "expected_route", "preselected", "fulfillment"})
 _RESERVATION_IDENTITY_FIELDS = frozenset({"native_agent_id_hash", "native_identity_source"})
 # A persisted role or native profile that is unknown to this code even after
 # the rename tables. The record stays visible and disposable; it can never
@@ -3046,8 +3047,11 @@ def _valid_pending_reservation(pending: object) -> bool:
     if not _RESERVATION_FIELDS <= keys or keys - _RESERVATION_FIELDS - _RESERVATION_OPTIONAL_FIELDS:
         return False
     unresolved = pending.get("role_resolution") == _ROLE_UNRESOLVED
+    if "fulfillment" in pending:
+        recovery_context.request_ref(pending["fulfillment"])
     return not (
         ("role_resolution" in pending and not unresolved)
+        or ("preselected" in pending and (pending["preselected"] is not True or pending.get("depth") != 1))
         or not unresolved and pending.get("role") not in set(_native_agent_roles().values())
         or not unresolved and pending.get("expected_agent_type") not in _native_agent_roles()
         or unresolved and not (_bounded_name(pending.get("role")) and _bounded_name(pending.get("expected_agent_type")))
@@ -3098,7 +3102,9 @@ def _load_lifecycle(path: Path, task_id: str, *, verify_authority: bool = True) 
     if selection is not None and (
             not isinstance(selection, dict)
             or not dispatch.valid_work(selection, unresolved=selection.get("role_resolution") == _ROLE_UNRESOLVED)
-            or set(selection) - {"work", "role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment"}
+            or set(selection) - {"work", "role", "expected_agent_type", "candidate", "requirement_refs",
+                                  "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment", "retry_workstream"}
+            or (selection.get("retry_workstream") is not None and not _bounded_name(selection["retry_workstream"]))
             or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
             or (_native_agent_roles().get(selection.get("expected_agent_type")) != selection.get("role")
                 if selection.get("role_resolution") != _ROLE_UNRESOLVED
@@ -3677,6 +3683,32 @@ def _remove_pending_reservation(state: dict[str, Any], handoff_id: str) -> dict[
     return found
 
 
+def _release_dispatch_selection(root: Path, ledger: dict, pending: dict) -> dict | None:
+    """Return only the logical selection of an unbound failed attempt to its owner."""
+    # Earlier ledgers already prove preselection for work, but a role alone
+    # cannot distinguish a selection from a readable handoff marker.
+    owner = ledger.get("owner_session_id_hash")
+    if (not (pending.get("preselected") or pending.get("work"))
+            or pending.get("role_resolution") or pending.get("depth") != 1
+            or not owner or pending["session_id_hash"] != owner
+            or ledger.get("next_evidence_dispatch") is not None
+            or any(child.get("handoff_id") == pending["handoff_id"] and child.get("handoff_bound")
+                   for child in ledger["children"] if isinstance(child, dict))):
+        return
+    task = core._load_state(root, active=True)
+    if _task_key(task["task_id"]) != ledger["task_id_hash"]:
+        return
+    handoff = next((item for item in task.get("evidence_continuity", {}).get("handoffs", [])
+                    if item["id"] == pending["handoff_id"]), None)
+    if handoff is None:
+        return
+    ledger["next_evidence_dispatch"] = {
+        **{key: pending[key] for key in ("role", "expected_agent_type", "work", "fulfillment") if key in pending},
+        **{key: handoff[key] for key in ("candidate", "requirement_refs", "durable_paths") if key in handoff},
+        "owner_session_id_hash": owner, "retry_workstream": pending.get("workstream_id")}
+    return ledger["next_evidence_dispatch"]
+
+
 def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
     """Drop stale reservation copies only when the ledger has the exact consumer."""
     pending = _pending_reservations(state)
@@ -3887,6 +3919,13 @@ def _reserve_managed_spawn(
                 return _permission_deny(_identity_conflict_denial(root, task_id, path, blocking))
             _reconcile_consumed_reservations(state)
             selection = state.get("next_evidence_dispatch") if not nested else None
+            workstream_id = _dispatch_workstream_id(payload)
+            # Independent roles and parallel streams do not spend a retry.
+            # Native messages may be opaque and change on every attempt.
+            if selection is not None and "retry_workstream" in selection and (
+                    selection["role"] != role
+                    or selection["retry_workstream"] != (workstream_id if parallel_policy is not None else None)):
+                selection = None
             if selection is not None and (
                     selection["owner_session_id_hash"] != session_id_hash
                     or active_controller_owner(root, task_id) != session_id_hash
@@ -3901,7 +3940,6 @@ def _reserve_managed_spawn(
             # Ordinary tasks retain one Scanner slot per exact parent.  A
             # Controller-selected parallel contract permits distinct
             # workstreams while keeping the parent/identity checks intact.
-            workstream_id = _dispatch_workstream_id(payload)
             # Reuse the per-handoff read-only guard even outside parallel tasks.
             # A named write stream cannot widen rule-based screening.
             parallel_readonly = work == "screen"
@@ -4011,8 +4049,6 @@ def _reserve_managed_spawn(
             # child records; Core's continuity handoff schema has no such field.
             if evidence_registered:
                 task_state["revision"] += 1
-            if selection is not None:
-                del state["next_evidence_dispatch"]
             prior_pending = _pending_reservations(state)
             new_pending = {
                 "role": role,
@@ -4033,6 +4069,11 @@ def _reserve_managed_spawn(
                 "spawn_tool_use_id_hash": _identity_hash(payload.get("tool_use_id")) if isinstance(payload.get("tool_use_id"), str) else None,
                 "spawn_turn_id_hash": _turn_id_hash(payload),
             }
+            if selection is not None:
+                del state["next_evidence_dispatch"]
+                new_pending["preselected"] = True
+                if named is not None:
+                    new_pending["fulfillment"] = {"request_id": named[0], "case_id": named[1]}
             if work is not None:
                 # Compare Host observations with the exact PreToolUse decision,
                 # even if PostToolUse echoes different or incomplete arguments.
@@ -4375,6 +4416,7 @@ def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: i
                 "agent_fence_reason": fence_reason})
             item["management_disposition"] = _DISPOSED
             item["disposition_reason"] = reason
+        retry = None
         for pending in pending_selected:
             records.append({"kind": "pending", "record": dict(pending), "reason": reason,
                 "management_disposition": "ABANDONED_DEPENDENCY", "native_execution": "UNKNOWN"})
@@ -4386,6 +4428,7 @@ def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: i
             # Remove exactly this reservation; the next one is promoted into
             # the legacy slot, so the rest of the collection stays pending.
             _remove_pending_reservation(ledger, pending["handoff_id"])
+            retry = _release_dispatch_selection(root, ledger, pending) or retry
         prior_fence = _abandoned_child_fence_path(root)
         value = json.loads(prior_fence.read_text(encoding="utf-8")) if prior_fence.is_file() else {"version": 1}
         _write_capture(prior_fence, {**value, "version": 1, "children": fence, "agent_id_hashes": sorted(agents)})
@@ -4398,6 +4441,7 @@ def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: i
         task_authority.checkpoint(root)
     unfenced = [entry["agent_fence_reason"] for entry in fencing if not entry["agent_fenced"]]
     return {"ok": True, "task_id": task_id, "revision": state["revision"], "handoff_id": handoff_id,
+        **({"retry_available": {key: retry[key] for key in ("work", "role", "candidate") if key in retry}} if retry else {}),
         **({"conflict_id": conflict_id} if conflict_id is not None else {}),
         "disposed_collision_ids": [_conflict_id("collision", index, item) for index, item in selected_collisions],
         # Fencing is per disposed record: a disposal is not a fence when the
@@ -4929,7 +4973,7 @@ def _record_native_terminal(state: dict[str, Any], child: dict[str, Any], status
     return True
 
 
-def _record_pending_terminal(state: dict[str, Any], name: str, status: str, source: str) -> bool:
+def _record_pending_terminal(root: Path, state: dict[str, Any], name: str, status: str, source: str) -> bool:
     """Retire an exact native dispatch without granting missing Start authority."""
     identity_hash = _identity_hash(name)
     named = [item for item in _pending_reservations(state)
@@ -4960,6 +5004,8 @@ def _record_pending_terminal(state: dict[str, Any], name: str, status: str, sour
         state["children"].append(child)
     _record_native_terminal(state, child, status, source)
     _remove_pending_reservation(state, pending.get("handoff_id"))
+    if status != "completed" and not child.get("native_status_conflict"):
+        _release_dispatch_selection(root, state, pending)
     return True
 
 
@@ -5141,9 +5187,7 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                     observed = True
                     changed = _record_native_terminal(state, child, status, tool)
                     results.append((child, response.get("previous_status"), changed))
-                    changed = _record_pending_terminal(state, target, status, tool) or changed
-                else:
-                    changed = _record_pending_terminal(state, target, status, tool) or changed
+                changed = _record_pending_terminal(root, state, target, status, tool) or changed
         elif tool == "wait_agent":
             # Codex V1's status map is keyed by the spawned thread ID; V2's
             # wake-only response does not carry this execution evidence.
@@ -5162,13 +5206,13 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                                and child.get("agent_id_hash") == _identity_hash(agent_id)]
                     if status is None or len(matches) != 1:
                         if status is not None and not matches:
-                            changed = _record_pending_terminal(state, agent_id, status, "wait_agent") or changed
+                            changed = _record_pending_terminal(root, state, agent_id, status, "wait_agent") or changed
                         continue
                     observed = True
                     recorded = _record_native_terminal(state, matches[0], status, "wait_agent")
                     results.append((matches[0], value, recorded))
                     changed = recorded or changed
-                    changed = _record_pending_terminal(state, agent_id, status, "wait_agent") or changed
+                    changed = _record_pending_terminal(root, state, agent_id, status, "wait_agent") or changed
         elif tool == "list_agents":
             entries = response.get("agents")
             if isinstance(entries, list):
@@ -5180,12 +5224,12 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                         continue
                     child = _child_for_native_name(state["children"], name)
                     if child is None:
-                        changed = _record_pending_terminal(state, name, status, "list_agents") or changed
+                        changed = _record_pending_terminal(root, state, name, status, "list_agents") or changed
                         continue
                     observed = True
                     did_reconcile = _record_native_terminal(state, child, status, "list_agents")
                     results.append((child, entry.get("agent_status"), did_reconcile))
-                    changed = _record_pending_terminal(state, name, status, "list_agents") or changed
+                    changed = _record_pending_terminal(root, state, name, status, "list_agents") or changed
                     changed = changed or did_reconcile
         if changed or observed:
             _runtime_metadata(state, payload)

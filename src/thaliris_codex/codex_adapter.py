@@ -1973,7 +1973,10 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             return response
         lifecycle._reconcile_consumed_reservations(ledger)
         reservations = lifecycle._pending_reservations(ledger)
-        if ledger.get("next_evidence_dispatch") is not None or reservations:
+        # A fresh explicit selection supersedes an available retry. It never
+        # displaces an outstanding reservation or a new, unused selection.
+        existing = ledger.get("next_evidence_dispatch")
+        if reservations or (existing is not None and "retry_workstream" not in existing):
             reserved = bool(reservations)
             pending = reservations[0] if reserved else ledger["next_evidence_dispatch"]
             raise core.ThalirisError(

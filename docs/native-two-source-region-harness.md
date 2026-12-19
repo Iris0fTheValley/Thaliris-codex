@@ -24,7 +24,7 @@ pre-script an imagined dispatch/wait trace or coach a child toward a result.
 ## Run and evidence
 
 1. Observe the actual two dispatches and the Hook-delivered handoff text. Verify the
-   preselection was consumed once by each matching reservation and the exact task-local
+   preselection was consumed once by each matching binding and the exact task-local
    handoff association existed before Native execution. A readable marker in
    the request does not prove the Host delivered it in readable form.
 2. After dispatch, finish only independent work that can change the next decision. When

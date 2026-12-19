@@ -285,11 +285,13 @@ or fenced one with `THALIRIS_CONTROLLER_NOT_OWNER`. `doctor` (`host_hook_trust`)
 `task-status` report whether `config.toml` hook trust still matches the installed
 Thaliris entries in `hooks.json`, using the trust record the installer writes
 (`thaliris-hook-trust.json`); without that record the comparison is UNKNOWN because the
-Host's trust hash is opaque. A matching owning Controller reservation
-consumes it once and registers the newly generated exact handoff
-before Native execution, including opaque Host messages. A wrong profile/role/owner or
-conflicting readable marker refuses without consuming it; nested children inherit their
-already associated parent's provenance and cannot consume the top-level selection.
+Host's trust hash is opaque. Each matching top-level spawn reserves a new handoff
+before Native execution, including opaque Host messages. A wrong profile, role, owner
+or conflicting readable marker leaves a fresh selection untouched. Nested children
+inherit their parent's provenance and cannot consume a top-level selection.
+Binding consumes the selection. If an unbound attempt fails or is disposed, the
+same Controller can retry with a new name and the same profile and workstream.
+See [retry and replacement](../../docs/thaliris-runtime-recovery.md#retrying-a-failed-dispatch).
 Only the owning Controller withdraws an unconsumed selection, with
 `"cancel_next_dispatch":{"reason":"..."}` alone or with a replacement `next_dispatch`.
 The ledger keeps the withdrawn selection in `evidence_dispatch_cancellations`.
