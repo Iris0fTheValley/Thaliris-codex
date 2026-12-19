@@ -217,7 +217,7 @@ is inferred from an apparently unused cache record.
 
 ## Build, gates and trust
 
-Codex adapter 0.6.13 requires Core 0.6.4 or newer within the 0.6 line. The
+Codex adapter 1.0.0 requires Core 0.6.4 or newer within the 0.6 line. The
 adapter reads ledger input before taking Core's reentrant task transaction.
 It checks authority and lifecycle evidence against one anchor, then holds the
 transaction through the ledger mutation and checkpoint. Older stored anchors

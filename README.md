@@ -20,7 +20,7 @@ Thaliris 不另造 Agent Runtime，而是建在 Codex、DeepSeek Harness、Claud
 
 > **状态：Beta。** 在真实的复杂重构任务上，已经观察到实现者自主派发调查、Controller 发起独立审查、反证推动修复的完整链路。样本量还小，不足以证明普遍的质量或成本优势。见[实测观察](#实测观察)。
 >
-> **版本：** Codex adapter 的源码版本见 `pyproject.toml`，配套 Core 提交见 `release/core.lock.json`。运行中的 Host 需要独立核实已加载的安装版本。
+> **源码版本**　Codex adapter `1.0.0` 搭配 Core `0.6.4`。精确提交见 [Core 锁定文件](release/core.lock.json)。公开安装包请以 Releases 为准，安装后需核实运行中的 Host 已加载新版本。
 
 ## 为什么不止于上下文管理
 
@@ -194,6 +194,16 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 ### 怎样选模型
 
 交付物、质量要求或阶段改变，以及恢复后，Controller 都重新判断下一步。新代理不保证命中原上下文缓存。[下载成本计算器](docs/model-cost.html)后在本地打开，可直接填入用量记录里的总输入、已缓存输入和输出 token 数。切换场景会保留各自的缓存设置。混合交接还会算出整批工作最多能额外冷读多少 token 而不增加成本。详见[分工规则](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance)。
+
+### 新任务和重试怎么区分
+
+例如，调研 A 启动失败后，同一位调查员要先做批筛 B。照常登记 B，使用普通名字启动。稍后从 `task-recovery` 取出 A 的重试名，填入同一角色配置和工作流的 `task_name`。A 保留原来的工作类型和验收项，B 有自己的任务包。
+
+- **任务包跨尝试保持稳定。** 每个选定的包有一个 `package_id`，每次启动有独立的 `handoff_id`。未绑定的尝试失败并释放后，使用最新返回的重试名。[重试说明](docs/thaliris-runtime-recovery.md#retrying-a-failed-dispatch)
+- **交接写清目标、范围、输入和验收标准。** 确认绑定后，直属子代理自动收到自己的交接编号、候选和需求引用。迟到的绑定可在后续工具事件补发。[交接说明](docs/thaliris-controller.md#handoff)
+- **中断后先看现状。** 原主控用固定启动器运行 `--root <project> --task-id <id> task-recovery`，查看尚未启动的包、未决依赖、异常结束的交接和重试名。子代理失联时，先确认写入风险，再决定是否放弃该依赖。
+
+个人偏好按 `next_dispatch.work` 分开配置，仅自动交给匹配的已绑定直属子代理。配置放在仓库外，内容可能进入会话记录，请勿写入秘密。见[个人偏好设置](docs/work-prompts.md)。
 
 ### 项目文件
 

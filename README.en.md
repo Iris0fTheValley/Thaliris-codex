@@ -20,7 +20,7 @@ Thaliris builds on the native Agent capabilities of Hosts such as Codex, DeepSee
 
 > **Status: Beta.** Real refactoring work has shown an implementer dispatching an investigation, a Controller starting an independent review, and counterevidence driving repairs. The sample is too small to establish a general quality or cost advantage. See [empirical observations](#empirical-observations).
 >
-> **Versions:** this Codex integration describes adapter 0.6.13 and Core 0.6.4. Version numbers describe source, not an installation on a given machine; updated files in a repository or on disk do not prove that a running Host has loaded the new version.
+> **Source versions**　Codex adapter `1.0.0` pairs with Core `0.6.4`. See the [Core lock](release/core.lock.json) for the exact commit. Check Releases for published bundles and verify which version the running Host loaded.
 
 ## Why more than context management
 
@@ -192,6 +192,16 @@ Open your project and describe a real change and its expected result. For exampl
 ### Model choice
 
 The Controller reconsiders after every deliverable, quality or phase change, and recovery. Never assume a new worker inherits a cache hit. [Download the offline calculator](docs/model-cost.html) and open it locally to enter exact total input, cached input and output token counts. Each scenario remembers its cache settings. Mixed handoff shows how many extra uncached tokens the whole workload can absorb without increasing cost. [Routing details](docs/thaliris-controller.md#routing-selected-context-evidence-and-acceptance).
+
+### New work and retries
+
+Suppose research A fails to launch and the same investigator role needs to screen batch B first. Register B as usual and launch it with an ordinary name. Later, copy A’s retry name from `task-recovery` into `task_name` with the same profile and workstream. A keeps its work type and requirements. B has its own package.
+
+- **Each selected package keeps its `package_id` across attempts.** Each launch receives a fresh `handoff_id`. When an unbound attempt fails and its selection is released, use the latest retry name. See [dispatch retries](docs/thaliris-runtime-recovery.md#retrying-a-failed-dispatch).
+- **Describe the goal, scope, inputs and acceptance criteria.** Once binding is confirmed, the direct child receives its own handoff ID, candidate and requirement references. Late binding can deliver them on a later tool event. See [handoffs](docs/thaliris-controller.md#handoff).
+- **Check the current state after an interruption.** The owning Controller can run `--root <project> --task-id <id> task-recovery` with the pinned runner to find unused selections, pending dependencies, exceptional outcomes and retry names. Account for possible writes before abandoning an unreachable dependency.
+
+Configure personal preferences by `next_dispatch.work`. Only matching, bound direct children receive them automatically. Keep the file outside the repository and omit secrets because Host transcripts can retain the text. See [personal preferences](docs/work-prompts.md).
 
 ### Project files
 
