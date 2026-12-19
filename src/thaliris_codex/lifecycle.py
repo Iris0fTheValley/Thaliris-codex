@@ -2081,7 +2081,9 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
                     _best_effort_record(_reconcile_lifecycle_post_tool, root, payload, _tool_basename(tool))
                     if child.get("work_prompt_pending") is True:
                         return _child_work_output(root, event, payload)
-            if event == "SessionStart" and payload.get("source") == "compact":
+            if event == "SessionStart" and payload.get("source") in {"startup", "resume", "clear", "compact"}:
+                return _child_work_output(root, event, payload, pending_only=payload["source"] != "compact")
+            if event == "UserPromptSubmit" and isinstance(payload.get("prompt"), str):
                 return _child_work_output(root, event, payload)
             return ""
         if event == "PreToolUse":
@@ -2166,14 +2168,19 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     handoffs = {item["id"]: item for item in continuity.get("handoffs", [])}
     unassociated = []
     pending_stop = 0
-    dependency_hint = ""
+    # A fresh bootstrap has no owner yet. Its task-start callback is the
+    # first place to report a configuration problem to the checked owner.
+    managed_entry = compact or (
+        _direct_context_root(payload) == root and _context_operation(payload) in {"task-start", "codex-bootstrap"}
+        and _reentry_allowed(root, payload, session_hash))
+    owner_hint = work_prompts.owner_notice(root) if managed_entry and anchor and anchor["status"] == "ACTIVE" else ""
     try:
         ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
         if state.get("status") == "ACTIVE":
             if anchor is not None and (
                     (_open_native_dependencies(ledger) or _exceptional_handoffs(ledger)) if compact else
                     _dependencies_missing_from_list(ledger, payload) and _reentry_allowed(root, payload, session_hash)):
-                dependency_hint = dependency_recovery_hint(task_id)
+                owner_hint = "\n".join(filter(None, (owner_hint, dependency_recovery_hint(task_id))))
             if anchor is not None and (compact or ledger.get("dispatch_retries")):
                 if not compact and not _reentry_allowed(root, payload, session_hash):
                     return ""
@@ -2232,10 +2239,10 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
                   or packet["latest_judgments_total"] or (lines and standing_lines))
     if not first_screen and ((refresh and not actionable) or (revision_only and (standing or actionable))):
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
-            f"Current task revision {state['revision']} (next --base-revision)." + ("\n" + dependency_hint if dependency_hint else "")}})
+            f"Current task revision {state['revision']} (next --base-revision)." + ("\n" + owner_hint if owner_hint else "")}})
     if not first_screen and (not changed or not actionable):
-        if dependency_hint:
-            return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": dependency_hint}})
+        if owner_hint:
+            return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": owner_hint}})
         return ""
     packet.update(lines)
     if routing and first_screen:
@@ -2259,7 +2266,7 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
             del claims["without_typed_claims"]
     return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
         (first_screen + "\n\n" if first_screen else "") + intro + "\n" +
-        (dependency_hint + "\n" if dependency_hint else "") +
+        (owner_hint + "\n" if owner_hint else "") +
         ("Selected observations for unassociated handoffs are not durably linked. If selected for this task, "
          "use Controller task-evidence-register with the exact handoff identity, candidate and requirement refs. "
          "An opaque or unmarked Host message supplies no association; do not infer it from role or lineage.\n"
@@ -5312,9 +5319,10 @@ def _terminal_result_entries(results: list[tuple[dict[str, Any], object, bool]])
 
 
 def _subagent_start_output(root: Path, payload: dict[str, Any]) -> str:
-    if _record_subagent_start(root, payload):
-        return _child_work_output(root, "SubagentStart", payload)
-    return ""
+    bound = _record_subagent_start(root, payload)
+    # The parent's spawn result can arrive while startup telemetry is written.
+    # Recheck the exact child under lock before returning to its first turn.
+    return _child_work_output(root, "SubagentStart", payload, pending_only=not bound)
 
 
 def _child_evidence_context(task: dict[str, Any], child: dict[str, Any]) -> str:
@@ -5335,16 +5343,17 @@ def _child_evidence_context(task: dict[str, Any], child: dict[str, Any]) -> str:
             + json.dumps(selected, ensure_ascii=False, separators=(",", ":")))
 
 
-def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: str = "") -> str:
+def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: str = "", *,
+                       pending_only: bool = True) -> str:
     """Deliver selected evidence and optional preferences without changing tool policy."""
     try:
         response = json.loads(output) if output else {"hookSpecificOutput": {"hookEventName": event}}
         specific = response["hookSpecificOutput"]
-        if payload.get("fenced") or specific.get("permissionDecision") == "deny":
+        task_id = core.selected_task(root)
+        if task_id is None or payload.get("fenced") or specific.get("permissionDecision") == "deny":
             return output
         with task_authority._lock(root):
-            task_id = core.selected_task(root)
-            if task_id is None or _session_fenced(root, _session_id_hash(payload)) or _abandoned_child_fenced(root, payload):
+            if _session_fenced(root, _session_id_hash(payload)) or _abandoned_child_fenced(root, payload):
                 return output
             authority = task_authority.check(root)
             if (authority is None or _session_id_hash(payload) in authority["fenced_sessions"]
@@ -5357,7 +5366,7 @@ def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: 
                     or (child.get("work") and dispatch.WORK_ROLES.get(child["work"]) != child["role"])
                     or _undisposed_identity_conflicts(state)):
                 return output
-            if event in {"PreToolUse", "PostToolUse"} and not child.get("work_prompt_pending"):
+            if pending_only and child.get("work_prompt_pending") is not True:
                 return output
             evidence = _child_evidence_context(core._load_state(root, active=True), child)
             preference = work_prompts.context(root, child["work"]) if child.get("work") and work_prompts.available() else ""

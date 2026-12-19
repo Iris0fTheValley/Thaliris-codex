@@ -136,6 +136,28 @@ and policy are unchanged; this does not set or rely on any execution policy.
   `next_dispatch` with `{"cancel_next_dispatch":{"reason":"..."}}` in
   `task-evidence-register`.
 
+### When personal guidance appears to be missing
+
+The owning session receives a short diagnostic for invalid
+[personal preferences](work-prompts.md) on resume or compaction and after
+a direct `codex-bootstrap` for an active task. For a new task the first
+owner check happens after `task-start`. Check the reported entry or file
+permissions. Ordinary tools continue to work. No preference text is in the
+diagnostic.
+
+The adapter checks the exact child binding again before `SubagentStart`
+returns. If the parent confirms the identity later, the next eligible child
+event can deliver the selected handoff and preferences once. A child
+`SessionStart` or `UserPromptSubmit` can do this before tool use only if
+the Host supplies the full matching child identity. Root events cannot
+stand in for the child. A denied tool call leaves delivery pending.
+
+By `PreToolUse` or `PostToolUse` the child has already chosen its first
+action. A child that finishes without another eligible event can miss the
+guidance entirely. Check the actual result against the task requirements.
+Include any essential constraint in the original handoff so the child
+can use it from the first decision.
+
 ### Retrying a failed dispatch
 
 A duplicate name error or missing callback leaves the reservation pending until

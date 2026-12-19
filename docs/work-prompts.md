@@ -37,9 +37,17 @@ that includes this feature.
 Use a UTF-8 JSON object of at most 32 KiB. Keys are the exact
 [`next_dispatch.work` values](../src/thaliris_codex/dispatch.py). Each value
 must be a nonblank string of at most 2,048 UTF-8 bytes without NUL characters.
-Malformed files, duplicate or unknown keys and invalid values disable the
-whole file silently. There is no default key, role fallback or project
+When reading preferences, the adapter skips unknown keys and invalid values.
+If a key repeats, all its occurrences are ignored. Other valid keys still
+work. Unsafe or oversized files, malformed JSON and non-object roots
+disable the whole file. There is no default key, role fallback or project
 override. Neither `CODEX_HOME` nor `THALIRIS_HOME` selects this location.
+
+The owning Controller can receive a short diagnostic after `task-start`
+or `codex-bootstrap` with an active task, and on resume or compaction.
+An entry error gives its position in the object, counting from one, and
+the reason. The notice omits keys and values. It grants no permission
+to change the file.
 
 Use a regular file outside the managed project. Keep your user profile and
 `.thaliris` private. The adapter rejects symlinks, reparse points and files
@@ -74,6 +82,9 @@ owner, task, contract or revision requires a new preview. Each command
 requires a fresh admission from the installed Hook. A child, readonly
 actor, foreign session or bare CLI cannot supply that admission.
 
+Preview and apply require both the source and any existing target to pass
+all checks. A parse error identifies the affected file and leaves the
+original bytes intact. Repair the file locally before previewing again.
 The merge keeps omitted keys. A changed existing file gets a byte-for-byte
 backup named `work-prompts.json.backup-<prior_sha256>` beside it before
 atomic replacement. An unchanged result leaves the file alone. Keep backups
@@ -92,11 +103,14 @@ feature. The text grants no authority and changes no route or tool decision.
 The adapter uses [Codex hook context](https://developers.openai.com/codex/hooks/)
 at `SubagentStart` if the native spawn identity is already verified. If the
 parent's native spawn result arrives later, the adapter holds a pending flag
-and sends the preference once on the next eligible child `PreToolUse` or
-`PostToolUse`. A denied call leaves the flag pending. The first action may
-already have been chosen. A child that finishes without another eligible
-event can miss the preference. The adapter stores no prompt body in its
-task ledger, recovery inbox or audit records.
+and sends the preference once on the next eligible event carrying the
+exact live child identity. A child `SessionStart` with source `startup`,
+`resume` or `clear`, or a `UserPromptSubmit`, can deliver it before tool
+use. Otherwise delivery waits for `PreToolUse` or `PostToolUse`. A denied
+call leaves the flag pending. The first action may already have been
+chosen. A child that finishes without another eligible event can miss
+the preference. The adapter stores no prompt body in its task ledger,
+recovery inbox or audit records.
 
 Only a compact event carrying the exact live child identity can restore a
 preference. Current root-only `SessionStart` events cannot identify a child.

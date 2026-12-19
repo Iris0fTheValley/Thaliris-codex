@@ -130,8 +130,16 @@ def test_stale_malformed_or_linked_inputs_are_never_replaced(request_update, sid
     plan = run()["plan_sha256"]
     selected.write_bytes(selected.read_bytes() + b" ")
     assert "STALE_PLAN" in str(run(plan, expected=2))
-    selected.write_bytes(b'{"review":"private entry","review":"duplicate"}')
-    assert "invalid work prompt" in str(run(expected=2))
+    damaged = b'{"review":"private entry","review":"duplicate","design":"valid"}'
+    selected.write_bytes(damaged)
+    for apply in (None, plan):
+        error = str(run(apply, expected=2))
+        assert f"invalid work prompt {side} entry 2, duplicate work key" in error
+        assert selected.read_bytes() == damaged
+    selected.write_bytes(b'{"review":"private entry","secret-name":"private entry"}')
+    error = str(run(expected=2))
+    assert f"invalid work prompt {side} entry 2, unknown work key" in error
+    assert "secret-name" not in error
     selected.write_bytes(b'{"review":"private entry"}')
     os.link(selected, selected.with_suffix(".linked"))
     assert "unsafe work prompt" in str(run(expected=2))

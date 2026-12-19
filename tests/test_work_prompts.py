@@ -148,13 +148,54 @@ def test_v2_opaque_spawn_needs_exact_native_activity(evidence_task, config, monk
 
 
 @pytest.mark.parametrize("data", [
-    b"{", b"[]", b"\xff", b'{"design":"a","design":"b"}', b'{"design":"a","*":"b"}',
+    b"{", b"[]", b"\xff", b'{"design":"a","design":"b"}', b'{"*":"b"}',
+    b'[["design","a"]]', b'{"design":"a","review":NaN}', b'{"design":"a"} trailing',
     b'{"design":"   "}', b'{"design":1}', b'{"design":"\\ud800"}', b'{"design":"a\\u0000b"}',
     b'{"design":"' + b"x" * 2049 + b'"}', b'{"design":"a"}' + b" " * 32768,
 ])
 def test_invalid_preferences_are_silent(tmp_path, config, data):
     config.write_bytes(data)
     assert not work_prompts.context(tmp_path, "design")
+
+
+@pytest.mark.parametrize("entry", [
+    '"*":"private"', '"design":"private","design":"second","design":"third"',
+    '"design":null,"de\\u0073ign":"private"', '"design":"private","design":null',
+    '"design":"   "', '"design":"\\ud800"', '"design":"a\\u0000b"', '"design":' + "9" * 4500,
+    '"design":"' + "雪" * 683 + '"', '"design":{"review":"private"}', '"design":["private"]',
+])
+def test_bad_entry_does_not_hide_other_work(tmp_path, config, entry):
+    config.write_text('{' + entry + ',"review":"valid"}', encoding="utf-8")
+    assert work_prompts.context(tmp_path, "review").endswith("\nvalid")
+    assert not work_prompts.context(tmp_path, "design")
+    assert not work_prompts.context(tmp_path, "*")
+
+
+def test_owner_notice_is_actionable_and_private(tmp_path, config):
+    assert not work_prompts.owner_notice(tmp_path)
+    config.write_bytes(b'{"review":"private","secret":"private"}')
+    notice = work_prompts.owner_notice(tmp_path)
+    assert "entry 2, unknown work key" in notice
+    assert all(text not in notice for text in ("secret", "private", "review", "\n", str(config)))
+    config.write_bytes(b'{"review":"private"')
+    assert "expected UTF-8 JSON" in work_prompts.owner_notice(tmp_path)
+    config.write_bytes(b" " * (work_prompts.MAX_FILE_BYTES + 1))
+    assert "32 KiB" in work_prompts.owner_notice(tmp_path)
+    config.unlink()
+    assert not work_prompts.owner_notice(tmp_path)
+
+
+def test_mixed_file_separates_child_text_and_owner_diagnostic(evidence_task, config):
+    root, _ = evidence_task
+    config.write_text('{"review":"[private/review] 雪","secret-name":"[private/unknown]"}', encoding="utf-8")
+    request, child = reserve(root, "review")
+    correlate(root, request)
+    raw = lifecycle.handle_hook(root, "SubagentStart", child)
+    check_output(raw, "SubagentStart", "review")
+    assert "work-prompts.json" not in raw and "secret-name" not in raw
+    owner = lifecycle.handle_hook(root, "SessionStart", _event(source="resume"))
+    assert "entry 2, unknown work key" in owner
+    assert "[private/" not in owner and "secret-name" not in owner
 
 
 def test_only_user_home_regular_file(tmp_path, config, monkeypatch):
@@ -167,6 +208,7 @@ def test_only_user_home_regular_file(tmp_path, config, monkeypatch):
     assert not work_prompts.context(tmp_path, "review")
     os.link(other, config)
     assert not work_prompts.context(tmp_path, "review")
+    assert "permissions" in work_prompts.owner_notice(tmp_path)
     monkeypatch.setattr(work_prompts, "_home", lambda: tmp_path)
     config.unlink()
     assert not work_prompts.context(tmp_path, "review")

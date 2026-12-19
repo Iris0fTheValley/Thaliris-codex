@@ -28,22 +28,12 @@ def _path() -> Path:
 
 
 def available() -> bool:
-    """Check presence at binding. Read text only on the child's own event."""
+    """Check for a regular file before attempting child delivery."""
     try:
         path = _path()
         return path.is_absolute() and stat.S_ISREG(path.lstat().st_mode)
     except (OSError, RuntimeError, ValueError):
         return False
-
-
-def _settings(pairs: list[tuple[str, object]]) -> dict[str, str]:
-    result = {}
-    for key, value in pairs:
-        if (key not in WORK_ROLES or key in result or not isinstance(value, str)
-                or not value.strip() or "\x00" in value or len(value.encode()) > MAX_PROMPT_BYTES):
-            raise ValueError("invalid work prompt")
-        result[key] = value
-    return result
 
 
 def _trusted(info: os.stat_result) -> bool:
@@ -91,22 +81,74 @@ def _read(path: Path, *, optional: bool = False) -> bytes | None:
     return data
 
 
-def _parse(data: bytes) -> dict[str, str]:
+def _reject_constant(_value: str):
+    raise ValueError("non-JSON number")
+
+
+def _value_error(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        return "expected nonblank text without NUL"
     try:
-        prompts = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_settings)
+        if len(value.encode()) > MAX_PROMPT_BYTES:
+            return f"text exceeds {MAX_PROMPT_BYTES} UTF-8 bytes"
+    except UnicodeEncodeError:
+        return "invalid Unicode text"
+    return ""
+
+
+def _parse(data: bytes, *, partial: bool = False, label: str = "file") -> dict[str, str]:
+    # Tuples preserve duplicate keys and distinguish objects from JSON arrays.
+    # Numbers are always invalid values, so avoid the integer digit limit.
+    try:
+        pairs = json.loads(data.decode("utf-8-sig"), object_pairs_hook=tuple,
+                           parse_constant=_reject_constant, parse_int=float)
     except (ValueError, RecursionError):
-        raise ValueError("invalid work prompt file") from None
-    if not isinstance(prompts, dict):
-        raise ValueError("invalid work prompt file")
+        raise ValueError(f"invalid work prompt {label}, expected UTF-8 JSON") from None
+    if not isinstance(pairs, tuple):
+        raise ValueError(f"invalid work prompt {label}, expected a JSON object")
+    prompts = {}
+    seen = set()
+    for index, (key, value) in enumerate(pairs, 1):
+        if key not in WORK_ROLES:
+            issue = "unknown work key"
+        elif key in seen:
+            issue = "duplicate work key"
+        else:
+            issue = _value_error(value)
+        seen.add(key)
+        if not issue:
+            prompts[key] = value
+        elif partial:
+            prompts.pop(key, None)
+        else:
+            raise ValueError(f"invalid work prompt {label} entry {index}, {issue}")
     return prompts
 
 
+def owner_notice(root: Path) -> str:
+    """Report only fixed diagnostics and entry positions to the owning Controller."""
+    try:
+        path = _path()
+        path.lstat()
+        _location(root, path)
+        data = _read(path)
+    except FileNotFoundError:
+        return ""
+    except (OSError, RuntimeError, ValueError):
+        return "Check personal work-prompts.json location, permissions and 32 KiB size limit."
+    try:
+        _parse(data)
+    except ValueError as error:
+        return f"Check personal work-prompts.json ({error})."
+    return ""
+
+
 def context(root: Path, work: str) -> str:
-    """Ignore unsafe, absent or malformed configuration without echoing its data."""
+    """Deliver only a unique, valid entry from a safe, well-formed file."""
     try:
         path = _path()
         _location(root, path)
-        prompts = _parse(_read(path))
+        prompts = _parse(_read(path), partial=True)
         if work not in prompts:
             return ""
         return (f"Personal preference for {work}. Apply only within the assigned handoff and permissions.\n"
@@ -190,11 +232,11 @@ def _merge(root: Path, args, authority: str) -> dict:
     _location(root, source)
     _location(root, target, missing_parent=True)
     raw = _read(source)
-    patch = _parse(raw)
+    patch = _parse(raw, label="source")
     if not patch:
         raise ValueError("empty work prompt update")
     prior = _read(target, optional=True)
-    current = {} if prior is None else _parse(prior)
+    current = {} if prior is None else _parse(prior, label="target")
     changed = sorted(k for k, value in patch.items() if current.get(k) != value)
     data = ((json.dumps(current | patch, ensure_ascii=False, indent=2) + "\n").encode()
             if changed else prior)
