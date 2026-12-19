@@ -104,12 +104,24 @@ and policy are unchanged; this does not set or rely on any execution policy.
 - **Controller session hash.** Do not pass `--controller-session-id-hash` by
   hand. The Hook supplies the current value, and a copied value from another
   thread is refused.
-- **Children from before the restart.** Their ledger records stay. Whether
-  their native threads survived is UNKNOWN. Observe them with `list_agents`,
-  and do not reuse them with `followup_task`. Dispose any that you no longer need
-  and that stay unresolved with `task-dispose-dependency`, then dispatch fresh
-  children. A conflict that a refusal names is disposed with exactly the command
-  that refusal prints.
+- **Children from before the restart.** Check the unfiltered `list_agents`
+  once. An empty or incomplete list leaves native execution UNKNOWN.
+  Preserve confirmed results and continue with any live children. After a
+  resume, a missing child or a blocked wait, the owning Controller can use
+  the pinned runner with `--root <project> --task-id <id> task-recovery`.
+  The same pointer appears in `task-status` while handoffs remain unresolved.
+  In `native_dependencies.unresolved`, compare the SHA-256 of the exact UTF-8
+  agent name (including its path) to `task_name_hash`. A pending reservation
+  can lack a native identity. A null candidate or requirement list means no
+  selected evidence association was found. Never infer identity from a role.
+- **Giving up a dependency.** Only after deciding to abandon an unresolved
+  handoff, run its `dispose_if_abandoned` command. Check descendants first,
+  since disposing the parent includes them. Each command pins the project,
+  task, handoff, revision and lifecycle digest. Read `task-recovery` again
+  after each change or conflict. Disposal cannot stop a process or rule out
+  later writes. Isolate or coordinate actual shared writes, then dispatch
+  the remaining work through a fresh authorized handoff. Do not reuse a
+  previous child via `followup_task`.
 - **Unconsumed preselection.** The owning Controller can withdraw a stale
   `next_dispatch` with `{"cancel_next_dispatch":{"reason":"..."}}` in
   `task-evidence-register`.

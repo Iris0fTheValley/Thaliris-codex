@@ -2329,7 +2329,7 @@ def task_recovery(root: Path, controller_session_id_hash: str | None, *, inbox_r
     from thaliris import recovery
 
     with task_authority._lock(root):
-        task_authority.check(root, enforce_execution_constraint=False)
+        anchor = task_authority.check(root, enforce_execution_constraint=False)
         state = core._load_state(root, active=True)
         task_id = state["task_id"]
         require_controller_owner(root, task_id, controller_session_id_hash, "recovery evidence")
@@ -2344,7 +2344,9 @@ def task_recovery(root: Path, controller_session_id_hash: str | None, *, inbox_r
             return {"ok": True, "receipt": recovery.inbox_get(root, task_id, inbox_ref)}
         if predecessor:
             return {"ok": True, "continuation": continuation}
+        dependencies = lifecycle.dependency_recovery(root, state) if anchor is not None else None
         return {"ok": True, "task_id": task_id, "revision": state["revision"],
+                **({"native_dependencies": dependencies} if dependencies else {}),
                 "state_sha256": task_authority.digest(core._state_path(root)), "inbox_refs": recovery.inbox_pending(root, task_id),
                 "has_predecessor": continuation is not None}
 

@@ -296,12 +296,14 @@ def test_controller_results_keep_unincorporated_evidence_visible(evidence_task, 
 
 
 def test_controller_context_skips_empty_evidence_packet(evidence_task) -> None:
-    root, _task_id = evidence_task
+    root, task_id = evidence_task
     _register_requirement(root)
     _spawn(root, "investigator", "empty-evidence-child", marker=_selected_message())
     raw = lifecycle.handle_hook(root, "PostToolUse", _event(
         tool_name="list_agents", tool_response={"agents": []}))
-    assert raw == ""
+    assert json.loads(raw)["hookSpecificOutput"]["additionalContext"] == lifecycle.dependency_recovery_hint(task_id)
+    assert lifecycle.handle_hook(root, "PostToolUse", _event(
+        tool_name="list_agents", tool_input={"path_prefix": "/root/other"}, tool_response={"agents": []})) == ""
 
 
 def test_controller_context_keeps_unresolved_judgment_visible(evidence_task) -> None:
@@ -399,7 +401,8 @@ def test_opaque_native_spawn_reports_gap_then_exact_controller_association_suppo
         "role": "implementer", "parent_handoff_id": None}]
     assert packet["unassociated_handoffs_total"] == 1
     assert "task-evidence-register" in context
-    assert lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="list_agents", tool_response={"agents": []})) == ""
+    empty = lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="list_agents", tool_response={"agents": []}))
+    assert json.loads(empty)["hookSpecificOutput"]["additionalContext"] == lifecycle.dependency_recovery_hint(task_id)
     with pytest.raises(ValueError, match="selected handoff has no evidence association"):
         codex_adapter.task_observe(root, "implementer", handoff_id, lifecycle._identity_hash("opaque-native-parent"),
                                    observation_json=json.dumps(_observation("O-opaque")))

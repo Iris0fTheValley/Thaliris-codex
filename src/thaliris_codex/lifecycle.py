@@ -131,6 +131,7 @@ _COMMAND_SEPARATOR = re.compile(r"(?:\r?\n|&&|\|\||\||&|;)")
 _STREAM_REDIRECT = re.compile(r">&(?:[0-9]+|-)(?=$|[\s;|&])")
 RECOVERY_CONTROLLER_OPERATIONS = frozenset({"task-fulfillment", "task-recovery"})
 _CONTEXT_OPERATIONS = frozenset({
+    "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
     "controller-instructions", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
@@ -145,6 +146,7 @@ _CONTEXT_OPERATIONS = frozenset({
     "identity-note", "identity-suggest",
 })
 _ACTIVE_ROOT_CONTEXT_OPERATIONS = frozenset({
+    "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
     "controller-instructions", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
@@ -166,6 +168,7 @@ _MANAGED_TASK_READS = frozenset({"task-show", "task-status", "task-get", "artifa
 # Controller-only refresh of the receipt-owned model catalog (catalog_refresh).
 _CATALOG_REFRESH_OPERATION = "codex-model-catalog-refresh"
 _CHILD_CONTEXT_MUTATIONS = frozenset({
+    "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS,
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency", "xhost-reserve", "xhost-run", "xhost-result",
     "task-start", "task-abandon", "task-recover-state", "task-update", "task-artifact", "task-close", "task-promote", "codex-install",
@@ -2163,9 +2166,14 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     handoffs = {item["id"]: item for item in continuity.get("handoffs", [])}
     unassociated = []
     pending_stop = 0
+    dependency_hint = ""
     try:
         ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
         if state.get("status") == "ACTIVE":
+            if anchor is not None and (
+                    _open_native_dependencies(ledger) if compact else
+                    _dependencies_missing_from_list(ledger, payload) and _reentry_allowed(root, payload, session_hash)):
+                dependency_hint = dependency_recovery_hint(task_id)
             pending_stop = max((child["stop_observed"] for child in ledger["children"]
                 if isinstance(child, dict) and child.get("depth") == 1 and child.get("managed") is True
                 and type(child.get("stop_observed")) is int and child.get("management_disposition") != _DISPOSED
@@ -2217,8 +2225,10 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
                   or packet["latest_judgments_total"] or (lines and standing_lines))
     if not first_screen and ((refresh and not actionable) or (revision_only and (standing or actionable))):
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
-            f"Current task revision {state['revision']} (next --base-revision)."}})
+            f"Current task revision {state['revision']} (next --base-revision)." + ("\n" + dependency_hint if dependency_hint else "")}})
     if not first_screen and (not changed or not actionable):
+        if dependency_hint:
+            return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": dependency_hint}})
         return ""
     packet.update(lines)
     if routing and first_screen:
@@ -2242,6 +2252,7 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
             del claims["without_typed_claims"]
     return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
         (first_screen + "\n\n" if first_screen else "") + intro + "\n" +
+        (dependency_hint + "\n" if dependency_hint else "") +
         ("Selected observations for unassociated handoffs are not durably linked. If selected for this task, "
          "use Controller task-evidence-register with the exact handoff identity, candidate and requirement refs. "
          "An opaque or unmarked Host message supplies no association; do not infer it from role or lineage.\n"
@@ -2929,19 +2940,22 @@ def _record_protocol_deviation(
         _write_capture(path, state)
 
 
-def consume_protocol_deviation_notice(root: Path, task_id: str) -> str | None:
-    """Return one bounded aggregate notice and consume the whole pending batch."""
+def status_notices(root: Path, task_id: str, *, active: bool) -> dict[str, str]:
+    """Read the recovery pointer alongside the one-shot protocol notice."""
+    notices = {}
     with task_authority._lock(root):
         path = _lifecycle_path(root, task_id)
         if not path.is_file():
-            return None
+            return notices
         state = _load_lifecycle(path, task_id)
+        if active and _open_native_dependencies(state):
+            notices["Native dependencies"] = dependency_recovery_hint(task_id)
         deviations = state.get("protocol_deviations")
         if not isinstance(deviations, list):
-            return None
+            return notices
         pending = state.get("protocol_deviation_pending_counts")
         if not isinstance(pending, dict) or not pending:
-            return None
+            return notices
         counts = {str(key): int(value) for key, value in pending.items() if type(value) is int and value > 0}
         targets = [str(value) for value in state.get("protocol_deviation_pending_targets", []) if isinstance(value, str)][-4:]
         for item in deviations:
@@ -2962,7 +2976,8 @@ def consume_protocol_deviation_notice(root: Path, task_id: str) -> str | None:
     overflow = int(state.get("protocol_deviation_overflow_count", 0))
     if overflow:
         parts.append(f"diagnostic ring overflow={overflow}")
-    return "Protocol deviations (batched): " + "; ".join(parts) + "."
+    notices["Protocol deviation"] = "Protocol deviations (batched): " + "; ".join(parts) + "."
+    return notices
 
 
 def _lifecycle_path(root: Path, task_id: str) -> Path:
@@ -4180,6 +4195,75 @@ def _identity_conflict_denial(root: Path, task_id: str, path: Path, blocking: li
             " authorization and close. Other bound children keep their own grants. Disposal keeps the record as"
             " history and leaves native execution UNKNOWN; it fences the disposed actor unless that actor is still"
             " bound to another undisposed handoff, and the result reports agent_fenced. " + " | ".join(items) + more)
+
+
+def _open_native_dependencies(ledger: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Project outstanding handoffs only. A missing native listing changes no ledger facts."""
+    bound = [("bound", row) for row in ledger["children"]
+             if isinstance(row, dict) and row.get("managed") is True and row.get("handoff_bound") is True
+             and row.get("management_disposition") != _DISPOSED and not _native_execution_terminal(row)]
+    return bound + [("pending", row) for row in _pending_reservations(ledger)]
+
+
+def _dependencies_missing_from_list(ledger: dict[str, Any], payload: dict[str, Any]) -> bool:
+    """A full list can prompt a review. It cannot establish termination or change ownership."""
+    tool = payload.get("tool_name") or payload.get("tool")
+    if not isinstance(tool, str) or _tool_basename(tool) != "list_agents" or _delegation_input(payload).get("path_prefix"):
+        return False
+    response = _post_tool_response(payload)
+    if _native_response_contract("list_agents", response) != "CURRENT_V2":
+        return False
+    visible = {_identity_hash(entry["agent_name"]) for entry in response["agents"]}
+    return any((row.get("task_name_hash") or row.get("agent_id_hash")) not in visible
+               for _, row in _open_native_dependencies(ledger))
+
+
+def dependency_recovery_hint(task_id: str) -> str:
+    return (f"Owning Controller: use the pinned runner with --task-id {task_id} task-recovery "
+            "for unresolved children, reservations and conditional disposal commands. Absence proves no termination.")
+
+
+def dependency_recovery(root: Path, state: dict[str, Any]) -> dict[str, Any] | None:
+    """Called under the task lock after task-recovery verifies authority and owner."""
+    from . import controller_instructions
+
+    task_id = state["task_id"]
+    path = _lifecycle_path(root, task_id)
+    ledger = _load_lifecycle(path, task_id)
+    outstanding = _open_native_dependencies(ledger)
+    if not outstanding:
+        return None
+    handoffs = {item["id"]: item for item in (state.get("evidence_continuity") or {}).get("handoffs", [])}
+    runner = controller_instructions.runner_command(_host_home_path() / HOST_RUN_SCRIPT_NAME)
+    quoted_root = "'" + str(root).replace("'", "''") + "'" if os.name == "nt" else shlex.quote(str(root))
+    prefix = f"{runner} --root {quoted_root} --task-id {task_id}"
+    digest = task_authority.digest(path)
+    rows = []
+    for binding, row in outstanding:
+        identifier = row.get("handoff_id")
+        registered = handoffs.get(identifier, {})
+        item = {"binding": binding, "handoff_id": identifier, "role": row.get("role"),
+                "parent_handoff_id": row.get("root_handoff_id") if row.get("depth") == 2 else None,
+                "task_name_hash": row.get("task_name_hash"),
+                "agent_id_hash": row.get("agent_id_hash") or row.get("native_agent_id_hash"),
+                "candidate": registered.get("candidate"), "requirement_refs": registered.get("requirement_refs"),
+                "last_native_status": row.get("native_terminal_status") or "UNKNOWN",
+                "stop_observed": row.get("stop_observed") is not None,
+                "identity_conflict": bool(row.get("native_status_conflict"))}
+        if isinstance(identifier, str) and re.fullmatch(r"handoff-[0-9a-f]{32}", identifier):
+            item["dispose_if_abandoned"] = (
+                f"{prefix} task-dispose-dependency --handoff-id {identifier} --base-revision {state['revision']}"
+                f" --expected-lifecycle-sha256 {digest} --reason 'Controller relinquishes this unresolved dependency'")
+        rows.append(item)
+    return {
+        "guidance": ("Check list_agents once. Match task_name_hash to SHA-256 of the exact UTF-8 agent_name. "
+                     "Last observations can be stale. Keep live children and confirmed results. "
+                     "Absence proves no termination. Dispose only a dependency you explicitly abandon. A root handoff "
+                     "includes its descendants. Refresh task-recovery after each change or conflict. Native execution "
+                     "and writing risk remain UNKNOWN. Isolate or coordinate shared writes before a fresh authorized "
+                     "handoff for remaining work."),
+        "unresolved": rows,
+    }
 
 
 def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: int, expected_lifecycle: str, reason: str,
@@ -5554,7 +5638,8 @@ def _managed_wait_guard(root: Path, payload: dict[str, Any]) -> str:
         if stopped:
             return _permission_deny(
                 "THALIRIS_WAIT_CHILD_STOP_OBSERVED: SubagentStop observed for a direct dependency without native terminal evidence. "
-                "Use list_agents once to check native status, then close_agent if idle or completed.")
+                "Use list_agents once to check native status, then close_agent if idle or completed."
+                + ("" if nested else " " + dependency_recovery_hint(task_id)))
         return _permission_deny(
             "THALIRIS_WAIT_NO_UNFINISHED_DEPENDENCY: no unfinished direct managed agent dependency remains. "
             "Use available results or route the interrupted work; do not wait again on ended agents. "
@@ -5567,7 +5652,8 @@ def _managed_wait_guard(root: Path, payload: dict[str, Any]) -> str:
             f"THALIRIS_WAIT_DEPENDENCY_UNKNOWN: {diagnosis}. "
             "Use one supported current native status check and resolve identity/conflict evidence before waiting; "
             "if evidence remains unavailable, return the blocker for an explicit dependency decision instead of repeating waits. "
-            "Absence, messages, timeout and FINAL do not prove completion. No dependency was disposed.")
+            "Absence, messages, timeout and FINAL do not prove completion. No dependency was disposed."
+            + (" " + dependency_recovery_hint(task_id) if not nested and isinstance(error, _ManagedWaitUnknown) else ""))
 
 
 def _reject_non_json_constant(value: str) -> None:
@@ -5786,7 +5872,7 @@ def _direct_context_root(payload: dict[str, Any]) -> Path | None:
 _STDIN_LITERAL = re.compile(r"""(?is)(?:(echo|write-output|printf)\s+)?('(?:[^']|'')*'|"[^"$`]*")""")
 # Operations whose identity the Hook injects; a compound form that hides one
 # is refused by name instead of reaching the CLI without the identity.
-IDENTITY_INJECTED_OPERATIONS = frozenset({"task-evidence-register", "task-observe", "task-verify", *RECOVERY_CONTROLLER_OPERATIONS})
+IDENTITY_INJECTED_OPERATIONS = frozenset({"task-evidence-register", "task-observe", "task-verify", "work-prompts-update", *RECOVERY_CONTROLLER_OPERATIONS})
 _HIDDEN_IDENTITY_OPERATION = re.compile(
     r"(?i)(?<![\w.-])thaliris[\w.-]*['\"\u2018-\u201f]*[ \t]+(?:[^|;&\r\n]*?[ \t])?"
     r"['\"\u2018-\u201f]*(" + "|".join(sorted(IDENTITY_INJECTED_OPERATIONS)) + r")(?![\w-])")
@@ -7742,6 +7828,14 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
     if normalized in _CONTROLLER_EXECUTION_TOOL_NAMES and _compound_host_maintenance_attempt(payload):
         return _permission_deny("THALIRIS_HOST_MAINTENANCE_INTENT_REQUIRED: Host maintenance must remain one exact standalone checked command.")
     operation = _context_operation(payload) if normalized in _CONTROLLER_EXECUTION_TOOL_NAMES else None
+    if operation == "work-prompts-update":
+        from . import xhost
+        if managed_hook_abi != MANAGED_HOOK_ABI or not xhost.pinned_controller_command(payload):
+            return _permission_deny("WORK_PROMPTS_PINNED_RUNNER_REQUIRED")
+        try:
+            return _updated_command_output(payload, work_prompts.authorize(root, payload))
+        except (ValueError, OSError, RuntimeError):
+            return _permission_deny("WORK_PROMPTS_AUTHORIZATION_REQUIRED: use the owning Controller, current task revision and one explicit user-authorized command.")
     if operation in {"xhost-reserve", "xhost-run"}:
         from . import xhost
         if managed_hook_abi != MANAGED_HOOK_ABI or not xhost.pinned_controller_command(payload):

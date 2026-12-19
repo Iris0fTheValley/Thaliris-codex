@@ -29,7 +29,7 @@ the same profile gets none of them.
 }
 ```
 
-Edit the file yourself. Omit a key to disable it, or remove the file to
+When editing the file yourself, omit a key to disable it or remove the file to
 disable all preferences. A new managed dispatch reads the current settings.
 No profile regeneration or extra handoff marker is needed on an adapter
 that includes this feature.
@@ -49,6 +49,36 @@ the user profile's access controls provide that protection. Managed tools
 guard obvious direct writes. This is advisory text on a shared machine.
 Keep secrets out of it. Host transcripts or a model response can retain
 model-visible content.
+
+## Requesting a local update through the Controller
+
+Only use this route when the user's current instruction explicitly
+authorizes changing their personal preferences. The owning Controller
+asserts that permission with `--current-user-intent` under the active task's
+checked human instruction. The adapter cannot infer consent from the text.
+An install or a task about a project alone provides no such permission.
+
+Prepare a separate JSON object in the format above. Use an absolute path
+under the user's private home, outside both the project and `~/.thaliris`.
+Run the installed pinned runner as one standalone command in the owning
+session. Substitute the actual paths and current task revision.
+
+```powershell
+& 'C:\Users\example\.codex\thaliris-run.cmd' --root 'D:\project' work-prompts-update --base-revision 12 --input 'C:\Users\example\preferences.json' --current-user-intent
+```
+
+Check the selected and changed keys and file hashes in the preview.
+Repeat that command with the exact `append_to_command` suffix
+(`--apply <plan_sha256>`) to apply it. A changed source, destination,
+owner, task, contract or revision requires a new preview. Each command
+requires a fresh admission from the installed Hook. A child, readonly
+actor, foreign session or bare CLI cannot supply that admission.
+
+The merge keeps omitted keys. A changed existing file gets a byte-for-byte
+backup named `work-prompts.json.backup-<prior_sha256>` beside it before
+atomic replacement. An unchanged result leaves the file alone. Keep backups
+private. The command prints no prompt text and puts none in the ledger.
+It does not install profiles or prove delivery to a child.
 
 ## When a child receives guidance
 

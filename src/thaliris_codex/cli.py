@@ -59,9 +59,8 @@ def _task_status(root: Path, *, suppress_protocol_notice: bool, evidence_offset:
             # Inactive or untrusted hooks never attach the Controller identity.
             out["Task Authority"]["host_hook_trust"] = {key: trust[key] for key in ("status", "recovery")}
     if not suppress_protocol_notice:
-        notice = lifecycle.consume_protocol_deviation_notice(root, str(out["Task"]["id"]))
-        if notice is not None:
-            out["Protocol deviation"] = notice
+        out.update(lifecycle.status_notices(root, str(out["Task"]["id"]),
+                                            active=anchor is not None and anchor["status"] == "ACTIVE"))
     return out
 
 
@@ -408,6 +407,15 @@ def _add_cli_commands(sub) -> None:
     source.add_argument("--source-command", type=observation_transport.decode_text, help="command that supplied evidence, recorded as text")
     q.add_argument("--uncertainty", type=observation_transport.decode_text, help="optional uncertainty about the finding supplied with --text")
     q.add_argument("--base-dir", help="directory used to resolve relative evidence paths (defaults to the managed root)")
+    q = sub.add_parser("work-prompts-update", allow_abbrev=False,
+                       help="preview or apply an explicitly authorized local work preference merge")
+    q.add_argument("--base-revision", required=True, type=int)
+    q.add_argument("--input", required=True, type=Path, help="absolute private JSON file under your user profile")
+    q.add_argument("--current-user-intent", required=True, action="store_true",
+                   help="assert that the active human instruction explicitly authorizes this local preference update")
+    q.add_argument("--apply", metavar="PLAN_SHA256", help="apply this exact preview, otherwise preview only")
+    q.add_argument("--task-id", help=argparse.SUPPRESS)
+    q.add_argument("--prompt-ticket", help=argparse.SUPPRESS)
     q = sub.add_parser("task-fulfillment", help="record one owning Controller disposition for a named one-time request")
     source = q.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", help="fulfillment entry JSON file path, or - for stdin")
@@ -563,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
             from .execution_observation import guide
             _write_utf8_line(json.dumps(guide(include_source=args.tool_source), ensure_ascii=False))
             return 0
-        command_task_id = getattr(args, "task_id", None) if args.command in {"task-abandon", "task-observe", "task-verify", "document-maintain", *lifecycle.RECOVERY_CONTROLLER_OPERATIONS} else None
+        command_task_id = getattr(args, "task_id", None) if args.command in {"task-abandon", "task-observe", "task-verify", "document-maintain", "work-prompts-update", *lifecycle.RECOVERY_CONTROLLER_OPERATIONS} else None
         if args.selected_task_id and command_task_id and args.selected_task_id != command_task_id:
             raise ValueError("conflicting selected task IDs")
         selected = args.selected_task_id or command_task_id
@@ -754,6 +762,9 @@ def main(argv: list[str] | None = None) -> int:
                                              controller_session_id_hash=args.controller_session_id_hash,
                                              observation_text=args.text, source_path=args.source_path,
                                              source_command=args.source_command, uncertainty=args.uncertainty, base_dir=args.base_dir)
+        elif args.command == "work-prompts-update":
+            from . import work_prompts
+            out = work_prompts.update(root, args)
         elif args.command == "task-fulfillment":
             out = codex_adapter.task_fulfillment(root, _ledger_input(args), args.expected_sha256, args.controller_session_id_hash)
         elif args.command == "task-fulfillment-list":
