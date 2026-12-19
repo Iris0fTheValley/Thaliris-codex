@@ -51,6 +51,15 @@ def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, wo
                                        "candidate": "C1", "requirement_refs": ["R1"]}
     hint = result["dispatch_hint"]
     assert hint["boundary"] and (hint["model"], hint["reasoning_effort"]) == expected
+    distinctions = {
+        "screen": ("supplied rule", "read-only batch", "`facts`"),
+        "facts": ("cite evidence", "`screen`", "fixed-rule"),
+        "implement": ("settled", "`design`", "`creative`"),
+        "design": ("coupled engineering", "`implement`", "`creative`"),
+        "creative": ("aesthetic judgment", "`design`"),
+    }
+    for term in distinctions.get(work, ()):
+        assert term in hint["boundary"]
     assert hint["source"] == (f"{work}-default" if work in special else "role-default")
     assert ledger(root, task_id)["next_evidence_dispatch"]["work"] == work
     if work == "operate":
@@ -68,6 +77,26 @@ def test_work_selects_exact_profile_and_consumes_one_selection(evidence_task, wo
     handoff = core._load_state(root)["evidence_continuity"]["handoffs"][-1]
     assert handoff["id"] == pending["handoff_id"] and "work" not in handoff
     assert "spawn_efforts" not in state  # routed defaults are not evidence of usage
+
+
+_REFS = {"candidate": "C1", "requirement_refs": ["R1"]}
+
+
+@pytest.mark.parametrize("selection,repair", [
+    (None, "object with work"),
+    ({"work": "facts"}, "candidate and requirement_refs"),
+    ({**_REFS, "role": "thaliris-implementer"}, "next_dispatch.work or a delegable role"),
+    ({**_REFS, "work": "private-input"}, "controller-instructions --section routing"),
+    ({**_REFS, "work": "design", "role": "implementer"}, "requires role=focused-implementer"),
+    ({**_REFS, "work": "facts", "expected_agent_type": "private-input"},
+     "Omit next_dispatch.expected_agent_type to use thaliris-investigator"),
+    ({**_REFS, "work": "implement", "model": "private-input"}, "overrides from next_dispatch to spawn_agent"),
+    ({**_REFS, "work": "implement", "private-input": True}, "Limit next_dispatch"),
+])
+def test_selection_errors_give_a_repair_without_echoing_untrusted_input(selection, repair):
+    with pytest.raises(ValueError) as error:
+        dispatch.resolve(selection)
+    assert repair in str(error.value) and "private-input" not in str(error.value)
 
 
 def test_rejected_replacements_are_atomic_and_cancellation_retains_work(evidence_task):

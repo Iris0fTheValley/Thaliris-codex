@@ -24,7 +24,7 @@ WORK_ROLES = {
     "curate": "curator",
 }
 SCREEN_DEFAULT = ("gpt-6-luna", "high")
-SCREEN_BOUNDARY = "Read-only batch screening by explicit rules. Return uncertain cases for judgment."
+SCREEN_BOUNDARY = "Apply a supplied rule to a read-only batch. Return uncertain cases. Use `facts` for investigation."
 
 _TASTE_WORK = ("ideate", "creative", "critique")
 GUARDED_WORK = frozenset(("design", *_TASTE_WORK))
@@ -39,12 +39,12 @@ _WORK_DEFAULTS = {
 }
 _WORK_BOUNDARIES = {
     "screen": SCREEN_BOUNDARY,
-    "facts": "Answer bounded factual questions with cited evidence. Read only.",
+    "facts": "Find and cite evidence for a bounded question. Read only. Use `screen` for fixed-rule batches.",
     "operate": "Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects.",
-    "implement": "Implement a settled design. Return unresolved creative or aesthetic choices.",
-    "design": "Resolve coupled implementation decisions that require no creative or aesthetic judgment.",
+    "implement": "Implement a settled plan. Return open decisions to the Controller (`design` for coupled engineering, `creative` for taste).",
+    "design": "Resolve coupled engineering decisions. Use `implement` for settled edits and `creative` when taste is required.",
     "ideate": "Propose distinct creative directions and their risks. Read only.",
-    "creative": "Create or refine work requiring creative or aesthetic judgment.",
+    "creative": "Create or refine work requiring creative or aesthetic judgment. Use `design` for coupled engineering alone.",
     "verify": "Run prescribed objective checks against existing evidence. Read only.",
     "review": "Review technical correctness only. Leave aesthetic judgment to critique. Read only.",
     "critique": "Independently assess creative or aesthetic quality. Read only.",
@@ -132,25 +132,29 @@ def valid_route(route: object) -> bool:
 def resolve(selection: object) -> dict:
     """Normalize new input without consulting handoff text or persisted aliases."""
     if not isinstance(selection, dict):
-        raise ValueError("invalid next dispatch evidence selection")
+        raise ValueError("next_dispatch requires an object with work (or role), candidate and requirement_refs")
     result = dict(selection)
     if "work" in result:
         work = result["work"]
         if not isinstance(work, str) or work not in WORK_ROLES:
-            raise ValueError("next_dispatch.work must be one of " + ", ".join(WORK_ROLES))
+            raise ValueError("next_dispatch.work must be one of " + ", ".join(WORK_ROLES)
+                             + ". Choose by deliverable and open decisions in controller-instructions --section routing.")
         if result.setdefault("role", WORK_ROLES[work]) != WORK_ROLES[work]:
             raise ValueError(f"next_dispatch.work={work} requires role={WORK_ROLES[work]}")
+    if not {"candidate", "requirement_refs"} <= result.keys():
+        raise ValueError("Include both candidate and requirement_refs in next_dispatch.")
     role = result.get("role")
     binding = roles.get_codex_binding(role) if isinstance(role, str) else None
-    if binding is not None:
-        result.setdefault("expected_agent_type", binding.native_profile)
-    profile = result.get("expected_agent_type")
-    if (set(result) - {"role", "work", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "fulfillment"}
-            or not {"candidate", "requirement_refs"} <= set(result)
-            or not isinstance(role, str) or not isinstance(profile, str)
-            or roles.native_agent_roles().get(profile) != role
-            or not roles.delegation_allowed("controller", role)):
-        raise ValueError("invalid next dispatch evidence selection")
+    if binding is None or not roles.delegation_allowed("controller", role):
+        raise ValueError("Specify next_dispatch.work or a delegable role. Use controller-instructions --section routing.")
+    profile = result.setdefault("expected_agent_type", binding.native_profile)
+    if not isinstance(profile, str) or roles.native_agent_roles().get(profile) != role:
+        raise ValueError(f"Omit next_dispatch.expected_agent_type to use {binding.native_profile} for role={role}.")
+    fields = ("work", "role", "expected_agent_type", "candidate", "requirement_refs", "durable_paths", "fulfillment")
+    if extra := result.keys() - fields:
+        if extra & {"model", "reasoning_effort"}:
+            raise ValueError("Move permitted model and reasoning_effort overrides from next_dispatch to spawn_agent.")
+        raise ValueError("Limit next_dispatch to these fields. " + ", ".join(fields))
     return result
 
 

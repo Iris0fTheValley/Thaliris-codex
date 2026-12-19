@@ -335,14 +335,14 @@ corresponding role and profile. The Controller makes the semantic choice.
 
 | Work | Role | Deliverable and decision boundary | Default native model/effort |
 | --- | --- | --- | --- |
-| `screen` | `investigator` | Read-only batch screening by explicit rules. Return uncertain cases for judgment. | gpt-6-luna/high |
-| `facts` | `investigator` | Answer bounded factual questions with cited evidence. Read only. | gpt-6.2-sol/medium |
+| `screen` | `investigator` | Apply a supplied rule to a read-only batch. Return uncertain cases. Use `facts` for investigation. | gpt-6-luna/high |
+| `facts` | `investigator` | Find and cite evidence for a bounded question. Read only. Use `screen` for fixed-rule batches. | gpt-6.2-sol/medium |
 | `reason` | `reasoning-specialist` | Synthesize known facts into testable plans or challenge a proposed direction. Read only. | gpt-6.3-astra/high |
 | `ideate` | `reviewer` | Propose distinct creative directions and their risks. Read only. | gpt-6.3-astra/high |
 | `operate` | `implementer` | Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects. | gpt-6.1-terra/medium |
-| `implement` | `implementer` | Implement a settled design. Return unresolved creative or aesthetic choices. | gpt-6.2-sol/high |
-| `design` | `focused-implementer` | Resolve coupled implementation decisions that require no creative or aesthetic judgment. | gpt-6.3-astra/high |
-| `creative` | `focused-implementer` | Create or refine work requiring creative or aesthetic judgment. | gpt-6.3-astra/high |
+| `implement` | `implementer` | Implement a settled plan. Return open decisions to the Controller (`design` for coupled engineering, `creative` for taste). | gpt-6.2-sol/high |
+| `design` | `focused-implementer` | Resolve coupled engineering decisions. Use `implement` for settled edits and `creative` when taste is required. | gpt-6.3-astra/high |
+| `creative` | `focused-implementer` | Create or refine work requiring creative or aesthetic judgment. Use `design` for coupled engineering alone. | gpt-6.3-astra/high |
 | `verify` | `verifier` | Run prescribed objective checks against existing evidence. Read only. | gpt-6.1-terra/medium |
 | `review` | `reviewer` | Review technical correctness only. Leave aesthetic judgment to critique. Read only. | gpt-6.3-astra/high |
 | `critique` | `reviewer` | Independently assess creative or aesthetic quality. Read only. | gpt-6.3-astra/high |
