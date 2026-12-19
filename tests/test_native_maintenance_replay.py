@@ -84,6 +84,20 @@ def replay_runtime(tmp_path_factory):
     return Path(result["executable"])
 
 
+def test_real_runtime_location_is_checked_with_fake_launcher_fixture(pinned_test_thaliris, replay_runtime):
+    anchor = replay_runtime.parent.parent / runtime_identity.LOCATION_NAME
+    original = anchor.read_bytes()
+    manifest = json.loads(runtime_identity.manifest_bytes(replay_runtime))
+    assert manifest["files"][runtime_identity.LOCATION_NAME] == maintenance.digest(original)
+
+    try:
+        anchor.write_bytes(b"tampered runtime location")
+        with pytest.raises(ValueError, match="^runtime location changed:"):
+            runtime_identity.manifest_bytes(replay_runtime)
+    finally:
+        anchor.write_bytes(original)
+
+
 @pytest.fixture
 def pending_native(tmp_path, monkeypatch, pinned_test_thaliris, replay_runtime):
     home = tmp_path / "home"

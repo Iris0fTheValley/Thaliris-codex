@@ -126,8 +126,16 @@ def pinned_test_thaliris(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from thaliris_codex import host_maintenance, runtime_identity, host_preflight
     # These files deliberately are not native console launchers. Real pip,
     # final-path and relocation evidence lives in test_runtime_setup.py.
+    assert_runtime_location = runtime_identity._assert_location
+
+    def assert_location(launcher: Path, *, required: bool = False) -> str | None:
+        # Installer tests also copy the synthetic launcher to model upgrades.
+        if launcher.name == executable.name:
+            required = False
+        return assert_runtime_location(launcher, required=required)
+
     monkeypatch.setattr(runtime_identity, "_assert_launcher_binding", lambda _exe: None)
-    monkeypatch.setattr(runtime_identity, "_assert_location", lambda _exe, **_kwargs: None)
+    monkeypatch.setattr(runtime_identity, "_assert_location", assert_location)
     monkeypatch.setattr(runtime_identity, "console_smoke", lambda _exe, _contents: {"ok": True})
     monkeypatch.setattr(host_preflight, "verify_runtime", lambda _exe, _contents: None)
     selection = {
