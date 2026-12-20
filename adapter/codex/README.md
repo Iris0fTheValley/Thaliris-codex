@@ -243,8 +243,10 @@ or above for security, concurrency or ambiguous root causes. Reassess effort
 on each dispatch and reserve xhigh for specific unresolved risks.
 
 `operate` gives the ordinary `thaliris-implementer` one routine computer workflow.
-Specify the goal, target, permitted side effects and stopping point. Assign one
-operator per window or tab. Keep steps requiring the Controller's own session
+Specify the goal, target, permitted side effects and stopping point. Prefer a
+browser tab or an application window when sufficient. Use whole-device input
+only when needed and minimize disruption. Assign one operator per window or
+tab. Keep steps requiring the Controller's own session
 with the Controller. The selection grants no additional permissions. Subsequent
 `implement` and role-only Implementer selections retain their ordinary default.
 

@@ -88,12 +88,16 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
              ("ordinary local diagnosis", "reversible repair", "smallest meaningful check", "exact rule or error"),
              ("criteria", "product completion", "evidence", "none alone determines product completion"))
     start = resident.split("## Start", 1)[1].split("## Route", 1)[0]
-    assert start.index("Save contract separately first") < start.index("Run alone") < start.index("task-start")
-    assert "--session-id <native-thread-id> task-start" in start
+    assert start.index("Run alone via Hook") < start.index("task-start")
+    assert "--root '<repo>' task-start '<goal>' --authority-json '<compact JSON object>'" in start
+    assert "--session-id" not in start and "--authority-contract" not in start
     assert "human_instruction, boundary, invariants, acceptance." in start
     assert "Omit execution_mode (default delegated) unless the user explicitly chooses" in start
     assert start.count("execution_mode") == 1
     startup = normalized(controller_instructions.render(section="startup"))
+    assert startup.index("--authority-json") < startup.index("--session-id") < startup.index("--authority-contract")
+    concepts(startup, ("managed hook", "current session", "long contracts", "separate tool call"),
+             ("optional methods", "draft ideas", "frozen constraints"))
     assert "omit `execution_mode` for the delegated default on every new task" in startup
     assert "preserve the admitted mode on continuation" in startup
     route = controller_instructions.render(section="route")
@@ -122,12 +126,46 @@ def test_project_knowledge_precedes_admission_and_stays_selected():
              ("cannot grant authority", "only missing or potentially stale context"))
 
 
-def test_resident_start_fields_admit_delegated_and_preserve_user_choice(tmp_path):
-    from thaliris_codex import task_authority
+def test_tool_choices_follow_local_evidence_without_prescribing_a_process():
+    concepts(controller_instructions.resident("runner"), ("unfamiliar", "tools", "examples"))
+    durable = controller_instructions.render(section="durable")
+    concepts(durable, ("relevant tools", "working invocation", "observed result", "limits"),
+             ("proven local method", "default", "evidence applies", "better fit"),
+             ("preferred", "fallback", "new evidence", "replacing earlier advice"))
+    assert "routine work needs no comparison" in normalized(durable)
+    for role in ("implementer", "focused-implementer"):
+        concepts(prompt(role), ("unfamiliar work", "tools", "usage examples", "defaults"),
+                 ("better fit", "within scope", "changed for the user"))
+    operate = dispatch.boundary("implementer", "operate")
+    concepts(operate, ("browser tab", "app window", "when sufficient"),
+             ("whole-device input only when needed", "minimize disruption"))
+    assert "whole-device input" not in prompt("implementer")
+    assert "whole-device input" not in dispatch.boundary("implementer", "implement")
+
+
+def test_resident_start_fields_admit_delegated_and_preserve_user_choice(tmp_path, monkeypatch):
+    from thaliris_codex import cli, lifecycle, task_authority
 
     start = controller_instructions.render(section="start")
     keys = re.search(r"UTF-8 JSON (.+)\.", start).group(1).split(", ")
-    contract = dict(zip(keys, ("Fix the heading", "Page title", "Keep links", "Correct title"), strict=True))
+    binary = tmp_path / "Program Files" / "thaliris-run.cmd"
+    binary.parent.mkdir()
+    binary.touch()
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda trusted: binary)
+    runner = controller_instructions.runner_command(binary, platform="nt")
+    startup = controller_instructions.render(runner, section="startup")
+    example = next(line for line in startup.splitlines() if line.startswith(runner + " --root"))
+    assert example.replace(runner, "& '<installed thaliris-run.cmd>'") in Path(
+        "docs/thaliris-task-authority.md").read_text(encoding="utf-8")
+    command = example.replace("<repo>", str(tmp_path).replace("'", "''"))
+    request = {"tool_name": "exec_command", "tool_input": {"cmd": command, "shell": "powershell"}}
+    routed = lifecycle._inline_observation_transport(request)
+    assert routed is not None
+    encoded = routed["tool_input"]["cmd"].split(" --authority-json ")[1]
+    with cli._input_path(encoded, None) as path:
+        contract = json.loads(Path(path).read_text(encoding="utf-8"))
+        assert set(contract) == set(keys)
+        assert task_authority.contract(path) == {**contract, "execution_mode": "delegated"}
     source = tmp_path / "authority.json"
     source.write_text(json.dumps(contract), encoding="utf-8")
     assert task_authority.contract(str(source))["execution_mode"] == "delegated"
@@ -240,14 +278,29 @@ def test_creative_workflow_is_on_demand_and_respects_delegated_decisions():
     assert workflow.strip() not in resident and workflow.strip() not in adapter._global_agents_block().decode()
     concepts(workflow, ("ideate", "read-only", "structure", "viewpoint", "cheap test", "timeout"),
              ("creative", "prototype", "medium", "intended pace", "motion", "timing"),
-             ("critique", "actual candidate", "impact", "memorability", "clarity", "coherence"),
+             ("critique", "actual candidate", "intended effect", "access gaps"),
              ("reserved decisions", "delegated choices", "without adding an approval step"),
              ("exactly gpt-6.3-astra", "high or above", "user-authorized external Gemini"))
     assert "Arrival order never selects a winner" in workflow
     assert "A still cannot establish motion or timing" in workflow
-    concepts(workflow, ("short piece", "complete draft", "full deliverable", "same creative owner"),
+    concepts(workflow, ("complete draft", "full deliverable", "same creative owner"),
              ("user-confirmed facts", "observations", "references", "guesses"),
              ("premise", "execution", "rethink", "recheck", "revised whole"))
+
+
+def test_methods_stay_open_and_the_user_outcome_can_expose_a_green_check_gap():
+    resident = controller_instructions.resident("runner")
+    concepts(resident, ("leave methods open", "verify user paths", "full user goal"))
+    routing = controller_instructions.render(section="routing")
+    concepts(routing, ("original request", "registered criteria", "every check passed"),
+             ("actual output", "reopen the export", "reader", "repair", "recheck within scope"))
+    handoff = controller_instructions.render(section="handoff")
+    concepts(handoff, ("hard invariants", "decisions the user reserved", "choices the owner can revisit"))
+    workflow = normalized(controller_instructions.render(section="creative-workflow"))
+    concepts(workflow, ("optional external ideation", "permitted context", "intent", "audience",
+                        "concrete context", "tensions", "what must stay", "what can change"))
+    assert "default to one round. follow up only when a gap could change the decision" in workflow
+    assert "no fixed count or comparison format" in workflow
 
 
 def test_first_impression_is_conditional_and_precedes_disclosure():

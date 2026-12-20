@@ -40,13 +40,14 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
                 assert "lead with the proposal, piece or critique" in text
                 if role == "focused-implementer":
                     assert "original choices" in text and "check again" in text
-                    assert "intended pace before polishing" in text
+                    assert "Respect reserved decisions" in text and "effect falls short" in text
                     assert "full goal beyond any prototype" in text
                     assert "premise" in text and "execution" in text and "within scope" in text
                 else:
-                    assert "structure or viewpoint" in text and "cheap test" in text
+                    assert "distinct directions" in text and "tension in the brief" in text
+                    assert "Give each a defining moment, risk and cheap test" not in text
                     assert "Leave selection and production open" in text
-                    assert "impact and coherence separately" in text
+                    assert "serves or misses its intent" in text and "Cite what you experienced" in text
                     assert "Separate taste from technical defects" in text
                     assert "first impression" in text and "only audience material" in text
                     assert "Return your reading before seeking context" in text

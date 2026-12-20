@@ -165,6 +165,9 @@ _CHILD_CONTEXT_READS = frozenset({
     "document-get", "identity-status", "identity-get", "identity-trace",
 })
 _MANAGED_TASK_READS = frozenset({"task-show", "task-status", "task-get", "artifact-get"})
+_START_CONTRACT_OPTIONS = {"--authority-contract", "--authority-json"}
+_START_LITERAL_REQUIRED = ("THALIRIS_TASK_START_LITERAL_REQUIRED: use one standalone task-start with "
+                           "--authority-json '<JSON object>' or supply a file with --authority-contract.")
 # Controller-only refresh of the receipt-owned model catalog (catalog_refresh).
 _CATALOG_REFRESH_OPERATION = "codex-model-catalog-refresh"
 _CHILD_CONTEXT_MUTATIONS = frozenset({
@@ -1668,13 +1671,27 @@ def _handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str 
     # protected path. Normalize before deny-only scans, then pass the same
     # command through every existing identity, authority and lifecycle check.
     from . import observation_transport
+    tool_input = payload.get("tool_input") if isinstance(payload, dict) else None
+    if (event == "PreToolUse" and isinstance(tool_input, dict)
+            and isinstance(tool_input.get("cmd"), str) and isinstance(tool_input.get("command"), str)
+            and any("--authority-json" in tool_input[key] for key in ("cmd", "command"))):
+        return _permission_deny(_START_LITERAL_REQUIRED)
     try:
         normalized = _inline_observation_transport(payload) if event == "PreToolUse" else None
     except observation_transport.UnsupportedShellQuote:
+        if "--authority-json" in (_bash_command(payload) or ""):
+            return _permission_deny("THALIRIS_UNSUPPORTED_SHELL_QUOTE: use --authority-contract FILE or JSON Unicode escapes in the contract")
         return _permission_deny("THALIRIS_UNSUPPORTED_SHELL_QUOTE: use --input FILE or JSON Unicode escapes in inline JSON")
     if normalized is None:
+        if (event == "PreToolUse" and isinstance(payload, dict)
+                and "--authority-json" in (_bash_command(payload) or "")
+                and _context_operation(payload) == "task-start"
+                and _direct_context_option_values(payload, {"--authority-json"})):
+            return _permission_deny(_START_LITERAL_REQUIRED)
         return _handle_hook_routed(root, event, payload, managed_hook_abi)
     routed = normalized
+    if _context_operation(routed) == "task-start" and not _bind_inline_start_session(routed, managed_hook_abi):
+        return _permission_deny("THALIRIS_TASK_START_SESSION_CONFLICT: use the installed pinned runner in the current Controller session and omit task and session selectors.")
     result = _handle_hook_routed(root, event, routed, managed_hook_abi)
     if result:
         output = json.loads(result)
@@ -1689,6 +1706,29 @@ def _handle_hook(root: Path, event: str, payload: object, managed_hook_abi: str 
         output["hookSpecificOutput"] = specific
         return json.dumps(output, ensure_ascii=False, separators=(",", ":"))
     return _pre_tool_updated_input_output(routed["tool_input"])
+
+
+def _bind_inline_start_session(routed: dict[str, Any], managed_hook_abi: str | None) -> bool:
+    """Add navigation to the copied invocation before ordinary admission checks."""
+    from . import xhost
+    session = routed.get("session_id")
+    if (managed_hook_abi != MANAGED_HOOK_ABI or not _controller_context_recipient(routed)
+            or not isinstance(session, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", session)
+            or not _direct_context_option(routed, {"--root"}, digest_only=False)
+            or _direct_context_option_values(routed, {"--task-id", "--authority-contract"})
+            or not xhost.pinned_controller_command(routed)):
+        return False
+    supplied = _direct_context_option_values(routed, {"--session-id"})
+    if supplied:
+        return supplied == [session]
+    command = _bash_command(routed)
+    arguments = _context_arguments(command)
+    if not arguments:
+        return False
+    start = command.rindex(arguments)
+    key = "command" if routed["tool_input"].get("command") else "cmd"
+    routed["tool_input"][key] = command[:start] + f"--session-id {session} " + command[start:]
+    return True
 
 
 def _inline_observation_transport(payload: object) -> dict[str, Any] | None:
@@ -1974,6 +2014,7 @@ def _managed_control_dependency(payload: dict[str, Any], root: Path) -> bool:
     normalized = _tool_basename(tool) if isinstance(tool, str) else ""
     operation = _context_operation(payload)
     return (operation in _CHILD_CONTEXT_MUTATIONS and operation != "task-start"
+        or operation == "task-start" and bool(_direct_context_option_values(payload, {"--authority-json"}))
         or operation in IDENTITY_INJECTED_OPERATIONS
         or _compound_identity_operation(payload) is not None
         or _compound_invalid_state_mutation(payload)
@@ -2502,7 +2543,7 @@ def _associated_repository_root(root: Path, payload: dict[str, Any]) -> Path:
     admission = (start and _controller_context_recipient(payload) and _session_id_hash(payload) is not None
         and _direct_context_option(payload, {"--session-id"}, digest_only=False) == payload["session_id"]
         and not _direct_context_option_values(payload, {"--task-id"})
-        and _direct_context_option(payload, {"--authority-contract"}, digest_only=False) is not None)
+        and _direct_context_option(payload, _START_CONTRACT_OPTIONS, digest_only=False) is not None)
     try:
         return repository_association.resolve(payload, cwd_root, requested_root=requested,
             admission_check=_check_new_project_admission if admission else None) or cwd_root
@@ -5972,11 +6013,7 @@ def _direct_context_root(payload: dict[str, Any]) -> Path | None:
     arguments = _context_arguments(command)
     if arguments is None:
         return None
-    check = command.lstrip()
-    if check.startswith("&") and check[1:2].isspace():
-        check = check[1:].lstrip()
-    segments = _split_command_separators(check.rstrip(), shell_dialect=_maintenance_shell_dialect(payload))
-    if segments is None or len(segments) != 1:
+    if not _single_runner_segment(payload, command):
         return None
     tokens = _context_cli_tokens(arguments)
     if any(token.strip("\"'") in {"-h", "--help"} for token in tokens):
@@ -6026,7 +6063,7 @@ _STDIN_LITERAL = re.compile(r"""(?is)(?:(echo|write-output|printf)\s+)?('(?:[^']
 IDENTITY_INJECTED_OPERATIONS = frozenset({"task-evidence-register", "task-observe", "task-verify", "work-prompts-update", *RECOVERY_CONTROLLER_OPERATIONS})
 _HIDDEN_IDENTITY_OPERATION = re.compile(
     r"(?i)(?<![\w.-])thaliris[\w.-]*['\"\u2018-\u201f]*[ \t]+(?:[^|;&\r\n]*?[ \t])?"
-    r"['\"\u2018-\u201f]*(" + "|".join(sorted(IDENTITY_INJECTED_OPERATIONS)) + r")(?![\w-])")
+    r"['\"\u2018-\u201f]*(" + "|".join(sorted(IDENTITY_INJECTED_OPERATIONS | {"task-start"})) + r")(?![\w-])")
 STANDALONE_RUNNER_FORM = ("one standalone runner command, optionally fed by a single literal on stdin: "
                           "'<json>' | & '<thaliris-run.cmd>' <operation> ... --input -")
 
@@ -6113,14 +6150,7 @@ def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
     return match.group(1).lower() if match else None
 
 
-def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenance: bool = True,
-                        _piped: bool = True, evidence_help_only: bool = False) -> tuple[int | None, list[str]]:
-    """Return the operation index and original tokens from one checked invocation."""
-    command = _bash_command(payload)
-    if command is None:
-        return None, []
-    if _piped and not evidence_help_only:
-        command = _effective_runner_command(payload, command)
+def _single_runner_segment(payload: dict[str, Any], command: str) -> bool:
     # A shell-tool template commonly ends in a newline. It terminates the
     # same standalone call; only separators between actual command bytes
     # make this a compound route. Keep non-whitespace suffixes visible.
@@ -6133,7 +6163,18 @@ def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenanc
         # Validate the original first: trimming an escaped newline could
         # conceal unsupported syntax. Only empty terminal lines may vanish.
         segments = _split_command_separators(separator_check.rstrip(), shell_dialect=dialect)
-    if segments is None or len(segments) != 1:
+    return segments is not None and len(segments) == 1
+
+
+def _context_invocation(payload: dict[str, Any], *, validate_selected_maintenance: bool = True,
+                        _piped: bool = True, evidence_help_only: bool = False) -> tuple[int | None, list[str]]:
+    """Return the operation index and original tokens from one checked invocation."""
+    command = _bash_command(payload)
+    if command is None:
+        return None, []
+    if _piped and not evidence_help_only:
+        command = _effective_runner_command(payload, command)
+    if not _single_runner_segment(payload, command):
         return None, []
     arguments = _context_arguments(command, validate_selected_maintenance=validate_selected_maintenance)
     if arguments is None:
@@ -6198,17 +6239,27 @@ def _context_help_status(payload: dict[str, Any]) -> tuple[bool, bool]:
     requested = any(token.strip("\"'") in {"-h", "--help"} for token in tokens)
     if not requested:
         return False, False
-    separator_check = command.lstrip()
-    if separator_check.startswith("&") and len(separator_check) > 1 and separator_check[1].isspace():
-        separator_check = separator_check[1:].lstrip()
-    segments = _split_command_separators(separator_check, shell_dialect=_maintenance_shell_dialect(payload))
-    return True, segments is None or len(segments) != 1
+    return True, not _single_runner_segment(payload, command)
 
 
 def _context_help_requested(payload: dict[str, Any]) -> bool:
     """Return whether safe direct Thaliris help was requested."""
     requested, unsafe = _context_help_status(payload)
     return requested and not unsafe
+
+
+def _identity_note_listing(payload: dict[str, Any]) -> bool:
+    """Recognize only the Controller’s standalone read before task admission."""
+    index, tokens = _context_invocation(payload, _piped=False)
+    if index is None or _unquoted_cli_value(tokens[index]) != "identity-note":
+        return False
+    args = [_unquoted_cli_value(token) for token in tokens[index + 1:]]
+    if "--role" in args:
+        i = args.index("--role")
+        if args[i:i + 2] != ["--role", "controller"]:
+            return False
+        args[i:i + 2] = ["--role=controller"]
+    return sorted(args) in (["--list", "--role=controller"], ["--include-retracted", "--list", "--role=controller"])
 
 
 def _split_command_separators(command: str, separators: list[str] | None = None, *,
@@ -8008,6 +8059,10 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
         # task/authority state, including recovery and pre-admission use.
         if _exact_standalone_controller_instructions_request(payload):
             return ""
+    if (operation is None and normalized in _CONTROLLER_EXECUTION_TOOL_NAMES
+            and "--authority-json" in (_bash_command(payload) or "")
+            and _compound_identity_operation(payload) == "task-start"):
+        return _permission_deny(_START_LITERAL_REQUIRED)
     if normalized in _CONTROLLER_EXECUTION_TOOL_NAMES and _execution_wait_retrieval(payload):
         return ""
     if operation in {"codex-install", "codex-uninstall"}:
@@ -8043,11 +8098,13 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
         if _managed_control_dependency(payload, root):
             return _permission_deny("THALIRIS_TASK_AUTHORITY_CONFLICT: selected task evidence changed; preserve it and resolve before managed control")
         return ""
-    explicit_start = operation == "task-start" and _direct_context_option(payload, {"--authority-contract"}, digest_only=False) is not None
+    explicit_start = operation == "task-start" and _direct_context_option(payload, _START_CONTRACT_OPTIONS, digest_only=False) is not None
     write_target = _control_state_write_target(payload, root)
     if (anchor is not None or _controller_actor_assurance(payload) == "CONTROLLER") and write_target is not None:
         return _permission_deny("THALIRIS_CONTROL_STATE_DIRECT_WRITE: use explicit checked Thaliris operations.")
     if _controller_actor_assurance(payload) != "CONTROLLER" and anchor is None and not explicit_start:
+        if operation == "identity-note" and _controller_context_recipient(payload) and _identity_note_listing(payload):
+            return ""
         # Codex 0.159.2 Review delegates share the owner's session_id and omit
         # agent fields. Session matches and field absence are not Root proof.
         # Keep ordinary work available; withhold only dangerous control grants.
@@ -8057,8 +8114,9 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             if "task-start" in (_bash_command(payload) or ""):
                 return _permission_deny(
                     "THALIRIS_CONTROLLER_ACTOR_UNKNOWN: managed control authority is unavailable. "
-                    "The owning Controller should write the UTF-8 JSON contract in a separate tool call, "
-                    "then run the pinned runner alone with --root <repo> --session-id <current native thread ID> "
+                    "The owning Controller should run the pinned runner alone with --root <repo> "
+                    "task-start <goal> --authority-json '<JSON object>'. For a file, write it in a separate tool call "
+                    "and use --root <repo> --session-id <current native thread ID> "
                     "task-start <goal> --authority-contract <absolute file path>.")
             return _permission_deny("THALIRIS_CONTROLLER_ACTOR_UNKNOWN: this Host cannot distinguish every Controller from delegated actors; managed control authority is unavailable.")
         if operation == "codex-bootstrap" and state_status == "ACTIVE":
@@ -8091,6 +8149,10 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
         return ""
 
     if operation == "task-start":
+        if explicit_start and _direct_context_option_values(payload, {"--authority-json"}):
+            # The literal and session were checked before routing. As with the
+            # file form, the CLI still validates the selected contract.
+            return ""
         return _issue_task_start_attestation(root, payload, managed_hook_abi)
 
     if state_status == "ACTIVE":

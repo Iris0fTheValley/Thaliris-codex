@@ -168,6 +168,8 @@ _ROLE_PURPOSES = {
 }
 
 _EXECUTOR_MISSION = (
+    "For unfamiliar work, find tools and usage examples first. Treat proven local methods as defaults where "
+    "the evidence applies. Choose a better fit freely within scope. Report what changed for the user.",
     "Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.",
 )
 
@@ -188,12 +190,10 @@ _ROLE_MISSIONS = {
     "implementer": (
         "Deliver settled work. For UI tasks, complete the authorized workflow and cite the observed final state. "
         "If creative direction or design remains open, return the gap and evidence to Controller without changing roles.",
-        *_EXECUTOR_MISSION,
     ),
     "focused-implementer": (
         "Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery.",
         "Check observable results and compatibility. Inspect rendered layouts and transitions in motion where relevant.",
-        *_EXECUTOR_MISSION,
     ),
     "reviewer": (
         "Read only. Independently challenge acceptance and cross-boundary invariants. READY requires positive evidence "
@@ -217,18 +217,18 @@ _TASTE_PURPOSES = {
 _TASTE_MISSIONS = {
     "focused-implementer": (
         f"Only when the parent handoff selects work=creative ({TASTE_MODEL} high+), make original choices "
-        "for the audience through revision. Keep the full goal beyond any prototype. "
-        "Try the whole piece in its medium at its intended pace before polishing. "
-        "Distinguish a weak premise from poor execution. Rethink freely within scope and check again.",
+        "for the audience. Keep the full goal beyond any prototype. Respect reserved decisions. "
+        "Try the whole piece in its medium at its intended pace. Where the effect falls short, "
+        "rethink the premise or execution freely within scope and check again.",
     ),
     "reviewer": (
         f"Only when the parent handoff selects work=ideate ({TASTE_MODEL} high+), propose distinct directions. "
-        "Vary structure or viewpoint. Give each a defining moment, risk and cheap test. "
+        "Explore the tension in the brief. Make the difference tangible where it matters to the audience. "
         "Read only. Leave selection and production open.",
         f"Only when the parent handoff selects work=critique ({TASTE_MODEL} high+), judge aesthetic quality. "
         "Read only. Experience the whole candidate at its intended pace or report gaps. "
         "For a first impression, use only audience material. Return your reading before seeking context. "
-        "Otherwise judge impact and coherence separately. Cite the decisive moment. Separate taste from technical defects.",
+        "Otherwise show where the work serves or misses its intent. Cite what you experienced. Separate taste from technical defects.",
     ),
 }
 
@@ -248,6 +248,8 @@ def _instructions(role: str, *, technical_only: bool = False) -> str:
                   "Distinguish predictions from observations.", *output)
     elif role not in {"investigator", "implementer"}:
         mission += (_RETURN_TASTE,)
+    if role in {"implementer", "focused-implementer"}:
+        mission += _EXECUTOR_MISSION
     boundaries = _SHARED_BOUNDARIES
     if role in _SCANNER_PARENTS:
         boundaries += (_SCANNER_BOUNDARY, _WAITING_INSTRUCTIONS)

@@ -16,24 +16,27 @@ authority through the managed Hook. Direct obvious control-file writes are
 denied for every mode. The installed pinned runtime remains a separate trust
 boundary; changed runtime bytes are never reblessed by repository authority.
 
-After bootstrap, create a UTF-8 JSON contract file in a separate tool call.
-Its non-mode fields (`human_instruction`, `boundary`, `invariants`, and
-`acceptance`) are nonempty strings; `execution_mode` is one of the three
-values shown below. The `--authority-contract` option takes the file path,
-not inline JSON. Then invoke the installed runner directly in its own tool call:
+After bootstrap reports READY, the owning Controller runs the installed
+runner in one standalone call. Use a short literal goal and one compact
+JSON object. The managed Hook supplies the current session and transports
+the literal object. Here is a PowerShell example.
 
-```json
-{
-  "human_instruction": "The actual human task instruction",
-  "boundary": "The Controller-selected scope and contracts",
-  "invariants": "The accepted hard invariants",
-  "acceptance": "The accepted completion criteria",
-  "execution_mode": "delegated"
-}
+```powershell
+& '<installed thaliris-run.cmd>' --root '<repo>' task-start 'Keep blank CSV rows' --authority-json '{"human_instruction":"Keep blank rows when I export and reopen CSV files.","boundary":"CSV import and export","invariants":"Preserve quoted fields","acceptance":"Reopening the export restores the blank rows in order."}'
 ```
 
-```text
-& '<installed thaliris-run.cmd>' --root '<repo>' task-start '<goal>' --authority-contract '<absolute-contract-file-path>'
+Select nonempty strings for the user's instruction, boundary, invariants
+and acceptance. Preserve the desired result and the user's constraints.
+Leave optional implementation ideas open. Omit `execution_mode` unless the
+user explicitly chooses a mode. In PowerShell double embedded ASCII apostrophes
+and use JSON Unicode escapes for smart quotes.
+
+For long contracts or without Hook injection, save the same UTF-8 JSON
+object in a separate call. Supply the current native thread ID explicitly
+and pass the absolute path to `--authority-contract`.
+
+```powershell
+& '<installed thaliris-run.cmd>' --root '<repo>' --session-id '<current-native-thread-id>' task-start '<goal>' --authority-contract '<absolute-contract-file-path>'
 ```
 
 The selected contract admits the task without a bootstrap digest or one-shot
@@ -69,6 +72,9 @@ Execution modes are explicit task intent:
   verification, documentation, Git and closure without an implementation
   spawn. Supported fresh auxiliary roles remain available when useful.
 - `single-agent` permits ordinary Codex work and closure and rejects children.
+- `adaptive` permits Controller execution and all registered roles. The
+  contract may omit boundary and invariants in this mode. See the
+  [admission procedure](thaliris-controller.md#startup-and-admission).
 
 No explicit human override means `delegated`. Every mode retains fresh role
 isolation, reviewer/verifier readonly, and Astra authorization from an applicable

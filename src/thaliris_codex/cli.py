@@ -101,7 +101,7 @@ def _controller_evidence_output(root: Path, args: argparse.Namespace, out: dict)
     return {**out, **{key: value for key, value in lines.items() if key not in out}}
 
 
-def _input_source(value: str | None, input_path: str | None) -> str | dict:
+def _input_source(value: str | None, input_path: str | None, *, authority: bool = False) -> str | dict:
     """Return the requested path or decode one inline object.
 
     ``--input`` is a file path (``-`` reads stdin). ``--json`` carries one inline
@@ -116,9 +116,10 @@ def _input_source(value: str | None, input_path: str | None) -> str | dict:
     try:
         body = observation_transport.decode(value)
     except ValueError as exc:
+        inline, file = ("--authority-json", "--authority-contract") if authority else ("--json", "--input")
         raise ThalirisError(
-            "INPUT_JSON_INVALID", "invalid --json: " + str(exc),
-            recovery="write one UTF-8 JSON object to a file and retry one standalone runner invocation with --input FILE",
+            "INPUT_JSON_INVALID", f"invalid {inline}: " + str(exc),
+            recovery=f"write one UTF-8 JSON object to a file and retry one standalone runner invocation with {file} FILE",
         ) from exc
     if not isinstance(body, dict):
         raise ThalirisError("INPUT_NOT_OBJECT", "task input must be a JSON object",
@@ -127,9 +128,9 @@ def _input_source(value: str | None, input_path: str | None) -> str | dict:
 
 
 @contextlib.contextmanager
-def _input_path(value: str | None, input_path: str | None):
-    """Keep evidence registration and byte-limited identity notes on their file readers."""
-    source = _input_source(value, input_path)
+def _input_path(value: str | None, input_path: str | None, *, authority: bool = False):
+    """Reuse the existing contract, registration and identity file readers."""
+    source = _input_source(value, input_path, authority=authority)
     if isinstance(source, str):
         yield source
         return
@@ -322,7 +323,9 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("goal")
     q.add_argument("--milestone")
     q.add_argument("--input")
-    q.add_argument("--authority-contract", metavar="FILE_PATH", help="path to a UTF-8 JSON file with the Controller-selected task contract; inline JSON is not accepted")
+    authority = q.add_mutually_exclusive_group()
+    authority.add_argument("--authority-contract", metavar="FILE_PATH", help="path to the Controller-selected UTF-8 JSON contract")
+    authority.add_argument("--authority-json", metavar="OBJECT", help="Controller-selected JSON contract as one single-quoted literal. The managed hook supplies the current session.")
     q.add_argument("--hook-attestation", help=argparse.SUPPRESS)
     q.add_argument("--bootstrap-receipt", dest="bootstrap_receipt")
     q.add_argument("--controller-bridge-sha256", help=argparse.SUPPRESS)
@@ -730,7 +733,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.bootstrap_receipt is not None and args.controller_bridge_sha256 is not None and args.bootstrap_receipt != args.controller_bridge_sha256:
                 raise ValueError("conflicting bootstrap receipts")
             start_args = (root, args.goal, args.milestone, args.input, args.hook_attestation, receipt)
-            out = codex_adapter.task_start(*start_args, authority_contract=args.authority_contract, session_id=args.session_id) if args.authority_contract else codex_adapter.task_start(*start_args)
+            if args.authority_json is not None and not args.session_id:
+                raise ValueError("TASK_START_SESSION_REQUIRED: run the literal command through the managed hook or supply the current --session-id before task-start")
+            if args.authority_json is not None or args.authority_contract is not None:
+                with _input_path(args.authority_json, args.authority_contract, authority=True) as contract:
+                    out = codex_adapter.task_start(*start_args, authority_contract=contract, session_id=args.session_id)
+            else:
+                out = codex_adapter.task_start(*start_args)
         elif args.command == "task-abandon": out = codex_adapter.task_abandon(root, args.task_id, args.revision, args.state_sha256, args.lifecycle_sha256, args.reason, args.hook_attestation)
         elif args.command == "task-recover-authority": out = task_authority.recover(root, args.expected_authority_sha256, args.reason)
         elif args.command == "task-recover-state": out = codex_adapter.task_recover_state(root, args.expected_sha256, args.abandon_active, args.hook_attestation, args.controller_bridge_sha256)

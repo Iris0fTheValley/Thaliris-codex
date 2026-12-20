@@ -301,6 +301,33 @@ def test_children_cannot_note_or_suggest_by_cli_or_hook(workspace, capsys, role)
         assert "THALIRIS_ROLE_SESSION_CONTROL_STATE_MUTATION" in child_call(workspace, command, role), command
 
 
+def test_controller_note_listing_before_admission(workspace, monkeypatch, capsys):
+    runner = workspace.parent / lifecycle.HOST_RUN_SCRIPT_NAME
+    runner.touch()
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda _: runner)
+    prefix = f"& '{runner}' --root '{workspace}' identity-note "
+
+    def check(arguments, **actor):
+        request = payload(workspace, prefix + arguments, **actor)
+        request["tool_input"]["shell"] = "powershell"
+        return lifecycle.handle_hook(workspace, "PreToolUse", request, lifecycle.MANAGED_HOOK_ABI)
+
+    listing = "--role controller --list"
+    for args in (listing, listing + "\r\n", "--list --role=controller --include-retracted", "--help\r\n"):
+        assert check(args) == ""
+        if "--help" not in args:
+            code, result = run(capsys, workspace, "identity-note", *args.split())
+            assert code == 0 and result["notes"] == []
+    for args in ("--role controller --input note.json", "--role controller --json '{}'",
+                 listing + " --input note.json", listing + " ; Set-Content bad value",
+                 "--role implementer --list", "--help > file"):
+        assert "deny" in check(args), args
+    for actor in ({"agent_id": "child", "agent_type": "implementer"}, {"agentId": "child"},
+                  {"readonly": True}, {"fenced": True}):
+        assert "deny" in check(listing, **actor)
+    assert task_authority.read(workspace) is None
+
+
 def test_controller_hooks_allow_formation_commands(workspace):
     start(workspace)
     for command in ("thaliris identity-note --role controller --list",

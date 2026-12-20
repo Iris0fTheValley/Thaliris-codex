@@ -42,7 +42,7 @@ Thaliris 不另造 Agent Runtime，而是建在 Codex、DeepSeek Harness、Claud
 | --- | --- |
 | Investigator | 在选定范围内调查事实，返回来源、矛盾与未知项 |
 | Implementer | 实现已确定的方向并完成验证 |
-| Focused Implementer | 处理设计与实现高度耦合的问题，直到核心语义收敛 |
+| Focused Implementer | 处理设计与实现高度耦合的问题，在实际使用中验证结果 |
 | Reviewer | 可选的独立只读挑战，用证据检验候选方案 |
 
 角色按需选用，不是固定流水线。单 Agent、Controller 直接执行或委派都合法。不同角色可以配不同能力的模型：强模型只放在真正需要它的关键节点上。
@@ -120,7 +120,7 @@ Controller 必须同时具备以下能力，每一项都很重要：
 | `operate` | Implementer | 在指定窗口或标签页读屏、执行既定流程，遵守约定的操作边界 | gpt-6.1-terra / medium |
 | `implement` | Implementer | 按已确定的方向实现，修复普通本地缺陷并验证 | gpt-6.2-sol / high |
 | `design` | Focused Implementer | 解决不涉及创意或审美取舍的耦合工程问题 | gpt-6.3-astra / high 或更高 |
-| `ideate` | Reviewer | 只读提出不同方向、关键体验及其风险 | 仅 gpt-6.3-astra，effort 至少 high |
+| `ideate` | Reviewer | 只读探索不同创意方向，说明受众体验会有什么不同 | 仅 gpt-6.3-astra，effort 至少 high |
 | `creative` | Focused Implementer | 制作和迭代需要创意或审美判断的作品 | 仅 gpt-6.3-astra，effort 至少 high |
 | `verify` | Verifier（Codex 兼容角色） | 按给定的客观标准只读核对已有证据 | gpt-6.1-terra / medium |
 | `review` | Reviewer | 独立只读挑战已收敛候选的技术实现 | gpt-6.3-astra / high |
@@ -131,9 +131,11 @@ Controller 必须同时具备以下能力，每一项都很重要：
 
 **构思、制作和审美评审**分别使用 `ideate`、`creative`、`critique`，原生模型须精确匹配 `gpt-6.3-astra`，effort 至少 `high`。外部方案仅限用户允许且实际可用的 Gemini，仍受任务和数据权限约束。其他模型可以读屏、测量溢出或核对时长，不能替作品作审美判断。Hook 检查声明的工作类型和配置，Controller 对工作分类负责。
 
-短作品可以直接成稿。长作品可用小样验证难点，保留完整交付目标。主创在授权范围内改稿，按受众实际体验的节奏复查整版，尊重用户保留的决定。只有需要检验第一印象时，才让独立评审先接触受众能看到或听到的内容，收到反馈后再给创作意图。详见 `controller-instructions --section creative-workflow`。
+给主创讲清受众、预期效果、具体情境和难以兼顾的目标，说明哪些必须保留、哪些可以重想。需要时可以请外部模型提供创意，通常一轮即可，只有缺失的信息会改变决定时才追问。主创可以直接成稿、试做难点，也可以在授权范围内换思路。按受众实际体验的节奏复查整版。检验第一印象时，先让评审体验作品，收到反馈后再给创作意图。详见 `controller-instructions --section creative-workflow`。
 
-例如按既定步骤查订单，把整段流程交给 `operate`，说明目标、标签页、允许的操作和停止条件。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。写查询脚本、适配真实输入、运行测试和修复交给 `implement`。`verify` 可只读核对已有结果。重做页面视觉用 `creative`，比较成稿用 `critique`，解决不涉及审美的组件联动用 `design`。主控依据用户实际看到的结果验收，定向抽查仍会影响决策的缺口。
+例如按既定步骤查订单，把整段流程交给 `operate`，说明目标、操作对象、允许的操作和停止条件。能在浏览器标签页或单个应用窗口完成就优先在其中操作。确有需要才接管整台设备的输入，尽量不打扰用户。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。写查询脚本、适配真实输入、运行测试和修复交给 `implement`。`verify` 可只读核对已有结果。重做页面视觉用 `creative`，比较成稿用 `critique`，解决不涉及审美的组件联动用 `design`。
+
+遇到不熟悉的工作，先找相关工具和可用的调用示例。相同条件下可以沿用已验证的做法。[项目经验](docs/thaliris-controller.md#durable-retrieval-and-knowledge-admission)应写明工具能做什么、如何调用、实际好在哪里，以及什么情况下换一种方法更合适。只有比较结果可能改变选择时，才需要专门对照。
 
 用户授权按成本选型时，保留角色，在派发时同时指定 `model` 和 `reasoning_effort`。`design` 允许同系列更新版本，仍至少需要 gpt-6.3-astra/high。该工作类型显式选择可用的 Astra 模型但省略 effort 时，Hook 补 high。交付质量相同时，用[计算器的「同一任务」模式](docs/model-cost.html)比较从现在到验收的总成本。计入全树的未缓存输入、缓存读取、输出（含推理），以及重试、交接和验证。新增输入少时，Astra 若能少跑几轮，可能比 Sol 更省。需要大量冷读时，Sol 更有优势。
 
@@ -251,6 +253,8 @@ Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks
 通常在 Codex 中明确请求安装、更新或检查 Thaliris，由安装的维护客户端按可信的精确 release input 执行。首次安装、updater 缺失或恢复使用系统 Python 3.11+ 和 thaliris-bootstrap.py；精确命令、manifest/digest 信任选择及维护边界见[发行版生命周期](docs/release-lifecycle.md)。本地只读状态入口是 thaliris-release status。
 
 安装 Host 集成之后，owning Controller 对有实质性文件修改的项目使用已安装 pinned runner 为目标仓库运行一次 codex-bootstrap；这也适用于 README 修改。Bootstrap 不创建 Git 仓库；聊天和只读工作不需要它。Core 和项目启动各自负责不同的部分，源码修改不证明当前 Codex 已加载更新。
+
+收到 READY 后，主控可单独调用一次 `task-start '<goal>' --authority-json '<compact JSON object>'`，由托管 Hook 填入当前会话。详见 [PowerShell 示例和文件用法](docs/thaliris-task-authority.md)。验收要对照用户想得到的结果。比如用户希望导出后重新打开 CSV 仍能保留空行，就要重新打开导出的文件，检查空行的位置。
 
 从项目外指定 `--root` 时，`target_project.entry` 指向为目标项目选中的入口。沿修改路径查看适用的 `AGENTS.md`，按需查阅相关模块的范围说明和设计文档。
 

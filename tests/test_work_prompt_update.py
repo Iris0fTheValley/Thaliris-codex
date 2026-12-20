@@ -82,6 +82,22 @@ def test_preview_apply_backup_and_repeat(request_update):
     assert task_authority.check(run.root)
 
 
+def test_preview_with_explicit_current_session_and_task(request_update):
+    run = request_update
+    task = core.selected_task(run.root)
+    session = _event()["session_id"]
+    selectors = ["--session-id", session, "--task-id", task]
+    line = run.command.replace(" work-prompts-update", " " + " ".join(selectors) + " work-prompts-update")
+    assert run.hook(line.replace(session, "another-session"))["permissionDecision"] == "deny"
+    assert run.hook(line.replace("--session-id", f"--session-id {session} --session-id"))["permissionDecision"] == "deny"
+    decision = run.hook(line)
+    assert decision["permissionDecision"] == "allow"
+    extra = decision["updatedInput"]["cmd"].removeprefix(line).split()
+    assert extra[0] == "--prompt-ticket"
+    result = run(argv=selectors + run.args + extra, admit=False)
+    assert result["status"] == "PREVIEW" and not run.target.exists()
+
+
 def test_new_target_and_ticket_binding(request_update):
     run = request_update
     assert "TICKET_REQUIRED" in str(run(argv=run.args, admit=False, expected=2))

@@ -191,11 +191,12 @@ def authorize(root: Path, payload: dict) -> str:
     flags = [word.partition("=")[0] for word in words if word.startswith("--")]
     if (not selected or not owner or lifecycle._direct_context_root(payload) != root
             or len(flags) != len(set(flags))
-            or set(flags) - {"--root", "--task-id", "--base-revision", "--input", "--apply",
+            or set(flags) - {"--root", "--task-id", "--session-id", "--base-revision", "--input", "--apply",
                              "--current-user-intent", "--pretty"}):
         raise ValueError("WORK_PROMPTS_AMBIGUOUS_COMMAND")
     args = cli._parser().parse_args(words)
     if (args.command != "work-prompts-update" or args.selected_task_id not in {None, selected}
+            or args.session_id is not None and args.session_id != payload["session_id"]
             or args.task_id not in {None, selected} or not args.input.is_absolute()):
         raise ValueError("WORK_PROMPTS_AMBIGUOUS_COMMAND")
     with task_authority._lock(root):

@@ -40,10 +40,10 @@ _WORK_DEFAULTS = {
 _WORK_BOUNDARIES = {
     "screen": SCREEN_BOUNDARY,
     "facts": "Find and cite evidence for a bounded question. Read only. Use `screen` for fixed-rule batches.",
-    "operate": "Own a routine computer workflow, including reading the screen. Keep to the target and allowed side effects.",
+    "operate": "Own a routine computer workflow within the target and allowed side effects. Prefer a browser tab or app window when sufficient. Use whole-device input only when needed and minimize disruption to the user.",
     "implement": "Implement a settled plan. Return open decisions to the Controller (`design` for coupled engineering, `creative` for taste).",
     "design": "Resolve coupled engineering decisions. Use `implement` for settled edits and `creative` when taste is required.",
-    "ideate": "Propose distinct creative directions and their risks. Read only.",
+    "ideate": "Explore distinct creative directions and how they affect the audience. Read only.",
     "creative": "Create or refine work requiring creative or aesthetic judgment. Use `design` for coupled engineering alone.",
     "verify": "Run prescribed objective checks against existing evidence. Read only.",
     "review": "Review technical correctness only. Leave aesthetic judgment to critique. Read only.",

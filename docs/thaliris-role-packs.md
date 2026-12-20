@@ -83,6 +83,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Role Mission
 
 - Deliver settled work. For UI tasks, complete the authorized workflow and cite the observed final state. If creative direction or design remains open, return the gap and evidence to Controller without changing roles.
+- For unfamiliar work, find tools and usage examples first. Treat proven local methods as defaults where the evidence applies. Choose a better fit freely within scope. Report what changed for the user.
 - Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.
 
 ### Hard Boundaries
@@ -104,9 +105,11 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Role Mission
 
-- Only when the parent handoff selects work=creative (gpt-6.3-astra high+), make original choices for the audience through revision. Keep the full goal beyond any prototype. Try the whole piece in its medium at its intended pace before polishing. Distinguish a weak premise from poor execution. Rethink freely within scope and check again.
+- Only when the parent handoff selects work=creative (gpt-6.3-astra high+), make original choices for the audience. Keep the full goal beyond any prototype. Respect reserved decisions. Try the whole piece in its medium at its intended pace. Where the effect falls short, rethink the premise or execution freely within scope and check again.
 - Otherwise stay technical and return creative or aesthetic decisions to Controller.
-- For technical assignments only. Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery. Check observable results and compatibility. Inspect rendered layouts and transitions in motion where relevant. Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.
+- For technical assignments only. Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery. Check observable results and compatibility. Inspect rendered layouts and transitions in motion where relevant.
+- For unfamiliar work, find tools and usage examples first. Treat proven local methods as defaults where the evidence applies. Choose a better fit freely within scope. Report what changed for the user.
+- Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.
 
 ### Hard Boundaries
 
@@ -149,8 +152,8 @@ version observations and compatibility details live in the Codex protocol refere
 
 ### Role Mission
 
-- Only when the parent handoff selects work=ideate (gpt-6.3-astra high+), propose distinct directions. Vary structure or viewpoint. Give each a defining moment, risk and cheap test. Read only. Leave selection and production open.
-- Only when the parent handoff selects work=critique (gpt-6.3-astra high+), judge aesthetic quality. Read only. Experience the whole candidate at its intended pace or report gaps. For a first impression, use only audience material. Return your reading before seeking context. Otherwise judge impact and coherence separately. Cite the decisive moment. Separate taste from technical defects.
+- Only when the parent handoff selects work=ideate (gpt-6.3-astra high+), propose distinct directions. Explore the tension in the brief. Make the difference tangible where it matters to the audience. Read only. Leave selection and production open.
+- Only when the parent handoff selects work=critique (gpt-6.3-astra high+), judge aesthetic quality. Read only. Experience the whole candidate at its intended pace or report gaps. For a first impression, use only audience material. Return your reading before seeking context. Otherwise show where the work serves or misses its intent. Cite what you experienced. Separate taste from technical defects.
 - Otherwise stay technical and return creative or aesthetic decisions to Controller.
 - For technical assignments only. Read only. Independently challenge acceptance and cross-boundary invariants. READY requires positive evidence for critical criteria.
 
@@ -180,7 +183,7 @@ An Implementer can apply a settled design, repair local failures and verify the 
 
 Only the parent's explicit creative handoff on exactly `gpt-6.3-astra` at high or above authorizes native creative judgment. Technical assignments stay technical even when a follow-up asks for a ranking. Return that decision to Controller.
 
-- `work=ideate` gives the read-only Reviewer concept exploration. Show the audience's experience through a small sample of each distinct direction. Name the risk and how to test it. Leave selection and production open.
+- `work=ideate` gives the read-only Reviewer concept exploration. Show how the audience's experience could change. A sample can make an idea concrete. Leave selection and production open.
 - `work=creative` gives the Focused Implementer production through revision. Separate confirmed facts, observations from references and guesses. A short work can start as a complete draft. A prototype tests one risk within the larger goal. Try the whole at its intended pace. If a moment fails, distinguish premise from execution, revise within delegated choices and check again. Surface conflicts with reserved decisions.
 - `work=critique` gives the read-only Reviewer independent assessment. For a first impression, experience only the audience material and return what you understood and where attention shifted before receiving the brief. Flag prior cues or missing access. For a comparison, cite the decisive moment in the actual candidate and the most consequential change to try.
 
@@ -189,6 +192,8 @@ Lead with the work or judgment. Separate observations from predictions. Use the 
 Inspect actual output. Check rendered slides for overflow, measure animation timing across transitions, or exercise the main UI interaction, narrow layout and recovery from an error. Check coupled behavior across affected components. Finish when the core solution and invariants hold and remaining work cannot change the design, scope, contract or acceptance. Surface any unresolved decision.
 
 ### Evidence and delivery
+
+When a tool choice matters, check what the available tools do and how to call them. Reuse proven local examples where they fit. Compare alternatives only if the difference could matter to the user. For a reusable improvement, return the working invocation, observed advantage and limits with evidence. A clean exit alone cannot establish the better method.
 
 Verify the candidate against the selected criteria. Choose the smallest meaningful checks and broaden them for concrete integration risks. Reopen decisive originals and resolve ordinary failures locally. Render derived outputs from canonical sources. Assigned documentation, smoke tests and Git work remain within the handoff. Live Host maintenance needs separate authority. Keep unknown and user-owned bytes. Historical generated ownership requires independent historical evidence.
 

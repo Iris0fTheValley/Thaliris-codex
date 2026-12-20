@@ -17,6 +17,7 @@ _TEXT_OPTIONS = {"--text", "--source-path", "--source-command", "--uncertainty"}
 # The one inline-JSON option each direct operation accepts. Controller writes
 # use the generic --json; a readonly child keeps --observation-json.
 INLINE_OPTIONS = {
+    "task-start": "--authority-json",
     "task-observe": OBSERVATION_OPTION,
     "task-judge": "--json",
     "task-check": "--json",

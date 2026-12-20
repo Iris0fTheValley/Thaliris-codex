@@ -42,7 +42,7 @@ A long-lived **Controller** retains the user goal, hard constraints and acceptan
 | --- | --- |
 | Investigator | Investigate facts within the selected scope |
 | Implementer | Implement an accepted direction and verify it |
-| Focused Implementer | Handle tightly coupled design and implementation until the core semantics converge |
+| Focused Implementer | Resolve coupled design and implementation choices and verify the result in use |
 | Reviewer | Optionally challenge a candidate independently and read-only |
 
 Roles are selected as needed, not used as a fixed pipeline. Single-Agent work, direct Controller execution and delegation are all valid. Different roles can use models with different capabilities, keeping stronger models at decision-critical points.
@@ -120,7 +120,7 @@ Choose `next_dispatch.work` from the deliverable. The control layer makes the se
 | `operate` | Implementer | Read the screen or follow an established workflow within the specified window and limits | gpt-6.1-terra / medium |
 | `implement` | Implementer | Implement a settled direction, repair ordinary local defects, and verify | gpt-6.2-sol / high |
 | `design` | Focused Implementer | Resolve coupled engineering decisions without creative or aesthetic judgment | gpt-6.3-astra / high or above |
-| `ideate` | Reviewer | Propose distinct directions, defining moments and risks, read-only | Exactly gpt-6.3-astra, effort high or above |
+| `ideate` | Reviewer | Explore distinct directions and their effect on the audience, read-only | Exactly gpt-6.3-astra, effort high or above |
 | `creative` | Focused Implementer | Create and refine work requiring creative or aesthetic judgment | Exactly gpt-6.3-astra, effort high or above |
 | `verify` | Verifier (Codex compatibility role) | Check existing evidence against prescribed objective criteria, read-only | gpt-6.1-terra / medium |
 | `review` | Reviewer | Independently challenge a converged technical implementation, read-only | gpt-6.3-astra / high |
@@ -131,9 +131,11 @@ Explicitly select Sol/high for complex discovery or verification. Role-only Inve
 
 **Concept development, production and aesthetic review** use `ideate`, `creative` and `critique` respectively on exactly `gpt-6.3-astra` at `high` or above. External Gemini is the only alternative when available and authorized by the user, subject to task and data permissions. Other models may read screens and measure overflow or duration. They cannot judge taste. The Hook checks declared work and settings. The Controller classifies the assignment.
 
-A short piece can start as a complete draft. A prototype can test a risk while the full deliverable stays in scope. The maker revises within delegated choices, respects decisions the user reserved and checks the whole at its intended pace. When first impressions matter, give an independent reviewer only the audience material and share the intent after receiving the first response. See `controller-instructions --section creative-workflow`.
+Give the maker the intended effect, audience, concrete context and competing goals. Say what must stay and what can change. External ideation is optional. One round usually suffices unless a gap could change the decision. The maker can draft directly, test a risky moment or rethink the approach within scope. Check the whole piece at its intended pace. For a first impression, let the reviewer experience it before revealing the intent. See `controller-instructions --section creative-workflow`.
 
-To look up an order in a browser, give `operate` the entire routine workflow. Name the goal, tab, allowed side effects and stopping point. Keep one operator per surface. The Controller retains steps requiring its interaction or a signed-in session the child cannot access. Use `implement` to write the lookup script, handle real inputs, run tests and repair defects. Use `verify` to check existing results read-only, `creative` to redesign the page visually, `critique` to choose a finished design and `design` to resolve coupled component behavior without aesthetic choices. The Controller evaluates what the user sees and spot-checks gaps that could change acceptance.
+To look up an order, give `operate` the goal, target, allowed side effects and stopping point. Prefer a browser tab or app window when sufficient. Use whole-device input only when needed and minimize disruption. Keep one operator per surface. The Controller retains steps requiring its interaction or a signed-in session the child cannot access. Use `implement` to write the lookup script, handle real inputs, run tests and repair defects. Use `verify` to check existing results read-only, `creative` to redesign the page visually, `critique` to choose a finished design and `design` to resolve coupled component behavior without aesthetic choices.
+
+For unfamiliar work, look for relevant tools and working examples. Reuse a proven method where it fits. A useful [project note](docs/thaliris-controller.md#durable-retrieval-and-knowledge-admission) explains what the tool does, how to call it, the observed advantage and when another method works better. Compare methods when the result could change the choice.
 
 When the user authorizes cost-based selection, keep the role and set `model` and `reasoning_effort` together at spawn. `design` allows newer Astra releases and still requires at least gpt-6.3-astra/high. For an allowed explicit Astra model with omitted effort on this route, the Hook supplies high. For equal quality, use the [calculator’s 同一任务 (Same task) mode](docs/model-cost.html) to compare remaining costs through acceptance. Count uncached input, cache reads and output (including reasoning) across the whole tree, including retries, handoffs and verification. With little new input, Astra can cost less than Sol by finishing in fewer rounds. Sol has an advantage on large cold reads.
 
@@ -249,6 +251,8 @@ Native child status is associated through the exact child identity, dispatch and
 For normal installation, update or status checks, make an explicit request in Codex and let the installed maintenance client use a trusted, exact release input. First installation, a missing updater or recovery uses system Python 3.11+ and thaliris-bootstrap.py. The [release lifecycle](docs/release-lifecycle.md) documents the exact command and its manifest/digest trust requirements. The local read-only status command is thaliris-release status.
 
 After Host integration is installed, the owning Controller runs codex-bootstrap once for a project with substantive file changes, including README changes, using the installed pinned runner and target repository. Bootstrap does not create a Git repository. Chat and read-only work do not need it. Core installation and project setup serve separate purposes, and source edits do not prove that Codex has loaded an update.
+
+On READY the Controller can use `task-start '<goal>' --authority-json '<compact JSON object>'` in one direct call. The managed Hook supplies the session. See [PowerShell and file examples](docs/thaliris-task-authority.md). Define acceptance by the outcome the user needs. If they need CSV rows to survive a round trip, reopen the export and check the rows in order.
 
 After a Thaliris update, the next `codex-bootstrap` before a new task refreshes the managed project entry and the Controller, role registry and role pack documents from the installed release. It replaces only exact known generated content and preserves text outside the entry markers. Check `workspace_policy.updated` for changes and `preserved_manual_followup` for retained custom documents. An edited managed entry still requires separate confirmation. See [workspace policy refresh](adapter/codex/README.md#workspace-policy-refresh).
 
