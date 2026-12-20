@@ -25,6 +25,13 @@ the literal object. Here is a PowerShell example.
 & '<installed thaliris-run.cmd>' --root '<repo>' task-start 'Keep blank CSV rows' --authority-json '{"human_instruction":"Keep blank rows when I export and reopen CSV files.","boundary":"CSV import and export","invariants":"Preserve quoted fields","acceptance":"Reopening the export restores the blank rows in order."}'
 ```
 
+For a new assignment in another project, this call also associates the
+session with the target. Bootstrap alone can leave managed reads such as
+`identity-note --role controller --list` with
+`THALIRIS_REPOSITORY_ASSOCIATION_UNKNOWN`. Run the authorized task start
+above before those reads. For existing work, recover its association.
+Do not create a task just to read notes.
+
 Select nonempty strings for the user's instruction, boundary, invariants
 and acceptance. Preserve the desired result and the user's constraints.
 Leave optional implementation ideas open. Omit `execution_mode` unless the
