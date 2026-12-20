@@ -40,13 +40,24 @@ def test_adaptive_diagnostic_changes_do_not_repeat_standing_advisories(adaptive_
     for _ in range(2):
         assert _run(root, task_id, capsys, "task-verify", "--role", "controller", "--check", "C1",
                     "--controller-session-id-hash", OWNER_HASH)[0] == 0
-        assert changed_packet()["Verification"]["red"] == 1
+        rerun = changed_packet()
+        assert rerun["Verification"]["red"] == 1 and "Claims" not in rerun
     child, handoff = _spawn(root, "investigator", "missing", marker=_selected_message("C1"))
     assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, "No claim block here."))
-    assert handoff in changed_packet()["Claims"]["without_typed_claims"]["ids"]
+    missing = changed_packet()
+    assert handoff in missing["Claims"]["without_typed_claims"]["ids"]
+    assert "Verification" not in missing
     _register(root, task_id, capsys, {"id": "R2", "workchain_ref": "another"})
-    _, updated = _packet(_output(root))
+    context, updated = _packet(_output(root))
     assert updated["Advisories"]["items"][0]["requirements"] == ["R1", "R2"]
+    assert "Verification" not in context and "Claims" not in context
+    assert not _output(root)
+
+    # After compaction, all three standings are needed in the new context.
+    _, recovered = _packet(lifecycle.handle_hook(root, "SessionStart", _event(source="compact")))
+    assert recovered["Verification"]["red"] == 1
+    assert handoff in recovered["Claims"]["without_typed_claims"]["ids"]
+    assert recovered["Advisories"]["items"][0]["requirements"] == ["R1", "R2"]
     assert not _output(root)
 
 
@@ -61,6 +72,27 @@ def test_adaptive_green_rerun_remains_visible_with_no_other_evidence(adaptive_ta
         context, packet = _packet(_output(root))
         assert packet["Verification"]["green"] == 1 and "Advisories" not in context
         assert not _output(root)
+
+
+def test_handoff_and_inbox_diagnostics_change_independently(tmp_path):
+    state = {"task_id": str(uuid.uuid4()), "revision": 7, "status": "ACTIVE", "verification_results": []}
+
+    def deliver(handoff, inbox, *, reset=False):
+        packet = {"unassociated_handoffs_total": 1, "unassociated_handoffs": [{"handoff_id": handoff}],
+                  "inbox_pending": inbox}
+        recovery_context.delivery_delta(tmp_path, state, OWNER_HASH, packet, {}, reset=reset)
+        return packet
+
+    pending = {"refs": ["entry"], "total": 1}
+    unknown = {"status": "UNKNOWN"}
+    first = deliver("a", pending)
+    assert first["unassociated_handoffs"] and first["inbox_pending"] == pending
+    changed = deliver("a", unknown)
+    assert "unassociated_handoffs" not in changed and changed["inbox_pending"] == unknown
+    changed = deliver("b", unknown)
+    assert changed["unassociated_handoffs"] == [{"handoff_id": "b"}] and "inbox_pending" not in changed
+    recovered = deliver("b", unknown, reset=True)
+    assert recovered["unassociated_handoffs"] and recovered["inbox_pending"] == unknown
 
 
 def test_counter_filter_keeps_other_diagnostic_changes(tmp_path):
@@ -141,8 +173,8 @@ def test_adaptive_old_cursor_preserves_carry_and_fresh_adverse_evidence(adaptive
     # Recreate the old token-sensitive digest and absence of a revision baseline.
     cursor = recovery._task_file(root, task_id, f"evidence-cursors/{OWNER_HASH}.json")
     legacy = json.loads(cursor.read_bytes())
-    legacy.pop("task_revision", None)
-    legacy.pop("advisories", None)
+    for key in ("task_revision", "advisories", "verification", "claims", "unassociated", "inbox"):
+        legacy.pop(key, None)
     lines = {"Advisories": first["Advisories"]}
     legacy["diagnostics"] = recovery_context._fingerprint([0, [], None, None, lines, []])
     cursor.write_bytes(recovery.canonical_json(legacy))

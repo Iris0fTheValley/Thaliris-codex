@@ -109,6 +109,17 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
     assert prompt("controller") == ""
 
 
+def test_project_knowledge_precedes_admission_and_stays_selected():
+    resident = codex_bootstrap.controller_guidance()
+    assert resident.index("INDEX/design docs") < resident.index("task-start")
+    concepts(resident, ("sources", "why", "counterevidence", "gaps"))
+    durable = controller_instructions.render(section="durable")
+    concepts(durable, ("thin maps", "empty or unrelated", "project handbooks", "measurements"),
+             ("README", "DESIGN", "avoid corpus scans", "identity-get", "direction", "architecture"),
+             ("reasons", "contrary evidence", "open questions", "source locations"),
+             ("cannot grant authority", "only missing or potentially stale context"))
+
+
 def test_resident_start_fields_admit_delegated_and_preserve_user_choice(tmp_path):
     from thaliris_codex import task_authority
 

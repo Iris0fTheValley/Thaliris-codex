@@ -2267,9 +2267,8 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     return json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if compact else "PostToolUse", "additionalContext":
         (first_screen + "\n\n" if first_screen else "") + intro + "\n" +
         (owner_hint + "\n" if owner_hint else "") +
-        ("Selected observations for unassociated handoffs are not durably linked. If selected for this task, "
-         "use Controller task-evidence-register with the exact handoff identity, candidate and requirement refs. "
-         "An opaque or unmarked Host message supplies no association; do not infer it from role or lineage.\n"
+        ("Selected observations for unassociated handoffs lack a durable link. For selected work only, use Controller "
+         "task-evidence-register with exact handoff ID, candidate and requirement refs. Never infer links from role or lineage.\n"
          if packet.get("unassociated_handoffs") else "") +
         _verification_line_text(lines) +
         json.dumps(packet, ensure_ascii=False, separators=None if compact else (",", ":"))}}, ensure_ascii=False)
@@ -2366,9 +2365,8 @@ def _verification_line_text(lines: dict[str, Any]) -> str:
         text += "Verification: declared-check standing is UNKNOWN; read task-status before judging satisfied or closing.\n"
     counts = ", ".join(f"{verification[key]} {key}" for key in ("red", "stale", "unrun") if verification.get(key))
     if counts:
-        text += (f"Verification: {counts} of {verification.get('checks_total', 0)} declared checks. A satisfied judgment on their "
-                 "requirements and task-close are withheld until task-verify is green on the current tree, or you record "
-                 "--override-reason. A green check grants nothing.\n")
+        text += (f"Verification: {counts} of {verification.get('checks_total', 0)} declared checks. For affected requirements, "
+                 "satisfied and task-close need green task-verify on this tree or --override-reason. A green check grants nothing.\n")
     if verification.get("uncovered_requirements"):
         text += ("Verification: typed requirements with no declared check: " + ", ".join(verification["uncovered_requirements"]) +
                  ". A compiled one withholds satisfied until task-check declares its check.\n")
@@ -2378,11 +2376,10 @@ def _verification_line_text(lines: dict[str, Any]) -> str:
     claims = lines.get("Claims", {})
     without = claims.get("without_typed_claims", {})
     if without.get("total"):
-        text += (f"Claims: {without['total']} handoff(s) returned no readable typed claim block. Read their FINAL reports directly; "
-                 "a missing block is neither an obligation nor evidence of no findings.\n")
+        text += (f"Claims: {without['total']} handoff(s) returned no readable typed claim block. Read their FINAL reports directly. "
+                 "Absence alone implies no obligation or verdict.\n")
     if claims.get("ingest_errors"):
-        text += ("Claims: typed claims of " + ", ".join(item["handoff_id"] for item in claims["ingest_errors"]) +
-                 " could not be recorded. Read those FINAL reports and record their adverse findings yourself.\n")
+        text += "Claims could not be recorded for handoffs in ingest_errors. Read their FINAL reports and record adverse findings.\n"
     advisories = lines.get("Advisories", {})
     if advisories.get("items"):
         codes = [str(item.get("code")) for item in advisories["items"]]
@@ -2581,32 +2578,30 @@ def _foreign_session_start_output(payload: dict[str, Any]) -> str:
     }}, ensure_ascii=False, separators=(",", ":"))
 
 
+def _controller_context_recipient(payload: dict[str, Any]) -> bool:
+    # Delivery filter only. Reviewers and children can share session IDs.
+    return (not any(payload.get(k) is not None for k in ("agent_id", "agent_type", "agentId", "agentType"))
+            and not payload.get("readonly") and not payload.get("fenced"))
+
+
 def _session_start_output(root: Path, payload: dict[str, Any]) -> str:
     """Recover the associated Controller or point at navigation without injecting its contents."""
     if payload.get("source") not in {"startup", "resume", "clear", "compact"}:
         return ""
-    if payload["source"] in {"resume", "compact"} and payload.get("readonly") is not True and payload.get("fenced") is not True:
+    if not _controller_context_recipient(payload):
+        return ""
+    if payload["source"] in {"resume", "compact"}:
         recovered = _controller_evidence_context(root, payload, compact=True)
         if recovered:
             return recovered
-    context = (
-        "Durable navigation is available at:\n"
-        ".agent-memory/INDEX.md\n"
-        ".milestones/INDEX.md\n\n"
-        "Before starting managed work, explicitly read the root navigation; "
-        "if either map is missing, establish a minimal thin INDEX first."
-    )
     return json.dumps({"hookSpecificOutput": {
         "hookEventName": "SessionStart",
-        "additionalContext": context,
+        "additionalContext": recovery_context.project_navigation(resuming=False),
     }}, ensure_ascii=False, separators=(",", ":"))
 
 
 def _reentry_allowed(root: Path, payload: dict[str, Any], session: str) -> bool:
-    # A delivery filter, never actor assurance. Review can share session IDs.
-    return (not any(payload.get(k) is not None for k in ("agent_id", "agent_type", "agentId", "agentType"))
-            and not payload.get("readonly") and not payload.get("fenced")
-            and foreign_session.marker() is None
+    return (_controller_context_recipient(payload) and foreign_session.marker() is None
             and not _session_fenced(root, session) and session not in _read_abandoned_owner_hashes(root))
 
 

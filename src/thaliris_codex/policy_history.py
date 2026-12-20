@@ -74,6 +74,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "8d51b8d728ec25f5f7baed83350748f53ed0172baf08c39a7dee569eb5e9f461",  # a0e6abc
         "6f6e3c321fabc4d82a0b91231a1813038cc9f9102dd3ff9a6298c7812ec3a8ef",  # package-specific retries
         "7e77c7771b4967f056e0945c914b80409c883dcd38a042f588c02ed8b07bda5f",  # dispatch decision boundaries
+        "45664fbdccd5aa9b71ef2a210e8ff423531056be5124265b87fe908efefdccfe",  # project knowledge navigation
     }),
     "registry": frozenset({
         "b4ed3e53315009c79bb48f3b221e8599c36a47574b90e6ba56e0e7791a2fe982",  # immutable 4a754d2 document, blob f3ed5169eb5ed53e1c3bde4445ce0c275fb64e4a

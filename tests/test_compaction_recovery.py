@@ -93,6 +93,27 @@ def test_compaction_preserves_admitted_mode_and_work_ownership(evidence_task, mo
         assert "For new work only, select `next_dispatch.work` by open decisions and total cost at equal quality" in screen
 
 
+def test_project_navigation_is_bounded_and_controller_only(evidence_task):
+    root, _ = evidence_task
+    for relative in (".agent-memory/INDEX.md", ".milestones/INDEX.md", "DESIGN.md", "README.md"):
+        (root / relative).write_text("[PRIVATE](private-guide.md)", encoding="utf-8")
+    for source in ("startup", "clear", "resume", "compact"):
+        event = _event(source=source)
+        raw = lifecycle.handle_hook(root, "SessionStart", event)
+        context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+        for pointer in (".agent-memory/INDEX.md", ".milestones/INDEX.md", "AGENTS/README/DESIGN", "identity-get"):
+            assert context.count(pointer) == 1
+        assert "PRIVATE" not in context and "private-guide.md" not in context
+        if source in ("resume", "compact"):
+            assert "ACTIVE goal" in context and "reasons, contrary evidence" in context
+            assert "only missing or stale context" in context
+        else:
+            assert len(context.encode()) < 1024
+        for excluded in ({"agent_id": "child"}, {"agentType": "worker"}, {"readonly": True}, {"fenced": True}):
+            result = lifecycle.handle_hook(root, "SessionStart", {**event, **excluded})
+            assert "INDEX.md" not in result and "identity-get" not in result
+
+
 def test_missing_mode_on_recovery_does_not_reapply_new_task_default(evidence_task):
     root, _ = evidence_task
     screen = recovery_context.recovery_first_screen(root, core._load_state(root), None)
