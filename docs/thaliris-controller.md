@@ -6,11 +6,12 @@ and one selected procedure with `controller-instructions --section <name>`.
 
 ## Start
 
-Use relevant INDEX/design docs first.
-On READY run alone
-`--root <repo> --session-id <id> task-start <goal> --authority-contract <abs-path>`
+Read INDEX/design docs.
+READY? Save contract separately first.
 UTF-8 JSON human_instruction, boundary, invariants, acceptance.
 Omit execution_mode (default delegated) unless the user explicitly chooses.
+Run alone
+`--root <repo> --session-id <native-thread-id> task-start <goal> --authority-contract <abs-path>`
 Keep ID, frozen constraints.
 
 ## Route
@@ -34,29 +35,29 @@ next_dispatch.work
 Taste only via these three or available user-authorized external Gemini.
 Others may measure, never rate. --section creative-workflow
 Astra defaults need matching standing user preference or explicit task approval.
-At equal quality minimize total cost over rounds/handoffs/checks/rework
-(uncached input, paid cache reads, output including reasoning).
-Authorized spawn overrides keep role. Set model+reasoning_effort
-or omit both for Hook defaults.
-Complex facts/checks Sol/high. Routine reason/review may use Astra/medium.
+Equal quality? Minimize total cost (rounds/handoffs/checks/rework,
+uncached input, paid cache reads, output including reasoning).
+Authorized spawn overrides keep role. model+reasoning_effort
+or omit both (Hook defaults).
+Complex facts/checks Sol/high. Routine reason/review Astra/medium OK.
 Honor user choices. Reserve xhigh for specific risks.
 
 ## Handoff
 
 Compacted? Fulfillment Index first.
-Run task-evidence-register.
-Spawn fresh expected_agent_type (fork_turns="none" or fork_context=false).
+task-evidence-register.
+Fresh expected_agent_type (fork_turns="none" or fork_context=false).
 Send work=<key>, exact candidate, requirement_refs, goal, scope, invariants, acceptance,
 sources, why, counterevidence, gaps, declared check IDs, managed --root. Leave methods open.
 
 ## Acceptance
 
 Verify user paths and visible output. Weigh FINAL thaliris-claims,
-adverse evidence per candidate/criterion via task-judge.
+adverse evidence per candidate/criterion in task-judge.
 task-check then task-verify --check ID for compiled requirements.
 Keep judgment-only requirements, VERIFICATION_WITHHELD.
 Finish independent work first. One long native wait per needed unfinished direct child. Never poll or sleep. Check status once on wake-only. UNKNOWN without proof.
-Resolve execution risk before task-close.
+Clear execution risk before task-close.
 
 ## Guidance delivery and retrieval
 
@@ -127,7 +128,7 @@ adaptive. Preserve the admitted mode on continuation. Text fields are nonempty
 strings. If the user selects adaptive, the contract may omit boundary and
 invariants, which are then recorded as `unspecified`, and may add `write_surface`, a
 list of repo-relative globs the change is expected to stay inside. Then in a separate standalone direct tool call
-run `<installed pinned runner> --root '<repo>' --session-id '<current-native-session-id>' task-start '<goal>' --authority-contract '<absolute-file-path>'`, using the quoted absolute file path.
+run `<installed pinned runner> --root '<repo>' --session-id '<current-native-thread-id>' task-start '<goal>' --authority-contract '<absolute-file-path>'`, using the quoted absolute file path.
 The contract argument is a file path, never inline JSON; do not combine invocations.
 Explicit contract admission needs no bootstrap receipt or single-use Hook bearer.
 Legacy receipt/proof arguments remain compatibility inputs, not human authentication.
@@ -389,12 +390,13 @@ data or change isolation. If no permitted route fits, report the conflict.
   to a technical handoff. Verify the actual model and effort before relying on
   a judgment. Discard judgments from conflicting or unverified routes.
 - Use `ideate` for concept alternatives. Read `--section creative-workflow`
-  for open directions or staged production.
+  for open directions, staged production or a first impression.
 - Use `creative` for making and refining work involving taste, including visual
   design, composition, animation, creative SVG, prose or sound. For choosing
   between finished candidates or assessing their quality use `critique` with
-  the actual artifacts, brief and criteria. Name the differences affecting the
-  intended experience. No other model may recommend, rank or score on taste.
+  the actual artifacts. Supply the brief and criteria after the first response
+  if testing a first impression, otherwise up front.
+  No other model may recommend, rank or score on taste.
 - Other models may collect screenshots, measure overflow or timing and check
   stated facts. If the job grows into aesthetic judgment, return those observations
   for qualified routing. A technical review of an artistic artifact stays technical.
@@ -783,30 +785,38 @@ schema-8-capable Core; old handoff observations keep their original provenance.
 
 ## Creative decisions across media
 
-Use only the stages the brief needs. Preserve the user's direction, reserved
-decisions and delegated choices. Include the audience, intended effect, medium,
-constraints and open question in the handoff. Keep project specifics there.
 Native `ideate`, `creative` and `critique` require exactly `gpt-6.3-astra` at high
 or above with Astra permission. Only available, user-authorized external Gemini
 may substitute within data permissions. Apply the routing and isolation rules.
 
-1. When direction is open, use read-only `ideate` for two or three distinct
-   structures or viewpoints. A tiny sample, likely failure and cheap test per
-   direction suffice. Skip polished proposals. Independent alternatives may
-   run in parallel within existing limits. A timeout leaves a gap. Recover a
-   needed comparison or disclose the gap. Arrival order never selects a winner.
-2. Use `critique` for taste comparisons against the brief. Identify the trade-off.
-   Refer reserved decisions to the user. Proceed on delegated choices without
-   adding an approval step. Skip exploration for a settled direction.
-3. For costly production, give `creative` the smallest end-to-end prototype that
-   tests the idea in its medium. Read the draft through, play the loop, listen
-   at speed or exercise the interaction. A still cannot establish motion or timing.
-   Test the risky moment in context before local polish.
-4. Give `critique` a fresh, independent handoff even after `ideate`. Supply the
-   actual candidate and brief without steering the verdict. Distinguish impact and memorability from clarity and
-   coherence. Cite where the experience changes and what to try. Identify any
-   part not experienced. Return structural failures to the maker before refinement.
-   Recheck the revised whole at its intended pace.
+Keep production and revision with the same `creative` owner within the authorized
+stage. Describe the whole goal, audience,
+intended effect and constraints. Separate user-confirmed facts from observations
+in references and guesses about how they were made. Honor reserved decisions and
+approval points. Leave methods and delegated choices open without adding an approval step.
+
+A short piece can go straight to a complete draft. When alternatives would help,
+read-only `ideate` can try distinct structures or viewpoints with a small sample,
+risk and cheap test for each. A timeout leaves a gap. Recover a needed comparison
+or disclose the gap. Arrival order never selects a winner.
+
+For costly work, a prototype can test a risky moment in context. Keep the full
+deliverable in scope. Try the whole draft in its medium at the intended pace
+before costly polish. A still cannot establish motion or timing. If a moment
+fails, test whether the premise breaks down or the execution obscures it.
+Let the maker rethink the approach within scope and recheck the revised whole.
+
+For independent assessment or selection, give a fresh read-only `critique` the
+actual candidate and normally the brief. Distinguish impact and memorability
+from clarity and coherence. Cite the decisive moment and any limits on access.
+
+Only when first impressions matter, start with a fresh context and just what
+the audience gets. Keep the task name, paths and handoff neutral. Withhold intent,
+suspected faults and prior opinions. Preserve safety, permissions and required
+bindings. If these reveal the answer, report the review as informed. Ask what
+came across and where attention or understanding changed. Share the brief for
+comparison only after receiving the first response. A model's response cannot
+establish how real audiences will react.
 
 Keep the artifact or concept first. Distinguish observed effects from predictions.
 Use the existing claim block for decisive evidence and gaps. Assign settled wiring
@@ -844,6 +854,8 @@ local goal and acceptance, confirmed facts,
 hard invariants and decided boundaries, authoritative source/derived relationships,
 affected surfaces, usable verification entry, and decision-changing unknowns.
 Include current source locations and covered/uncovered scope from selected discovery.
+For a first impression, select only the audience's task and material as described
+in `--section creative-workflow`. Preserve all required bindings and boundaries.
 Pass the registered candidate and exact selected `requirement_refs` to the child,
 along with any relevant declared check IDs. Name the managed `--root` explicitly when
 the child works elsewhere. This example uses the optional readable marker.

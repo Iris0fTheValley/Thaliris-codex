@@ -217,17 +217,18 @@ _TASTE_PURPOSES = {
 _TASTE_MISSIONS = {
     "focused-implementer": (
         f"Only when the parent handoff selects work=creative ({TASTE_MODEL} high+), make original choices "
-        "for the audience. Try the whole piece in its medium at its intended pace before polishing details. "
-        "Revise what most weakens its effect and check again. Surface a failing premise early.",
+        "for the audience through revision. Keep the full goal beyond any prototype. "
+        "Try the whole piece in its medium at its intended pace before polishing. "
+        "Distinguish a weak premise from poor execution. Rethink freely within scope and check again.",
     ),
     "reviewer": (
         f"Only when the parent handoff selects work=ideate ({TASTE_MODEL} high+), propose distinct directions. "
         "Vary structure or viewpoint. Give each a defining moment, risk and cheap test. "
         "Read only. Leave selection and production open.",
         f"Only when the parent handoff selects work=critique ({TASTE_MODEL} high+), judge aesthetic quality. "
-        "Read only. Experience the whole candidate at its intended pace or report what you missed. "
-        "Judge audience impact and coherence separately. Cite the decisive moment and one change worth testing. "
-        "Separate taste from technical defects.",
+        "Read only. Experience the whole candidate at its intended pace or report gaps. "
+        "For a first impression, use only audience material. Return your reading before seeking context. "
+        "Otherwise judge impact and coherence separately. Cite the decisive moment. Separate taste from technical defects.",
     ),
 }
 

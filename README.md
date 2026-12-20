@@ -131,7 +131,7 @@ Controller 必须同时具备以下能力，每一项都很重要：
 
 **构思、制作和审美评审**分别使用 `ideate`、`creative`、`critique`，原生模型须精确匹配 `gpt-6.3-astra`，effort 至少 `high`。外部方案仅限用户允许且实际可用的 Gemini，仍受任务和数据权限约束。其他模型可以读屏、测量溢出或核对时长，不能替作品作审美判断。Hook 检查声明的工作类型和配置，Controller 对工作分类负责。
 
-方向未定时，先用小样探索不同结构或视角。已定方向可直接制作。大规模精修前，按受众实际体验的节奏检查完整粗版。只把用户保留的创作决定交回用户，已授权的选择继续推进。详见 `controller-instructions --section creative-workflow`。
+短作品可以直接成稿。长作品可用小样验证难点，保留完整交付目标。主创在授权范围内改稿，按受众实际体验的节奏复查整版，尊重用户保留的决定。只有需要检验第一印象时，才让独立评审先接触受众能看到或听到的内容，收到反馈后再给创作意图。详见 `controller-instructions --section creative-workflow`。
 
 例如按既定步骤查订单，把整段流程交给 `operate`，说明目标、标签页、允许的操作和停止条件。一个界面同时只交给一人操作。登录态无法共用或需要主控交互时，主控保留必要步骤。写查询脚本、适配真实输入、运行测试和修复交给 `implement`。`verify` 可只读核对已有结果。重做页面视觉用 `creative`，比较成稿用 `critique`，解决不涉及审美的组件联动用 `design`。主控依据用户实际看到的结果验收，定向抽查仍会影响决策的缺口。
 
@@ -251,6 +251,8 @@ Thaliris-codex 将共享语义接入 Codex 原生 Agent、角色 profile、Hooks
 通常在 Codex 中明确请求安装、更新或检查 Thaliris，由安装的维护客户端按可信的精确 release input 执行。首次安装、updater 缺失或恢复使用系统 Python 3.11+ 和 thaliris-bootstrap.py；精确命令、manifest/digest 信任选择及维护边界见[发行版生命周期](docs/release-lifecycle.md)。本地只读状态入口是 thaliris-release status。
 
 安装 Host 集成之后，owning Controller 对有实质性文件修改的项目使用已安装 pinned runner 为目标仓库运行一次 codex-bootstrap；这也适用于 README 修改。Bootstrap 不创建 Git 仓库；聊天和只读工作不需要它。Core 和项目启动各自负责不同的部分，源码修改不证明当前 Codex 已加载更新。
+
+从项目外指定 `--root` 时，`target_project.entry` 指向为目标项目选中的入口。沿修改路径查看适用的 `AGENTS.md`，按需查阅相关模块的范围说明和设计文档。
 
 更新 Thaliris 后，旧工作区在下次启动新任务前运行 `codex-bootstrap` 时，会自动同步项目入口的托管段和 Controller、角色表、角色说明三份文档。只替换与已知生成版本完全匹配的内容，并保留入口段外的文字。`workspace_policy.updated` 列出改动，`preserved_manual_followup` 列出保留的自定义文档。手改过的入口托管段仍需单独确认。同步只使用本机已安装版本，详见[工作区同步规则](adapter/codex/README.md#workspace-policy-refresh)。
 

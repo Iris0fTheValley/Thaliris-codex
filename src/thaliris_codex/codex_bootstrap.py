@@ -343,9 +343,8 @@ def _refresh_policy(root: Path, facts: dict[str, object]) -> dict[str, object]:
                 "project_definition_present": "YES"}
 
 
-def _bootstrap(root: Path, hook_attestation: str | None = None) -> dict[str, object]:
+def _bootstrap(workspace: Path, hook_attestation: str | None = None) -> dict[str, object]:
     """Perform one bootstrap-check and, only when absent, one init attempt."""
-    workspace = _repo_root(root)
     executable = _trusted_executable()
     if executable is None:
         manifest = lifecycle._host_home_path() / runtime_identity.MANIFEST_NAME
@@ -516,6 +515,25 @@ def controller_guidance() -> str:
     return controller_instructions.delivered_resident(_controller_guidance_runner())
 
 
+def target_project(workspace: Path, launch_dir: Path | None = None) -> dict[str, str] | None:
+    """Point outside callers to the selected entry without injecting project text."""
+    from . import codex_adapter
+    try:
+        cwd = launch_dir if launch_dir is not None else Path.cwd()
+        if not cwd.is_absolute() or cwd.resolve().is_relative_to(workspace):
+            return None
+        entry = codex_adapter._effective_root_instruction_path(workspace)
+        if entry.is_file():
+            return {
+                "entry": str(entry),
+                "guidance": "Read this entry and applicable AGENTS.md along the edit path. "
+                            "Consult local scope and design docs as needed.",
+            }
+    except (OSError, ValueError, RuntimeError):
+        pass  # A navigation hint cannot change admission.
+    return None
+
+
 def bootstrap(
     root: Path,
     hook_attestation: str | None = None,
@@ -533,7 +551,8 @@ def bootstrap(
                 "controller_actor_assurance": "UNKNOWN",
                 "recovery_action": "Replay the original standalone maintenance contract",
                 **guidance}
-    result = _bootstrap(root, hook_attestation)
+    workspace = _repo_root(root)
+    result = _bootstrap(workspace, hook_attestation)
     if result.get("status") != "BOOTSTRAP_UNAVAILABLE":
         # Read-only and non-blocking: SessionStart already attempted the
         # automatic refresh; report only a catalog that is still stale.
@@ -542,12 +561,10 @@ def bootstrap(
         if catalog_state.get("status") == catalog_refresh.STALE:
             result["model_catalog"] = catalog_state
     result.update(guidance)
-    # Controller-only navigation hint; present only when a project identity
-    # exists. It is never delivered to children.
-    try:
-        identity_summary = project_identity.summary(_repo_root(root))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        identity_summary = None
+    # Keep target navigation independent of the reusable guidance digest.
+    if result.get("ok") and (target := target_project(workspace)):
+        result["target_project"] = target
+    identity_summary = project_identity.summary(workspace)
     if identity_summary is not None:
         result[project_identity.SUMMARY_FIELD] = identity_summary
         result["project_identity_procedure"] = f"{_controller_guidance_runner()} controller-instructions --section identity"

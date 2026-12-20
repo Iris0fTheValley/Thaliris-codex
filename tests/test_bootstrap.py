@@ -7,6 +7,7 @@ import pytest
 from thaliris_codex import codex_adapter, codex_bootstrap as bootstrap, controller_instructions, lifecycle, runtime_identity
 from thaliris import core
 from thaliris_codex import cli
+from tests.test_evidence_continuity_adapter import evidence_task, _event
 
 
 @pytest.fixture(autouse=True)
@@ -757,11 +758,20 @@ def test_required_bootstrap_starts_guidance_delivery_without_granting_authority(
 
 
 def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_roots(tmp_path, monkeypatch, capsys):
+    import subprocess
+
     from thaliris_codex import host_transition
 
     monkeypatch.setattr(host_transition, "pending", lambda *_args: False)
     monkeypatch.setattr(lifecycle, "_controller_actor_assurance", lambda _payload: "UNKNOWN")
     roots = [tmp_path / "first", tmp_path / "second"]
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "host"))
+    for root in roots:
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        (root / "AGENTS.md").write_text("local rules", encoding="utf-8")
+    entry = roots[1] / "AGENTS.override.md"
+    entry.write_text("project-private instructions", encoding="utf-8")
+    monkeypatch.chdir(roots[0])
     calls = []
     monkeypatch.setattr(
         bootstrap,
@@ -772,6 +782,7 @@ def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_ro
     )
 
     first = bootstrap.bootstrap(roots[0])
+    assert "target_project" not in first
     body = first["controller_guidance"]
     assert first["controller_guidance_delivery"] == "INCLUDED"
     assert body == bootstrap.controller_guidance()
@@ -786,6 +797,9 @@ def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_ro
     assert digest == first["controller_guidance_sha256"]
 
     second = bootstrap.bootstrap(roots[1], controller_guidance_sha256=digest)
+    assert second["target_project"]["entry"] == str(entry.resolve())
+    assert "AGENTS.md" in second["target_project"]["guidance"]
+    assert "project-private instructions" not in json.dumps(second)
     assert second["controller_guidance_delivery"] == "OMITTED_ACKNOWLEDGED"
     assert second["controller_guidance_sha256"] == digest
     assert second["controller_guidance_utf8_bytes"] == first["controller_guidance_utf8_bytes"]
@@ -813,6 +827,50 @@ def test_bootstrap_deduplicates_only_an_explicit_exact_guidance_digest_across_ro
     assert invalid["controller_guidance_delivery_reason"] == "INVALID_DIGEST"
     assert invalid["controller_guidance"] == changed["controller_guidance"]
     assert calls == [(roots[0], None), (roots[1], None), (roots[1], None), (roots[1], None), (roots[1], None)]
+
+
+def test_target_workdir_still_shows_entry_to_external_owner_after_start(evidence_task):
+    root, _ = evidence_task
+    entry = root / "AGENTS.md"
+    request = _event(cwd=str(root.parent), tool_name="exec_command", tool_input={
+        "workdir": str(root),
+        "cmd": f"thaliris --root '{root}' --session-id 'evidence-controller-session' "
+               f"task-start 'Repair' --authority-contract '{root / 'authority.json'}'",
+    })
+
+    def post_tool(event):
+        return lifecycle.handle_hook(root.parent, "PostToolUse", event)
+
+    context = json.loads(post_tool(request))["hookSpecificOutput"]["additionalContext"]
+    assert json.dumps(str(entry), ensure_ascii=False) in context
+    assert "scope and design" in context and "Thaliris shared boundaries" not in context
+    for change in ({"cwd": str(root)}, {"session_id": "unrelated"}, {"agent_id": "child"},
+                   {"readonly": True}, {"fenced": True}, {"tool_input": {"cmd": request["tool_input"]["cmd"]}}):
+        assert "Target entry" not in post_tool({**request, **change})
+
+
+def test_compound_start_denial_explains_standalone_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(lifecycle, "_controller_actor_assurance", lambda _payload: "UNKNOWN")
+    runner = tmp_path / "thaliris-run.cmd"
+    runner.touch()
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda _: runner)
+    contract = tmp_path / "authority.json"
+    start = (f"& '{runner}' --root '{tmp_path}' --session-id 'native-thread' "
+             f"task-start 'Repair' --authority-contract '{contract}'")
+
+    def pre_tool(command):
+        payload = {"tool_name": "exec_command", "cwd": str(tmp_path), "session_id": "native-thread",
+                   "tool_input": {"cmd": command, "shell": "powershell"}}
+        return lifecycle._pre_tool_output(payload, tmp_path, lifecycle.MANAGED_HOOK_ABI)
+
+    denial = json.loads(pre_tool(f"Set-Content '{contract}' '{{}}'; {start}"))["hookSpecificOutput"]
+    assert denial["permissionDecision"] == "deny"
+    reason = denial["permissionDecisionReason"]
+    assert "THALIRIS_CONTROLLER_ACTOR_UNKNOWN" in reason
+    assert "separate tool call" in reason and "pinned runner alone" in reason
+    assert "--session-id <current native thread ID>" in reason and "--authority-contract" in reason
+    assert pre_tool(start) == ""
+    assert "native thread ID" not in pre_tool("thaliris task-close")
 
 
 def test_bootstrap_acknowledgement_still_reads_current_workspace_state(tmp_path, monkeypatch, capsys):

@@ -2173,7 +2173,18 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     managed_entry = compact or (
         _direct_context_root(payload) == root and _context_operation(payload) in {"task-start", "codex-bootstrap"}
         and _reentry_allowed(root, payload, session_hash))
-    owner_hint = work_prompts.owner_notice(root) if managed_entry and anchor and anchor["status"] == "ACTIVE" else ""
+    owner_hint = ""
+    if managed_entry and anchor and anchor["status"] == "ACTIVE":
+        owner_hint = work_prompts.owner_notice(root)
+        # A tool workdir inside the target can hide the Host's launch cwd from bootstrap.
+        if not compact and _context_operation(payload) == "task-start":
+            from . import codex_bootstrap
+            cwd, workdir = payload.get("cwd"), payload["tool_input"].get("workdir")
+            if isinstance(cwd, str) and isinstance(workdir, str) and Path(workdir).is_relative_to(root):
+                target = codex_bootstrap.target_project(root, Path(cwd))
+                if target:
+                    pointer = f"Target entry {json.dumps(target['entry'], ensure_ascii=False)}. {target['guidance']}"
+                    owner_hint = "\n".join(filter(None, (owner_hint, pointer)))
     try:
         ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
         if state.get("status") == "ACTIVE":
@@ -2443,6 +2454,25 @@ def _hook_repository_root(root: Path, payload: dict[str, Any]) -> Path:
     return root.resolve()
 
 
+def _check_new_project_admission(projects: dict[Path, str], target: Path, session: str) -> None:
+    """An explicit start can extend navigation but cannot escape an existing fence."""
+    if _association_path(target, session).exists():
+        # The target has a local association missing from the external index.
+        raise ValueError("REPOSITORY_ASSOCIATION_STALE")
+    for project, task_id in projects.items():
+        prior = core.selected_task(project)
+        try:
+            core.select_task(project, task_id)
+            anchor = task_authority.read(project)
+            if (anchor is None or anchor["status"] not in {"ACTIVE", "DONE"}
+                    or session in anchor["fenced_sessions"] or _session_fenced(project, session)
+                    or session in _read_abandoned_owner_hashes(project)
+                    or active_controller_owner(project, task_id) != session):
+                raise ValueError("REPOSITORY_ASSOCIATION_CONFLICT")
+        finally:
+            core.select_task(project, prior)
+
+
 def _associated_repository_root(root: Path, payload: dict[str, Any]) -> Path:
     """Use the same exact actor/CLI navigation at both Hook boundaries."""
     from . import repository_association
@@ -2468,14 +2498,20 @@ def _associated_repository_root(root: Path, payload: dict[str, Any]) -> Path:
             shell_workdir = Path(workdir)
             base = shell_workdir if shell_workdir.is_absolute() else base / shell_workdir
         requested = base / requested
+    start = requested is not None and _context_operation(payload) == "task-start"
+    admission = (start and _controller_context_recipient(payload) and _session_id_hash(payload) is not None
+        and _direct_context_option(payload, {"--session-id"}, digest_only=False) == payload["session_id"]
+        and not _direct_context_option_values(payload, {"--task-id"})
+        and _direct_context_option(payload, {"--authority-contract"}, digest_only=False) is not None)
     try:
-        return repository_association.resolve(payload, cwd_root, requested_root=requested) or cwd_root
+        return repository_association.resolve(payload, cwd_root, requested_root=requested,
+            admission_check=_check_new_project_admission if admission else None) or cwd_root
     except ValueError as exc:
         # A first explicit admission into an otherwise unassociated project
         # is valid, including a project without Git metadata. Existing exact
         # actor navigation (including conflicts or stale records) is handled
         # by the same resolver as every other operation.
-        if requested is not None and str(exc) == "REPOSITORY_ASSOCIATION_UNKNOWN" and _context_operation(payload) == "task-start":
+        if start and str(exc) == "REPOSITORY_ASSOCIATION_UNKNOWN":
             return requested.resolve()
         raise
 
@@ -8018,6 +8054,12 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
         if (operation in _CHILD_CONTEXT_MUTATIONS or _compound_invalid_state_mutation(payload)
                 or state_status == "ACTIVE" and _managed_control_dependency(payload, root)
                 or write_target is not None):
+            if "task-start" in (_bash_command(payload) or ""):
+                return _permission_deny(
+                    "THALIRIS_CONTROLLER_ACTOR_UNKNOWN: managed control authority is unavailable. "
+                    "The owning Controller should write the UTF-8 JSON contract in a separate tool call, "
+                    "then run the pinned runner alone with --root <repo> --session-id <current native thread ID> "
+                    "task-start <goal> --authority-contract <absolute file path>.")
             return _permission_deny("THALIRIS_CONTROLLER_ACTOR_UNKNOWN: this Host cannot distinguish every Controller from delegated actors; managed control authority is unavailable.")
         if operation == "codex-bootstrap" and state_status == "ACTIVE":
             return _issue_bootstrap_observation(root, _task_id, payload, managed_hook_abi)

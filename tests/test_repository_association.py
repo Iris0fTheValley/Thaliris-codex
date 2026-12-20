@@ -125,6 +125,112 @@ def _second_session_repository(root, *, nested=False):
     return other, task
 
 
+@pytest.fixture
+def cross_project_start(evidence_task, monkeypatch):
+    root, _ = evidence_task
+    other = root.parent / (root.name + " AI video")
+    other.mkdir()
+    codex_adapter.init(other)
+    runner = root.parent / (root.name + " thaliris-run.cmd")
+    runner.touch()
+    monkeypatch.setattr(lifecycle, "_trusted_thaliris_executable", lambda: None)
+    monkeypatch.setattr(lifecycle, "_trusted_installed_runner", lambda _: runner)
+    contract = root / "host-maintenance" / "identity-20261220.json"
+    contract.parent.mkdir()
+    contract.write_text(json.dumps({**task_authority.read(root)["contract"],
+        "human_instruction": "Establish a separate project identity"}), encoding="utf-8")
+    session = _event()["session_id"]
+    command = (f"& '{runner}' --root '{other}' --session-id '{session}' "
+               f"task-start 'Project identity' --authority-contract '{contract}'")
+    return other, contract, _event(cwd=str(root), tool_name="exec_command",
+        tool_input={"cmd": command, "workdir": str(other)})
+
+
+@pytest.mark.parametrize("status", ["ACTIVE", "DONE"])
+def test_explicit_session_admission_keeps_independent_projects(evidence_task, cross_project_start, status):
+    root, task = evidence_task
+    other, contract, start = cross_project_start
+    if status == "DONE":
+        assert codex_adapter.task_close(root, 1)["ok"]
+    previous = task_authority.read(root)
+    assert previous["status"] == status
+    assert lifecycle.handle_hook(root, "PreToolUse", start, lifecycle.MANAGED_HOOK_ABI) == ""
+    assert lifecycle._associated_repository_root(root, start) == other
+    assert lifecycle._associated_task(other, start) is None
+    admitted = codex_adapter.task_start(other, "Project identity", None, None,
+        session_id=start["session_id"], authority_contract=str(contract))
+    assert admitted["ok"] and admitted["task_id"] != task
+    assert "ASSOCIATION_UNKNOWN" not in lifecycle.handle_hook(root, "PostToolUse", start)
+    assert task_authority.read(root) == previous
+    assert task_authority.check(other)["contract"]["human_instruction"] == "Establish a separate project identity"
+    for project, selected in ((root, task), (other, admitted["task_id"])):
+        request = _event(cwd=str(root), tool_name="exec_command", tool_input={
+            "cmd": f"thaliris --root '{project}' --task-id {selected} task-status"})
+        assert lifecycle._associated_repository_root(root, request) == project
+        assert lifecycle._associated_task(project, request) == selected
+        assert "deny" not in lifecycle.handle_hook(root, "PreToolUse", request)
+    assert lifecycle._associated_repository_root(root, _event(cwd=str(root))) == root
+    assert core.selected_task(root) == task
+
+
+def test_third_project_admission_from_parent_keeps_active_and_done(evidence_task, cross_project_start):
+    root, task = evidence_task
+    third, contract, start = cross_project_start
+    second, second_task = _second_session_repository(root)
+    assert codex_adapter.task_close(second, 1)["ok"]
+    start["cwd"] = str(root.parent)
+    assert lifecycle.handle_hook(root.parent, "PreToolUse", start, lifecycle.MANAGED_HOOK_ABI) == ""
+    result = codex_adapter.task_start(third, "Project identity", None, None,
+        session_id=start["session_id"], authority_contract=str(contract))
+    assert result["ok"]
+    assert lifecycle._associated_repository_root(root.parent, start) == third
+    assert lifecycle._associated_task(root, start) == task
+    assert lifecycle._associated_task(second, start) == second_task
+    assert task_authority.check(root)["status"] == "ACTIVE"
+    assert task_authority.read(second)["status"] == "DONE"
+    with pytest.raises(ValueError, match="AMBIGUOUS"):
+        lifecycle._associated_repository_root(root.parent, _event(cwd=str(root.parent)))
+
+
+@pytest.mark.parametrize("conflict", ["owner", "fence", "stale_target", "invalid_version"])
+def test_new_project_admission_checks_existing_bindings(evidence_task, cross_project_start, conflict, monkeypatch):
+    root, task = evidence_task
+    other, contract, start = cross_project_start
+    session = lifecycle._identity_hash(start["session_id"])
+    if conflict == "owner":
+        foreign = codex_adapter.task_start(root, "Another owner", None, None,
+            session_id="different-session", authority_contract=str(contract))
+        assert foreign["ok"]
+        lifecycle._write_session_association(root, foreign["task_id"], session)
+    elif conflict == "fence":
+        task_authority.write(root, {**task_authority.read(root), "fenced_sessions": [session]})
+    elif conflict == "stale_target":
+        monkeypatch.setattr(repository_association, "publish", lambda *_: None)
+        lifecycle._write_session_association(other, task, session)
+    else:
+        local = lifecycle._association_path(root, session)
+        local.write_text(json.dumps({**json.loads(local.read_text()), "version": 2}), encoding="utf-8")
+    assert "ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root, "PreToolUse", start)
+
+
+def test_new_project_admission_keeps_conflicts_and_stale_records_closed(evidence_task, cross_project_start):
+    root, task = evidence_task
+    other, _, start = cross_project_start
+    assert lifecycle._claim_agent_association(root, task, lifecycle._identity_hash("child"))
+    for actor in ({"agent_id": "child"}, {"agent_type": "thaliris-implementer"},
+                  {"readonly": True}, {"fenced": True}, {"agentId": "child"}):
+        assert "deny" in lifecycle.handle_hook(root, "PreToolUse", {**start, **actor})
+    command = start["tool_input"]["cmd"]
+    session = f"--session-id '{start['session_id']}'"
+    for invalid in (command.replace(session, ""), command.replace(session, "--session-id wrong"),
+                    command.replace(session, f"{session} --task-id {task}"),
+                    command.replace(session, f"{session} {session}"), command.split(" --authority-contract")[0]):
+        assert "deny" in lifecycle.handle_hook(root, "PreToolUse", {**start, "tool_input": {"cmd": invalid}})
+    lifecycle._association_path(root, lifecycle._identity_hash(start["session_id"])).unlink()
+    assert "ASSOCIATION_UNKNOWN" in lifecycle.handle_hook(root, "PreToolUse", start)
+    assert lifecycle._associated_task(other, start) is None
+
+
 @pytest.mark.parametrize("style", ["separate", "equals"])
 def test_explicit_root_selects_associated_nested_repo_at_both_hook_boundaries(evidence_task, style):
     root, _ = evidence_task

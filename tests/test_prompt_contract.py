@@ -88,6 +88,8 @@ def test_delegated_cognitive_ownership_is_in_resident_context_at_the_decision_po
              ("ordinary local diagnosis", "reversible repair", "smallest meaningful check", "exact rule or error"),
              ("criteria", "product completion", "evidence", "none alone determines product completion"))
     start = resident.split("## Start", 1)[1].split("## Route", 1)[0]
+    assert start.index("Save contract separately first") < start.index("Run alone") < start.index("task-start")
+    assert "--session-id <native-thread-id> task-start" in start
     assert "human_instruction, boundary, invariants, acceptance." in start
     assert "Omit execution_mode (default delegated) unless the user explicitly chooses" in start
     assert start.count("execution_mode") == 1
@@ -243,6 +245,23 @@ def test_creative_workflow_is_on_demand_and_respects_delegated_decisions():
              ("exactly gpt-6.3-astra", "high or above", "user-authorized external Gemini"))
     assert "Arrival order never selects a winner" in workflow
     assert "A still cannot establish motion or timing" in workflow
+    concepts(workflow, ("short piece", "complete draft", "full deliverable", "same creative owner"),
+             ("user-confirmed facts", "observations", "references", "guesses"),
+             ("premise", "execution", "rethink", "recheck", "revised whole"))
+
+
+def test_first_impression_is_conditional_and_precedes_disclosure():
+    workflow = normalized(controller_instructions.render(section="creative-workflow"))
+    ordinary, first = workflow.split("only when first impressions matter", 1)
+    assert "actual candidate and normally the brief" in ordinary
+    concepts(first, ("fresh context", "audience", "neutral", "task name", "paths", "handoff"),
+             ("withhold intent", "suspected faults", "prior opinions"),
+             ("preserve safety", "permissions", "required bindings", "informed"),
+             ("attention", "understanding", "real audiences"))
+    assert "share the brief for comparison only after receiving the first response" in first
+    for section in ("routing", "handoff"):
+        guidance = controller_instructions.render(section=section)
+        assert "first impression" in guidance and "--section creative-workflow" in guidance
 
 
 def test_cost_comparison_keeps_the_work_and_overrides_only_native_settings(tmp_path, managed_role_profile_home):

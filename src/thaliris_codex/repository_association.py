@@ -5,6 +5,7 @@ Readers validate both records. No workspace descendants are searched.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -48,7 +49,8 @@ def has_actor_record(kind: str, identity: str) -> bool:
         return False
 
 
-def resolve(payload: dict, cwd_root: Path, *, requested_root: Path | None = None) -> Path | None:
+def resolve(payload: dict, cwd_root: Path, *, requested_root: Path | None = None,
+            admission_check: Callable[[dict[Path, str], Path, str], None] | None = None) -> Path | None:
     cwd_root = cwd_root.resolve()
     requested_root = requested_root.resolve() if requested_root is not None else None
     # An exact child retains its repository even when its Controller changes task.
@@ -58,7 +60,7 @@ def resolve(payload: dict, cwd_root: Path, *, requested_root: Path | None = None
             continue
         identity = hashlib.sha256(actor.encode()).hexdigest()
         directory = _directory(kind, identity)
-        matches = set()
+        matches = {}
         for path in directory.glob("*.json"):
             path = core._safe_without_final_symlink(directory, path.name)
             value = json.loads(path.read_text(encoding="utf-8"))
@@ -71,26 +73,28 @@ def resolve(payload: dict, cwd_root: Path, *, requested_root: Path | None = None
             local = core._safe_without_final_symlink(repository,
                 f".context/audit/{kind}-tasks/{identity}.json")
             current = json.loads(local.read_text(encoding="utf-8"))
-            if (current.get("task_id") != value.get("task_id")
+            if (not isinstance(current, dict) or current.get("version") != 1
+                    or not isinstance(value.get("task_id"), str) or current.get("task_id") != value["task_id"]
                     or current.get(f"{kind}_id_hash") != identity):
                 raise ValueError("REPOSITORY_ASSOCIATION_STALE")
             # This is navigation. The selected Hook path performs the original
             # authority, owner, fence, lifecycle and role checks before granting.
-            matches.add(repository.resolve())
+            matches[repository.resolve()] = value["task_id"]
         if matches:
             if kind == "agent" and len(matches) != 1:
                 raise ValueError("REPOSITORY_ASSOCIATION_AMBIGUOUS")
             if requested_root is not None:
                 if requested_root not in matches:
-                    raise ValueError("REPOSITORY_ASSOCIATION_CONFLICT")
-                # A CLI root only selects an already validated association.
-                # In particular it cannot replace an exact child's root with
-                # one of the Controller session's other repositories.
+                    # Only explicit session admission can add a project.
+                    # An exact child always retains its own repository.
+                    if kind != "session" or admission_check is None:
+                        raise ValueError("REPOSITORY_ASSOCIATION_CONFLICT")
+                    admission_check(matches, requested_root, identity)
                 return requested_root
             if cwd_root in matches:
                 return cwd_root
             if len(matches) == 1:
-                return matches.pop()
+                return next(iter(matches))
             raise ValueError("REPOSITORY_ASSOCIATION_AMBIGUOUS")
     if requested_root is not None and requested_root != cwd_root:
         raise ValueError("REPOSITORY_ASSOCIATION_UNKNOWN")

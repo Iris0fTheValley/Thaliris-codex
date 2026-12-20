@@ -75,6 +75,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "6f6e3c321fabc4d82a0b91231a1813038cc9f9102dd3ff9a6298c7812ec3a8ef",  # package-specific retries
         "7e77c7771b4967f056e0945c914b80409c883dcd38a042f588c02ed8b07bda5f",  # dispatch decision boundaries
         "45664fbdccd5aa9b71ef2a210e8ff423531056be5124265b87fe908efefdccfe",  # project knowledge navigation
+        "f261dbf58c6a686df9592d21e0b0600bded876967c49a04551b967529831da0f",  # separate startup and first impressions
     }),
     "registry": frozenset({
         "b4ed3e53315009c79bb48f3b221e8599c36a47574b90e6ba56e0e7791a2fe982",  # immutable 4a754d2 document, blob f3ed5169eb5ed53e1c3bde4445ce0c275fb64e4a
@@ -137,6 +138,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "f793ea285866ae53f40dd064a7dd08231d268b3feb8e9417c1e4bb71e7d6edd1",  # 882f90db2d
         "29d609a7040190a99070c0218203488be92625e5e6330ab86b965611acae9705",  # creative workflow
         "b12dfe46abb6712efdd6f3603a019d31ae71afa605326036a62c905d1d1753c1",  # native evidence delivery
+        "6c81b3dbf9296001ede10af07c254c4e02bf6d5756442ea5d18fed30577e7cf3",  # creative ownership and first impressions
     }),
     "agents": frozenset({
         "90c383ae48e7a0c0bac9e6f9cff5191bef01ecd901a58d8cb475570b5b42984c",  # immutable 4a754d2 renderer; not its user-edited AGENTS block
