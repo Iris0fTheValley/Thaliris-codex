@@ -13,7 +13,7 @@ description: Windows 上保存 Codex 桌面重启进度并在原线程续工，�
 
 只需查看当前进程时运行 `& $tool Inspect`。它不需要票据，不读写检查点，也不修改用户设置。OBSERVED 返回 `now.app` 和 `now.server` 的进程 ID 与启动时间，`now.server.source` 为 `store` 或 `core-patched`。单次观察不能证明重启完成或新路由已加载。
 
-桌面入口始终为当前 Windows 会话中的官方 Store 应用。脚本核对其进程树和唯一的 app-server。除随包程序外，仅接受用户级 `CODEX_CLI_PATH` 明确选择的 `%USERPROFILE%\.codex\core-patched\codex.exe`。拒绝链接、目录替身、来源不明或多个候选。脚本不启动自定义二进制，不修改这个选择。
+桌面入口始终为当前 Windows 会话中的官方 Store 应用。脚本核对其进程树和唯一的 app-server。除随包程序外，仅接受用户级 `CODEX_CLI_PATH` 明确选择的 `%USERPROFILE%\.codex\core-patched\` 下的 `codex.exe` 或 `current\codex.exe`。后者要求 `current` 是直接指向同级四段数字版本目录（如 `26.1215.5372.0`）的 Junction。拒绝其他链接、目录替身、来源不明或多个候选。脚本不启动自定义二进制，不修改这个选择。
 
 有票据时，`Check` 的 `before.server.source` 和 `now.server.source` 应相同。旧版票据按 Store 处理。来源切换或只更新一端会返回 PARTIAL，保留记录查明原因。重开后还要核对同一线程的 Hook 是否仍提示旧加载，按实际启动事件检查路由。
 

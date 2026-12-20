@@ -19,17 +19,44 @@ function Get-UserString($Name) {
     }
 }
 
+function Get-PlainPatchedItem($part) {
+    $entry = Get-Item -LiteralPath $part -Force
+    if ($entry.FullName -ne $part -or $entry.LinkType -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected core-patched link or path'
+    }
+    return $entry
+}
+
+function Get-PatchedVersionDirectory($baseDir) {
+    $current = Get-Item -LiteralPath (Join-Path $baseDir 'current') -Force
+    # Inspect the immediate target. Resolving the whole chain could hide a second link.
+    $target = $current.LinkTarget
+    if (!$current.PSIsContainer -or $current.LinkType -ne 'Junction' -or
+        ![string]::Equals([IO.Path]::GetDirectoryName($target), $baseDir, 'OrdinalIgnoreCase') -or
+        [IO.Path]::GetFileName($target) -cnotmatch '\A[0-9]+(?:\.[0-9]+){3}\z') {
+        throw 'Unexpected core-patched junction or target'
+    }
+    return $target
+}
+
 function Get-RegisteredPatchedCli($profileDir = [Environment]::GetFolderPath('UserProfile')) {
     # Match only the user's persistent desktop override. Never execute this file here.
-    $expected = Join-Path $profileDir '.codex\core-patched\codex.exe'
-    if ((Get-UserString 'CODEX_CLI_PATH') -ne $expected) { return }
-    foreach ($part in @($profileDir, (Join-Path $profileDir '.codex'), (Split-Path $expected), $expected)) {
-        $entry = Get-Item -LiteralPath $part -Force
-        if ($entry.FullName -ne $part -or $entry.LinkType -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'Unexpected core-patched link or path'
-        }
+    $codexDir = Join-Path $profileDir '.codex'
+    $baseDir = Join-Path $codexDir 'core-patched'
+    $expected = Get-UserString 'CODEX_CLI_PATH'
+    $versioned = [string]::Equals($expected, (Join-Path $baseDir 'current\codex.exe'), 'OrdinalIgnoreCase')
+    if (!$versioned -and ![string]::Equals($expected, (Join-Path $baseDir 'codex.exe'), 'OrdinalIgnoreCase')) { return }
+    foreach ($part in $profileDir, $codexDir, $baseDir) {
+        $null = Get-PlainPatchedItem $part
     }
+    $dir = $baseDir
+    if ($versioned) {
+        $dir = Get-PatchedVersionDirectory $baseDir
+        $null = Get-PlainPatchedItem $dir
+    }
+    $entry = Get-PlainPatchedItem (Join-Path $dir 'codex.exe')
     if ($entry.PSIsContainer) { throw 'Missing core-patched executable' }
+    if ($versioned -and (Get-PatchedVersionDirectory $baseDir) -ne $dir) { throw 'Changed core-patched junction' }
     return $expected
 }
 
@@ -119,7 +146,9 @@ function Resolve-DesktopPair($pkg, $rows, [int]$session, $Helpers) {
     $source = 'store'
     if ($server.ExecutablePath -ne $cli) {
         $patched = Get-RegisteredPatchedCli
-        if (!$patched -or $server.ExecutablePath -ne $patched) { throw 'Unrecognized desktop app-server path' }
+        if (!$patched -or ![string]::Equals($server.ExecutablePath, $patched, 'OrdinalIgnoreCase')) {
+            throw 'Unrecognized desktop app-server path'
+        }
         $source = 'core-patched'
     }
     $appKey = Get-ObservedProcessKey $main

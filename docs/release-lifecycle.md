@@ -177,9 +177,12 @@ No permanent background service or scheduled shutdown is required.
 Use `& $tool Inspect` for a read-only snapshot without a checkpoint. It identifies
 the Store desktop and its unique app-server in this Windows session. The service
 can come from the package or the current user's `CODEX_CLI_PATH` pointing to
-`%USERPROFILE%\.codex\core-patched\codex.exe`. Check requires the same source on
-both sides of a restart. Older tickets without a source imply Store. A process
-snapshot alone cannot verify Host hooks or routing.
+`codex.exe` or `current\codex.exe` under `%USERPROFILE%\.codex\core-patched\`.
+The latter requires a `current` junction directly targeting a sibling directory
+named with a four-part numeric version. No other links are accepted in these
+paths. Check requires the same source on both sides of a restart. Older tickets
+without a source imply Store. A process snapshot alone cannot verify Host hooks
+or routing.
 
 After a Store update, a versioned `THALIRIS_CODEX_EXECUTABLE` may point to a removed
 desktop package even while another CLI on PATH works. In the restart skill, run

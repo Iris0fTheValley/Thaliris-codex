@@ -91,6 +91,54 @@ try {
     Expect $pair.server.id 21
     Expect $pair.app.id 10
     Expect (Resolve-DesktopPair $package ($tree + $store) 5).server.source store
+    # The desktop reports its registered path through current, not the version path.
+    & {
+        $baseDir = Split-Path $patched
+        $junction = Join-Path $baseDir 'current'
+        $selected = Join-Path $junction 'codex.exe'
+        $version = Join-Path $baseDir '26.1215.5372.0'
+        $binary = Join-Path $version 'codex.exe'
+        $settings = @{override=$selected}
+        $running = New-TestProcess $selected 33 11 ('"' + $selected + '" app-server --stdio')
+        $snapshot = $tree + $running
+        [void][IO.Directory]::CreateDirectory($version)
+        [IO.File]::WriteAllText($binary, 'placeholder')
+        $null = New-Item -ItemType Junction -Path $junction -Target $version
+        $observed = Step Inspect
+        Expect $observed.status OBSERVED
+        Expect $observed.now.server.source core-patched
+        Expect $observed.now.server.id 33
+        Reject { Resolve-DesktopPair $package ($tree + $server) 5 } 'Unrecognized'
+        $lookalike = New-TestProcess ($selected.Replace('current', "cur`u{200b}rent")) 34 11 'codex.exe app-server'
+        Reject { Resolve-DesktopPair $package ($tree + $lookalike) 5 } 'Unrecognized'
+        Reject { Resolve-DesktopPair $package ($snapshot + $store) 5 } 'No unique'
+        $settings.override = $binary
+        Expect (Get-RegisteredPatchedCli) $null
+        Reject { Step Inspect } 'Unrecognized'
+        $settings.override = $selected
+        $null = New-Item -ItemType HardLink -Path $link -Target $binary
+        Reject { Step Inspect } 'link or path'
+        [IO.File]::Delete($link)
+        [IO.Directory]::Delete($junction)
+
+        # Reject an ordinary current directory and junctions to lookalikes or other parents.
+        foreach ($bad in $junction, (Join-Path $baseDir '26.1215.5372.0-old'),
+                (Join-Path $temp '26.1215.5372.0'), (Join-Path $version '26.1215.5372.0')) {
+            [void][IO.Directory]::CreateDirectory($bad)
+            $fileInBad = Join-Path $bad 'codex.exe'
+            [IO.File]::WriteAllText($fileInBad, 'placeholder')
+            if ($bad -ne $junction) { $null = New-Item -ItemType Junction -Path $junction -Target $bad }
+            Reject { Step Inspect } 'junction or target'
+            [IO.File]::Delete($fileInBad)
+            [IO.Directory]::Delete($junction)
+        }
+        $chained = Join-Path $baseDir '26.1215.5372.1'
+        $null = New-Item -ItemType Junction -Path $chained -Target $version
+        $null = New-Item -ItemType Junction -Path $junction -Target $chained
+        Reject { Step Inspect } 'link or path'
+        [IO.Directory]::Delete($junction)
+        [IO.Directory]::Delete($chained)
+    }
     Expect (Test-ServerCommand @{CommandLine='codex.exe --config "key=a b" "app-server"'}) $true
     Expect (Test-ServerCommand @{CommandLine='codex.exe app-server --stdio'}) $true
     Expect (Test-ServerCommand @{CommandLine='codex.exe app-server --listen stdio:// --config="key=--help generate-ts" -c mode=daemon'}) $true
