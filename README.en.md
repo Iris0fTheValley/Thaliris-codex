@@ -203,6 +203,8 @@ Suppose research A fails to launch and the same investigator role needs to scree
 - **Describe the goal, scope, inputs and acceptance criteria.** Once binding is confirmed, the direct child receives its own handoff ID, candidate and requirement references. Late binding can deliver them on a later tool event. See [handoffs](docs/thaliris-controller.md#handoff).
 - **Check the current state after an interruption.** The owning Controller can run `--root <project> --task-id <id> task-recovery` with the pinned runner to find unused selections, pending dependencies, exceptional outcomes and retry names. Account for possible writes before abandoning an unreachable dependency.
 
+Define [custom roles](docs/custom-roles.md) under the user or project `.thaliris/roles/` directory. Select by name with `next_dispatch.custom_role` to inherit an existing work type’s routing and permissions.
+
 Configure personal preferences by `next_dispatch.work`. Only matching, bound direct children receive them automatically. Keep the file outside the repository and omit secrets because Host transcripts can retain the text. See [personal preferences](docs/work-prompts.md).
 
 ### Project files

@@ -205,6 +205,8 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 - **交接写清目标、范围、输入和验收标准。** 确认绑定后，直属子代理自动收到自己的交接编号、候选和需求引用。迟到的绑定可在后续工具事件补发。[交接说明](docs/thaliris-controller.md#handoff)
 - **中断后先看现状。** 原主控用固定启动器运行 `--root <project> --task-id <id> task-recovery`，查看尚未启动的包、未决依赖、异常结束的交接和重试名。子代理失联时，先确认写入风险，再决定是否放弃该依赖。
 
+[自定义角色](docs/custom-roles.md)可放在全局或项目的 `.thaliris/roles/`，用 `next_dispatch.custom_role` 按名称选择，继承现有工种的模型与权限。
+
 个人偏好按 `next_dispatch.work` 分开配置，仅自动交给匹配的已绑定直属子代理。配置放在仓库外，内容可能进入会话记录，请勿写入秘密。见[个人偏好设置](docs/work-prompts.md)。
 
 ### 项目文件

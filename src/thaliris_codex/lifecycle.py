@@ -2216,7 +2216,8 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
         and _reentry_allowed(root, payload, session_hash))
     owner_hint = ""
     if managed_entry and anchor and anchor["status"] == "ACTIVE":
-        owner_hint = work_prompts.owner_notice(root)
+        from . import custom_roles
+        owner_hint = "\n".join(filter(None, (work_prompts.owner_notice(root), custom_roles.notice(root))))
         # A tool workdir inside the target can hide the Host's launch cwd from bootstrap.
         if not compact and _context_operation(payload) == "task-start":
             from . import codex_bootstrap
@@ -3075,10 +3076,10 @@ _RESERVATION_FIELDS = frozenset({
     "task_revision", "producer", "payload_hash", "created_at_ns", "parent_agent_id_hash", "parent_role",
     "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash"})
 _RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly",
-    "role_resolution", "work", "expected_route", "preselected", "fulfillment", "package_id"})
+    "role_resolution", "work", "custom_role", "custom_role_id", "expected_route", "preselected", "fulfillment", "package_id"})
 _BOUND_DISPATCH_FIELDS = (
     "parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id",
-    "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work", "package_id")
+    "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work", "package_id", "custom_role", "custom_role_id")
 _RESERVATION_IDENTITY_FIELDS = frozenset({"native_agent_id_hash", "native_identity_source"})
 # A persisted role or native profile that is unknown to this code even after
 # the rename tables. The record stays visible and disposable; it can never
@@ -3198,7 +3199,7 @@ def _load_lifecycle(path: Path, task_id: str, *, verify_authority: bool = True) 
         if (
                 not dispatch.valid_package_id(selection.get("package_id"))
                 or not dispatch.valid_work(selection, unresolved=selection.get("role_resolution") == _ROLE_UNRESOLVED)
-                or set(selection) - {"work", "role", "expected_agent_type", "candidate", "requirement_refs",
+                or set(selection) - {"work", "custom_role", "custom_role_id", "role", "expected_agent_type", "candidate", "requirement_refs",
                                       "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment", "retry_workstream", "package_id"}
                 or (selection.get("retry_workstream") is not None and not _bounded_name(selection["retry_workstream"]))
                 or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
@@ -3802,7 +3803,7 @@ def _release_dispatch_selection(root: Path, ledger: dict, pending: dict) -> dict
     name = dispatch.retry_name(pending["handoff_id"])
     selection = {
         "package_id": pending.get("package_id") or pending["handoff_id"][-24:],
-        **{key: pending[key] for key in ("role", "expected_agent_type", "work", "fulfillment") if key in pending},
+        **{key: pending[key] for key in ("role", "expected_agent_type", "work", "custom_role", "custom_role_id", "fulfillment") if key in pending},
         **{key: handoff[key] for key in ("candidate", "requirement_refs", "durable_paths") if key in handoff},
         "owner_session_id_hash": owner, "retry_workstream": pending.get("workstream_id")}
     ledger.setdefault("dispatch_retries", {})[name] = selection
@@ -3815,7 +3816,7 @@ def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
     remaining = []
     metadata = ("role", "session_id_hash", "task_revision", "producer", "payload_hash",
                 "depth", "root_handoff_id", "parent_agent_id_hash", "parent_role",
-                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work", "package_id")
+                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work", "package_id", "custom_role", "custom_role_id")
     for reservation in pending:
         matches = [child for child in state["children"] if isinstance(child, dict)
                    and child.get("handoff_id") == reservation["handoff_id"]]
@@ -4122,6 +4123,7 @@ def _reserve_managed_spawn(
                         "THALIRIS_DISPATCH_INPUT_REQUIRED: cannot return the selected defaults for this spawn. "
                         "Supply native tool_input or input, or specify model and reasoning_effort explicitly.")
                 try:
+                    dispatch.specialization(root, selection)
                     hint = dispatch.hint(root, selection, constraint)
                 except ValueError as exc:
                     return _permission_deny(str(exc))
@@ -4198,6 +4200,8 @@ def _reserve_managed_spawn(
                 # even if PostToolUse echoes different or incomplete arguments.
                 route = (routed_input or tool_input) if ordinary_native_profile and not constraint else hint
                 new_pending["work"] = work
+                if "custom_role" in selection:
+                    new_pending.update(custom_role=selection["custom_role"], custom_role_id=selection["custom_role_id"])
                 new_pending["expected_route"] = {key: route.get(key) for key in ("model", "reasoning_effort")}
             if parallel_policy is not None and isinstance(workstream_id, str):
                 new_pending["workstream_id"] = workstream_id
@@ -4411,7 +4415,7 @@ def dependency_recovery(root: Path, state: dict[str, Any], ledger: dict) -> dict
         identifier = row.get("handoff_id")
         registered = handoffs.get(identifier, {})
         item = {"binding": binding, "handoff_id": identifier, "role": row.get("role"),
-                **{key: row[key] for key in ("package_id", "work", "workstream_id") if row.get(key)},
+                **{key: row[key] for key in ("package_id", "work", "custom_role", "workstream_id") if row.get(key)},
                 "parent_handoff_id": row.get("root_handoff_id") if row.get("depth") == 2 else None,
                 "task_name_hash": row.get("task_name_hash"),
                 "agent_id_hash": row.get("agent_id_hash") or row.get("native_agent_id_hash"),
@@ -5442,10 +5446,14 @@ def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: 
                 return output
             evidence = _child_evidence_context(core._load_state(root, active=True), child)
             preference = work_prompts.context(root, child["work"]) if child.get("work") and work_prompts.available() else ""
+            try:
+                specialization = dispatch.specialization(root, child)
+            except ValueError:
+                specialization = "Custom role unavailable or changed. Pause and report this to the Controller."
             if child.pop("work_prompt_pending", False):
                 _write_capture(path, state)
-            if evidence or preference:
-                specific["additionalContext"] = "\n".join(filter(None, (specific.get("additionalContext"), evidence, preference)))
+            if evidence or preference or specialization:
+                specific["additionalContext"] = "\n".join(filter(None, (specific.get("additionalContext"), evidence, specialization, preference)))
                 return json.dumps(response, ensure_ascii=False, separators=(",", ":"))
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, core.ThalirisError):
         pass

@@ -1925,7 +1925,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             or not isinstance(cancel["reason"], str) or not cancel["reason"].strip() or len(cancel["reason"]) > 4096):
         raise ValueError("cancel_next_dispatch requires a nonempty reason and optional retry task_name")
     payload = {key: value for key, value in payload.items() if key != "cancel_next_dispatch"}
-    selection = dispatch.resolve(payload["next_dispatch"]) if "next_dispatch" in payload else None
+    selection = dispatch.resolve(payload["next_dispatch"], root=root) if "next_dispatch" in payload else None
     if selection is not None and "fulfillment" in selection:
         from . import recovery_context
         recovery_context.request_ref(selection["fulfillment"])
@@ -2028,7 +2028,7 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         ledger["next_evidence_dispatch"] = {**selection, "owner_session_id_hash": owner, "package_id": hint["package_id"]}
         lifecycle._write_evidence_reservation(root, state, path, ledger)
         registered = [str(item["id"]) for field in ("requirements", "handoffs") for item in payload.get(field, []) if isinstance(item, dict) and "id" in item]
-        return {**core.task_write_response(state, ["evidence_continuity"], appended=registered), "next_dispatch": selection, "dispatch_hint": hint}
+        return {**core.task_write_response(state, ["evidence_continuity"], appended=registered), "next_dispatch": dispatch.receipt(selection), "dispatch_hint": hint}
 
 
 def _selected_handoff(root: Path, handoff_id: str) -> dict:

@@ -85,7 +85,7 @@ def upgrade_selection(ledger: dict) -> None:
 
 
 def receipt(selection: dict, name: str | None = None, *, compact: bool = False) -> dict:
-    omit = {"owner_session_id_hash", "retry_workstream"}
+    omit = {"owner_session_id_hash", "retry_workstream", "custom_role_id"}
     if compact:
         omit.update(("requirement_refs", "durable_paths"))
     result = {key: value for key, value in selection.items() if key not in omit}
@@ -110,6 +110,10 @@ def recovery(ledger: dict, *, compact: bool = False) -> dict:
 
 def valid_work(record: dict, *, unresolved: bool) -> bool:
     """Legacy records have no work. A work selection belongs to the Controller."""
+    if "custom_role" in record or "custom_role_id" in record:
+        if not ("work" in record and isinstance(record.get("custom_role"), str) and record["custom_role"]
+                and isinstance(record.get("custom_role_id"), str) and re.fullmatch("[a-f0-9]{64}", record["custom_role_id"])):
+            return False
     if "work" not in record:
         return True
     work = record["work"]
@@ -129,11 +133,39 @@ def valid_route(route: object) -> bool:
                  isinstance(route["reasoning_effort"], str) and bool(route["reasoning_effort"].strip())))
 
 
-def resolve(selection: object) -> dict:
+def _definition_id(definition: dict) -> str:
+    return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
+
+
+def specialization(root: Path, record: dict) -> str:
+    """Never substitute another definition after selection, including on retry."""
+    name = record.get("custom_role")
+    if not name:
+        return ""
+    from . import custom_roles
+    try:
+        definition = custom_roles.lookup(root, name)
+    except ValueError as exc:
+        raise ValueError(f"{exc} Restore the definition or cancel and reselect the dispatch.") from exc
+    if definition["work"] != record["work"] or _definition_id(definition) != record["custom_role_id"]:
+        raise ValueError("Custom role changed. Restore its definition or cancel and reselect the dispatch.")
+    return (f"Custom role {name} ({definition['source']}, work={record['work']}). "
+            "Apply within the assigned scope and native role permissions.\n" + definition["instructions"])
+
+
+def resolve(selection: object, *, root: Path | None = None) -> dict:
     """Normalize new input without consulting handoff text or persisted aliases."""
     if not isinstance(selection, dict):
         raise ValueError("next_dispatch requires an object with work (or role), candidate and requirement_refs")
     result = dict(selection)
+    if "custom_role" in result:
+        from . import custom_roles
+        if root is None:
+            raise ValueError("A project root is required for custom_role.")
+        name = result.pop("custom_role")
+        definition = custom_roles.lookup(root, name)
+        if result.setdefault("work", definition["work"]) != definition["work"]:
+            raise ValueError("Omit work or match the custom role's declared work.")
     if "work" in result:
         work = result["work"]
         if not isinstance(work, str) or work not in WORK_ROLES:
@@ -155,6 +187,8 @@ def resolve(selection: object) -> dict:
         if extra & {"model", "reasoning_effort"}:
             raise ValueError("Move permitted model and reasoning_effort overrides from next_dispatch to spawn_agent.")
         raise ValueError("Limit next_dispatch to these fields. " + ", ".join(fields))
+    if "custom_role" in selection:
+        result.update(custom_role=name, custom_role_id=_definition_id(definition))
     return result
 
 
