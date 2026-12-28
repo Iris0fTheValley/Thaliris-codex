@@ -207,7 +207,7 @@ D · 10/19 的独立外部后审没有发现 P0/P1，但报告了三类 P2，结
 
 [自定义角色](docs/custom-roles.md)可放在全局或项目的 `.thaliris/roles/`，用 `next_dispatch.custom_role` 按名称选择，默认继承现有工种的模型与权限。
 
-[外部模型角色](docs/external-roles.md)支持 Antigravity 和 Claude Code。用 `xhost-models` 查看入口，在任务包或自定义角色里选择供应商和模型，原生 `spawn_agent` 负责派发。
+需要独立创意、不同的故障解释或技术反例时，主控可用 [`consult`](docs/external-roles.md) 直接咨询获准的 Gemini 或 Claude Code，一次调用返回原文和模型信息。已有原生任务继续工作，外部咨询不占子代理名额。
 
 个人偏好按 `next_dispatch.work` 分开配置，仅自动交给匹配的已绑定直属子代理。配置放在仓库外，内容可能进入会话记录，请勿写入秘密。见[个人偏好设置](docs/work-prompts.md)。
 

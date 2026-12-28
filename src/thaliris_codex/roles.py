@@ -168,11 +168,10 @@ _ROLE_PURPOSES = {
     "focused-implementer": "Implement and iterate on layout, animation or coupled behavior.",
     "reviewer": "Independently challenge a finished candidate against its criteria. Read only.",
     "verifier": "Run specified readiness, synchronization and compatibility checks. Read only.",
-    **{
-        role: f"Controller only. Read only. Relay {role.replace('-', ' ').title()} via next_dispatch.external. "
-              "Use xhost-models for choices. Set external.model, never in spawn_agent.model."
-        for role in EXTERNAL_RELAYS
-    },
+    "antigravity": "Controller only. Ask Gemini via Antigravity for independent ideas or a new approach. "
+                   "Use consult --json on tasks or an authorized idea skill. Spawn only for an existing relay_command.",
+    "claude-code": "Controller only. For a technical counterexample, ask Claude Code directly "
+                   "on a managed task (consult --json). Spawn only for an existing relay_command.",
 }
 
 _EXECUTOR_MISSION = (

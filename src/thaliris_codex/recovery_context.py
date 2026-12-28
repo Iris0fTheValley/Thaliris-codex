@@ -252,8 +252,8 @@ def routing_refresh(mode: str, constraint: str | None) -> str:
     lines = [
         "Installed routing replaces stale Thaliris defaults for new, unreserved work only. "
         "No re-bootstrap. "
-        f"Keep task ID, execution_mode={mode}, scope, constraints, human choices, project design, "
-        "progress, active owners, selections and reservations."
+        f"Keep ID, {mode}, scope, constraints, user choices, project design, "
+        "progress, owners, selections and reservations."
     ]
     if mode == "single-agent":
         lines.append("No children.")
@@ -274,13 +274,13 @@ def routing_refresh(mode: str, constraint: str | None) -> str:
                 taste.append(work)
         lines.append("next_dispatch.work. " + ". ".join(
             f"{route} " + ", ".join(keys) for route, keys in groups.items()) + ".")
-        lines.append("screen fixed-rule read-only batches." + (
-            " operate routine computer use." if mode in ("delegated", "adaptive") else ""))
+        lines.append("screen fixed-rule batches." + (
+            " operate routine UI." if mode in ("delegated", "adaptive") else ""))
         if constraint:
             lines.append("verify for prescribed checks. Frozen profiles apply. No incompatible dispatch or creative fallback.")
         elif taste:
             lines.append(
-                "facts bounded lookups, verify prescribed checks. Sol/high if complex. review technical judgment. "
+                "facts lookups, verify set checks. Sol/high if complex. review technical judgment. "
                 "Routine reason/review may use Astra/medium at equal quality. "
                 "Reassess effort. Reserve xhigh for specific unresolved risks.")
             lines.append(

@@ -173,6 +173,14 @@ def _cancel_listener(events, stop):
                 pass
 
 
+@contextmanager
+def _run_channel():
+    events = queue.Queue(maxsize=32)
+    stop = threading.Event()
+    with _cancel_listener(events, stop) as endpoint:
+        yield events, stop, endpoint
+
+
 def _consume_and_prebind(root, handoff_id, ticket, session_id, endpoint):
     if not isinstance(ticket, str) or re.fullmatch(r"[0-9a-f]{64}", ticket) is None:
         raise ValueError("XHOST_LAUNCH_TICKET_REQUIRED")
@@ -190,32 +198,39 @@ def _consume_and_prebind(root, handoff_id, ticket, session_id, endpoint):
         if not 0 <= time.time_ns() - launch["issued_at"] <= xhost.TICKET_LIFETIME_NS:
             raise ValueError("XHOST_LAUNCH_TICKET_EXPIRED")
         xhost._require_controller(root, launch["session_hash"])
-        handoff = xhost.handoff_in(state, handoff_id)
-        if handoff is None or handoff["executor_host"] not in xhost.PROVIDERS or handoff["producer"] not in xhost.READONLY_ROLES:
-            raise ValueError("XHOST_RESERVATION_REQUIRED")
-        body = core.foreign_body(root, state, handoff_id, "prompt")
-        settings, _, prompt = body.partition("\n")
-        options = json.loads(settings)
-        if not prompt or not isinstance(options, dict):
-            raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
-        if set(options) == {"provider", "model"}:
-            if options["provider"] != handoff["executor_host"]:
-                raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
-            external_cli.validate_model(options["provider"], options["model"])
-        elif handoff["executor_host"] != "claude" or set(options) != {"model", "effort"}:
-            raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
-        foreign_hash = core.foreign_session_hash(session_id)
-        transport = launch.get("transport_agent_id_hash", launch["session_hash"])
-        core.register_foreign_launch(state, handoff_id, foreign_hash, transport)
-        binding, changed = core.bind_foreign_session(state, foreign_hash)
-        if not changed or binding is None or binding["handoff_id"] != handoff_id:
-            raise ValueError("XHOST_FOREIGN_PREBIND_FAILED")
-        if "provider" not in options:  # Only the hooked Claude session uses a selector.
-            xhost.publish_selector(root, task_id, handoff_id, foreign_hash)
         launch.pop("ticket_hash")
-        launch["endpoint"] = endpoint
-        lifecycle._write_evidence_reservation(root, state, path, ledger)
-        return prompt, options, handoff["producer"]
+        return _prebind(root, state, ledger, handoff_id, session_id, endpoint)
+
+
+def _prebind(root, state, ledger, handoff_id, session_id, endpoint):
+    """Commit a checked reservation and launch together under the caller's task lock."""
+    task_id = state["task_id"]
+    launch = ledger[xhost.DIRECT_RUNS][handoff_id]
+    handoff = xhost.handoff_in(state, handoff_id)
+    if handoff is None or handoff["executor_host"] not in xhost.PROVIDERS or handoff["producer"] not in xhost.READONLY_ROLES:
+        raise ValueError("XHOST_RESERVATION_REQUIRED")
+    body = core.foreign_body(root, state, handoff_id, "prompt")
+    settings, _, prompt = body.partition("\n")
+    options = json.loads(settings)
+    if not prompt or not isinstance(options, dict):
+        raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
+    if set(options) == {"provider", "model"}:
+        if options["provider"] != handoff["executor_host"]:
+            raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
+        external_cli.validate_model(options["provider"], options["model"])
+    elif handoff["executor_host"] != "claude" or set(options) != {"model", "effort"}:
+        raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
+    foreign_hash = core.foreign_session_hash(session_id)
+    transport = launch.get("transport_agent_id_hash", launch["session_hash"])
+    core.register_foreign_launch(state, handoff_id, foreign_hash, transport)
+    binding, changed = core.bind_foreign_session(state, foreign_hash)
+    if not changed or binding is None or binding["handoff_id"] != handoff_id:
+        raise ValueError("XHOST_FOREIGN_PREBIND_FAILED")
+    if "provider" not in options:  # Only the hooked Claude session uses a selector.
+        xhost.publish_selector(root, task_id, handoff_id, foreign_hash)
+    launch["endpoint"] = endpoint
+    lifecycle._write_evidence_reservation(root, state, lifecycle._lifecycle_path(root, task_id), ledger)
+    return prompt, options, handoff["producer"]
 
 
 def _claude_command(executable, session_id, config, options):
@@ -377,16 +392,16 @@ def _settle(root, handoff_id, status, result_text, usage):
         if handoff is None:
             raise ValueError("XHOST_RESERVATION_REQUIRED")
         if handoff["run_state"] == "cancelled":
-            return {"handoff_id": handoff_id, "run_state": "cancelled"}
+            return {"handoff_id": handoff_id, "run_state": "cancelled", "revision": state["revision"]}
         if status != "completed" and not result_text:
             result, changed = core.cancel_foreign_run(state, handoff_id, handoff["executor_host"].capitalize() + " runner " + status)
             if not changed:
-                return result
+                return {**result, "revision": state["revision"]}
         else:
             result = core.record_foreign_result(state, handoff_id, result_text, None, usage,
                                                 outcome="completed" if status == "completed" else "failed", root=root)
         lifecycle._write_evidence_reservation(root, state, lifecycle._lifecycle_path(root, state["task_id"]), None)
-        return result
+        return {**result, "revision": state["revision"]}
 
 
 def _start_if_live(stack, root, handoff_id, argv, environment, data, *, cwd=None):
@@ -479,7 +494,7 @@ def _run_text(root, handoff_id, events, stop, options, prompt, timeout):
         status, reply = "interrupted", None
     result = _settle(root, handoff_id, status, reply["response"] if reply else "", _text_usage(reply) if reply else None)
     summary = _summary(result)
-    summary.update(provider=provider, requested_model=model)
+    summary.update(provider=provider, requested_model=model, revision=result["revision"])
     if result["run_state"] == "completed":
         summary["foreign"]["result_source"] = result["result_source"]
         summary.update(model=reply["model"], text=reply["response"], usage=result["usage"])
@@ -493,9 +508,7 @@ def run(root, handoff_id, ticket):
     if task_id is None:
         raise ValueError("XHOST_TASK_SELECTION_REQUIRED")
     session_id = str(uuid.uuid4())
-    events = queue.Queue(maxsize=32)
-    stop = threading.Event()
-    with _cancel_listener(events, stop) as endpoint:
+    with _run_channel() as (events, stop, endpoint):
         prompt, options, role = _consume_and_prebind(root, handoff_id, ticket, session_id, endpoint)
         if "provider" in options:
             return _run_text(root, handoff_id, events, stop, options, prompt, TIMEOUTS[role])

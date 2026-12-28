@@ -14,6 +14,7 @@ project file or a marker, or discard old entries when the prompt changes.
 
 HISTORY: dict[str, frozenset[str]] = {
     "controller": frozenset({
+        "8fd297f6849b7ad4f06d559634b6a040cd22ca98237505dc14c42e25affd5dad",  # direct external consultation
         "c6dc4cd4b43b54c036f92b6aeca9223e21e6a49c91433503956dde15b443c931",  # external model roles
         "d59791aad81bd477d11118f63e6572e52272243168e3dd3089123c8ef48280d4",  # 454099c5c7
         "e571de5c9718a315e5a00a42c9e4120e4f49571ba8982e585db706efa283fa24",  # 92309eb5f7

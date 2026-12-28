@@ -133,7 +133,7 @@ RECOVERY_CONTROLLER_OPERATIONS = frozenset({"task-fulfillment", "task-recovery"}
 _CONTEXT_OPERATIONS = frozenset({
     "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
-    "controller-instructions", "xhost-models", "xhost-reserve", "xhost-run", "xhost-result",
+    "controller-instructions", "xhost-models", "consult", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
     "init", "codex-bootstrap", "codex-install", "codex-uninstall", "codex-maintenance-plan", "codex-model-catalog-refresh", "doctor", "stale", "milestone-check", "memory-status", "uninstall",
     "task-start", "task-abandon", "task-recover-state", "task-update", "task-show",
@@ -148,7 +148,7 @@ _CONTEXT_OPERATIONS = frozenset({
 _ACTIVE_ROOT_CONTEXT_OPERATIONS = frozenset({
     "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
-    "controller-instructions", "xhost-models", "xhost-reserve", "xhost-run", "xhost-result",
+    "controller-instructions", "xhost-models", "consult", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
     "codex-bootstrap", "codex-maintenance-plan", "doctor", "milestone-check", "memory-status", "task-update", "task-status", "task-get", "artifact-get",
     "catalog", "document-get", "task-artifact", "task-close", "task-promote",
@@ -173,7 +173,7 @@ _CATALOG_REFRESH_OPERATION = "codex-model-catalog-refresh"
 _CHILD_CONTEXT_MUTATIONS = frozenset({
     "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS,
-    "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency", "xhost-reserve", "xhost-run", "xhost-result",
+    "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency", "consult", "xhost-reserve", "xhost-run", "xhost-result",
     "task-start", "task-abandon", "task-recover-state", "task-update", "task-artifact", "task-close", "task-promote", "codex-install",
     "rollback", "init", "uninstall", "codex-uninstall", "codex-model-catalog-refresh",
     "task-evidence-register", "task-observe", "task-judge", "task-check", "task-verify", "document-maintain",
@@ -2227,8 +2227,7 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
         and _reentry_allowed(root, payload, session_hash))
     owner_hint = ""
     if managed_entry and anchor and anchor["status"] == "ACTIVE":
-        from . import custom_roles
-        owner_hint = "\n".join(filter(None, (work_prompts.owner_notice(root), custom_roles.notice(root))))
+        owner_hint = "\n".join(filter(None, (work_prompts.owner_notice(root), _role_notice(root, anchor))))
         # A tool workdir inside the target can hide the Host's launch cwd from bootstrap.
         if not compact and _context_operation(payload) == "task-start":
             from . import codex_bootstrap
@@ -2694,6 +2693,17 @@ def _reentry_allowed(root: Path, payload: dict[str, Any], session: str) -> bool:
             and not _session_fenced(root, session) and session not in _read_abandoned_owner_hashes(root))
 
 
+def _role_notice(root: Path, anchor: dict, *, brief: bool = False) -> str:
+    """Only a checked owning Controller receives local routing options."""
+    from . import custom_roles, external_roles
+
+    providers = external_roles.local_providers(root, anchor["contract"])
+    offer = external_roles.consult_notice(providers, brief=brief)
+    if brief:
+        return offer
+    return "\n".join(filter(None, (offer, custom_roles.notice(root, providers=providers))))
+
+
 def _installed_routing(anchor: dict | None) -> str:
     if not anchor or anchor["status"] != "ACTIVE":
         return ""
@@ -2725,7 +2735,8 @@ def _prompt_routing(root: Path, payload: dict, anchor: dict | None, runtime: dic
     runtime["routing_context_sha256"] = digest
     return json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
-        "additionalContext": routing + "\nPolicy changed or previously untracked. Recheck applicable sections before dispatch.",
+        "additionalContext": "\n".join(filter(None, (routing, _role_notice(root, checked, brief=True),
+                                                   "Recheck applicable sections."))),
     }}, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -4065,7 +4076,7 @@ def _reserve_managed_spawn(
                     ' {"cancel_next_dispatch":{"reason":"<actual decision>"}} (optionally with a new "next_dispatch").')
             if role in roles.EXTERNAL_RELAYS:
                 if not selection or not selection.get("external") or nested:
-                    return _permission_deny("XHOST_SELECTION_REQUIRED: register next_dispatch.external before spawning this relay.")
+                    return _permission_deny("XHOST_SELECTION_REQUIRED: use consult --json for a new external brief. Spawn only for an existing relay_command.")
                 if overrides or authority["contract"].get("execution_constraint"):
                     return _permission_deny("XHOST_ROUTE_REFUSED: use external.model without native overrides or frozen constraints.")
                 from . import xhost
@@ -8102,19 +8113,19 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             return _updated_command_output(payload, work_prompts.authorize(root, payload))
         except (ValueError, OSError, RuntimeError):
             return _permission_deny("WORK_PROMPTS_AUTHORIZATION_REQUIRED: use the owning Controller, current task revision and one explicit user-authorized command.")
-    if operation in {"xhost-reserve", "xhost-run"}:
+    if operation in {"consult", "xhost-reserve", "xhost-run"}:
         from . import xhost
         if managed_hook_abi != MANAGED_HOOK_ABI or not xhost.pinned_controller_command(payload):
             return _permission_deny("XHOST_CONTROLLER_REQUIRED")
-        option = "--xhost-ticket" if operation == "xhost-reserve" else "--launch-ticket"
+        option = "--launch-ticket" if operation == "xhost-run" else "--xhost-ticket"
         if _direct_context_option(payload, {option}, digest_only=False) is not None:
             return _permission_deny("XHOST_CONTROLLER_REQUIRED: omit the ticket option, which the Hook supplies")
         try:
-            if operation == "xhost-reserve":
-                ticket = xhost.issue_reservation_ticket(root, payload)
-            else:
+            if operation == "xhost-run":
                 handoff = _direct_context_option(payload, {"--handoff"}, digest_only=False)
                 ticket = xhost.issue_launch_ticket(root, handoff, payload)
+            else:
+                ticket = xhost.issue_reservation_ticket(root, payload, consult=operation == "consult")
         except ValueError as exc:
             return _permission_deny(str(exc))
         return _updated_command_output(payload, option + " " + ticket)

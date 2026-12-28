@@ -176,7 +176,7 @@ def resolve(selection: object, *, root: Path | None = None) -> dict:
         name = result.pop("custom_role")
         definition = custom_roles.lookup(root, name)
         if "provider" in definition:
-            raise ValueError("External custom roles also require external.provider and an authorized external.prompt.")
+            raise ValueError("For this external role use consult --json with custom_role, candidate, requirement_refs, external.provider and an authorized external.prompt.")
         if result.setdefault("work", definition["work"]) != definition["work"]:
             raise ValueError("Omit work or match the custom role's declared work.")
     if "work" in result:
@@ -193,7 +193,7 @@ def resolve(selection: object, *, root: Path | None = None) -> dict:
     if binding is None or not roles.delegation_allowed("controller", role):
         raise ValueError("Specify next_dispatch.work or a delegable role. Use controller-instructions --section routing.")
     if role in roles.EXTERNAL_RELAYS:
-        raise ValueError("Use next_dispatch.external with provider, model and an authorized prompt.")
+        raise ValueError("Use consult --json with work, candidate, requirement_refs and external {provider, model, prompt} for a new external brief.")
     profile = result.setdefault("expected_agent_type", binding.native_profile)
     if not isinstance(profile, str) or roles.native_agent_roles().get(profile) != role:
         raise ValueError(f"Omit next_dispatch.expected_agent_type to use {binding.native_profile} for role={role}.")

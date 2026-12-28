@@ -354,6 +354,15 @@ def _add_cli_commands(sub) -> None:
     from . import xhost
     q = sub.add_parser("xhost-models", help="list external role bindings or discover one provider's models")
     q.add_argument("--provider", choices=xhost.PROVIDERS)
+    q = sub.add_parser("consult", help="ask an authorized external text model directly, without a relay",
+        description="One direct text consultation on this task. Supply work or custom_role, candidate, "
+                    "requirement_refs and external {provider, model, prompt}. Only share permitted text. "
+                    "Use xhost-models for IDs. Omit model for a named external role.")
+    source = q.add_mutually_exclusive_group(required=True)
+    source.add_argument("--json", help="one inline selection object, without a next_dispatch wrapper")
+    source.add_argument("--input", help="UTF-8 JSON selection file or - for stdin")
+    q.add_argument("--base-revision", type=int, help="optionally require this exact task revision")
+    q.add_argument("--xhost-ticket", help=argparse.SUPPRESS)
     q = sub.add_parser("xhost-reserve", help="reserve a read-only external handoff on the current task")
     q.add_argument("--role", required=True, choices=xhost.READONLY_ROLES)
     q.add_argument("--base-revision", type=int, required=True)
@@ -583,8 +592,8 @@ def main(argv: list[str] | None = None) -> int:
         if selected is None and args.session_id:
             selected = lifecycle._associated_task(root, {"session_id": args.session_id})
         core.select_task(root, selected)
-        if args.command in {"xhost-reserve", "xhost-run", "xhost-result"} and selected is None:
-            raise ValueError("XHOST_TASK_SELECTION_REQUIRED")
+        if args.command in {"consult", "xhost-reserve", "xhost-run", "xhost-result"} and selected is None:
+            raise ValueError("XHOST_TASK_SELECTION_REQUIRED: add --task-id <active task> before the command.")
         if args.command in {"task-observe", "task-verify"} and selected is None and args.role is None:
             raise ThalirisError("THALIRIS_EVIDENCE_IDENTITY_UNKNOWN", "native evidence task and producer are unknown",
                                 recovery=lifecycle.EVIDENCE_INVOCATION,
@@ -749,6 +758,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "xhost-models":
             from . import external_roles
             out = external_roles.inventory(args.provider, root=root)
+        elif args.command == "consult":
+            from . import xhost
+            selection = _input_source(args.json, args.input)
+            if isinstance(selection, str):
+                selection = core._read_input(selection)
+            else:
+                core._check_json(selection)
+            out = xhost.consult_from_hook(root, selection=selection, ticket=args.xhost_ticket,
+                                         base_revision=args.base_revision)
         elif args.command == "xhost-reserve":
             from . import xhost
             out = xhost.reserve_from_hook(root, role=args.role, base_revision=args.base_revision,

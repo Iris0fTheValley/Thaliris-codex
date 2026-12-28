@@ -25,8 +25,8 @@ def test_selector_exposes_the_deliverable_and_only_fixed_variants_promise_effort
         "focused-implementer": ("iterate", "layout", "animation", "coupled behavior"),
         "reviewer": ("challenge", "finished candidate", "Read only"),
         "verifier": ("specified", "compatibility checks", "Read only"),
-        "antigravity": ("Controller only", "Antigravity", "next_dispatch.external", "external.model", "never in spawn_agent.model"),
-        "claude-code": ("Controller only", "Claude Code", "next_dispatch.external", "external.model", "never in spawn_agent.model"),
+        "antigravity": ("Controller only", "Antigravity", "Gemini", "independent ideas", "consult --json", "existing relay_command"),
+        "claude-code": ("Controller only", "Claude Code", "technical counterexample", "consult --json", "existing relay_command"),
     }
     descriptions = set()
     for name, (model, effort, role) in roles.agent_profiles(constraint).items():

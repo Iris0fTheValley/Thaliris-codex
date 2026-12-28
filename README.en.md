@@ -205,7 +205,7 @@ Suppose research A fails to launch and the same investigator role needs to scree
 
 Define [custom roles](docs/custom-roles.md) under the user or project `.thaliris/roles/` directory. Select by name with `next_dispatch.custom_role` to inherit an existing work type’s routing and permissions.
 
-[External roles](docs/external-roles.md) support Antigravity and Claude Code. Discover them with `xhost-models`, select the provider and model in a task or custom role, and dispatch with native `spawn_agent`.
+Use [`consult`](docs/external-roles.md) for an independent Gemini idea or a technical counterexample from Claude Code when authorized. One direct CLI call returns the text and model identity without occupying a native agent slot or replacing a pending assignment.
 
 Configure personal preferences by `next_dispatch.work`. Only matching, bound direct children receive them automatically. Keep the file outside the repository and omit secrets because Host transcripts can retain the text. See [personal preferences](docs/work-prompts.md).
 

@@ -85,7 +85,12 @@ def pinned_controller_command(payload):
     return program is not None and Path(program).resolve() == runner
 
 
-def issue_reservation_ticket(root, payload):
+def _reservation_key(ticket, consult):
+    # Keep legacy reservation tickets valid for reservation only, even across adapter versions.
+    return core.foreign_session_hash("consult:" + ticket if consult else ticket)
+
+
+def issue_reservation_ticket(root, payload, *, consult=False):
     task_id = core.selected_task(root)
     session_hash = _controller_hook_session(payload)
     ticket = secrets.token_hex(32)
@@ -96,33 +101,58 @@ def issue_reservation_ticket(root, payload):
         now = time.time_ns()
         tickets = {key: value for key, value in ledger.get("xhost_reservations", {}).items()
                    if type(value.get("expiry")) is int and value["expiry"] >= now}
-        tickets[core.foreign_session_hash(ticket)] = {"session_hash": session_hash, "expiry": now + TICKET_LIFETIME_NS}
+        tickets[_reservation_key(ticket, consult)] = {"session_hash": session_hash, "expiry": now + TICKET_LIFETIME_NS}
         ledger["xhost_reservations"] = tickets
         lifecycle._write_capture(path, ledger)
     return ticket
 
 
-def reserve_from_hook(root, *, role, base_revision, input_file, ticket):
+def _consume_reservation_ticket(root, ticket, *, consult):
     task_id = core.selected_task(root)
     if task_id is None or not isinstance(ticket, str) or re.fullmatch(r"[0-9a-f]{64}", ticket) is None:
         raise ValueError("XHOST_CONTROLLER_TICKET_REQUIRED")
     with task_authority._lock(root):
         path = lifecycle._lifecycle_path(root, task_id)
         ledger = lifecycle._load_lifecycle(path, task_id)
-        item = ledger.get("xhost_reservations", {}).pop(core.foreign_session_hash(ticket), None)
+        item = ledger.get("xhost_reservations", {}).pop(_reservation_key(ticket, consult), None)
         if not isinstance(item, dict) or item["expiry"] < time.time_ns():
             raise ValueError("XHOST_CONTROLLER_TICKET_REQUIRED")
         owner_hash = item["session_hash"]
         _require_controller(root, owner_hash)
         lifecycle._write_capture(path, ledger)
+        return owner_hash
+
+
+def reserve_from_hook(root, *, role, base_revision, input_file, ticket):
+    owner_hash = _consume_reservation_ticket(root, ticket, consult=False)
     return reserve(root, role=role, base_revision=base_revision,
                    selection=core._read_input(input_file), owner_hash=owner_hash)
+
+
+def consult_from_hook(root, *, selection, ticket, base_revision=None):
+    """Consume one Controller authorization for a complete text-only assignment."""
+    from . import external_roles, xhost_runner
+    owner_hash = _consume_reservation_ticket(root, ticket, consult=True)
+    request = external_roles.resolve_request(root, selection)
+    with xhost_runner._run_channel() as (events, stop, endpoint):
+        with task_authority._lock(root):
+            _require_controller(root, owner_hash)
+            state = core._load_state(root, active=True)
+            if base_revision is not None:
+                core.check_revision(state, base_revision)
+            task_id = state["task_id"]
+            ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)
+            handoff_id = external_roles.reserve(root, state, request)["handoff_id"]
+            _register_launch(state, ledger, handoff_id, owner_hash)
+            prompt, options, role = xhost_runner._prebind(root, state, ledger, handoff_id, str(uuid.uuid4()), endpoint)
+        result = xhost_runner._run_text(root, handoff_id, events, stop, options, prompt, xhost_runner.TIMEOUTS[role])
+    return {**result, "task_id": task_id, "external": request["external"]}
 
 
 def reserve(root, *, role, base_revision, selection, owner_hash):
     if isinstance(selection, dict) and "external" in selection:
         from . import external_roles
-        request = external_roles.resolve(root, selection)
+        request = external_roles.resolve_request(root, selection)
         if role != external_roles.producer(request):
             raise ValueError("Use --role " + external_roles.producer(request) + " for this external work type.")
         with task_authority._lock(root):
@@ -207,6 +237,14 @@ def relay_output(root, payload, abi):
         return lifecycle._permission_deny("XHOST_RELAY_REQUIRED: " + str(exc))
 
 
+def _register_launch(state, ledger, handoff_id, session_hash):
+    live = {row["id"] for row in live_handoffs(state)}
+    launches = {key: value for key, value in ledger.get(DIRECT_RUNS, {}).items() if key in live}
+    launches[handoff_id] = {"session_hash": session_hash, "issued_at": time.time_ns()}
+    ledger[DIRECT_RUNS] = launches
+    return launches[handoff_id]
+
+
 def issue_launch_ticket(root, handoff_id, payload, *, relay=False):
     task_id = core.selected_task(root)
     session_hash = None if relay else _controller_hook_session(payload)
@@ -233,14 +271,11 @@ def issue_launch_ticket(root, handoff_id, payload, *, relay=False):
             raise ValueError("XHOST_RESERVATION_REQUIRED: launch requires the exact unlaunched external handoff")
         if relay and roles.EXTERNAL_RELAYS.get(child["role"]) != handoff["executor_host"]:
             raise ValueError("The selected provider and relay differ.")
-        live = {row["id"] for row in live_handoffs(state)}
-        launches = {key: value for key, value in ledger.get(DIRECT_RUNS, {}).items() if key in live}
+        launch = _register_launch(state, ledger, handoff_id, session_hash)
         ticket = secrets.token_hex(32)
-        launches[handoff_id] = {"ticket_hash": core.foreign_session_hash(ticket),
-            "session_hash": session_hash, "issued_at": time.time_ns()}
+        launch["ticket_hash"] = core.foreign_session_hash(ticket)
         if relay:
-            launches[handoff_id]["transport_agent_id_hash"] = child["agent_id_hash"]
-        ledger[DIRECT_RUNS] = launches
+            launch["transport_agent_id_hash"] = child["agent_id_hash"]
         lifecycle._write_capture(path, ledger)
     return ticket
 

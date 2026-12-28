@@ -22,6 +22,7 @@ INLINE_OPTIONS = {
     "task-judge": "--json",
     "task-check": "--json",
     "task-evidence-register": "--json",
+    "consult": "--json",
     "task-update": "--json",
     "task-fulfillment": "--json",
     "identity-note": "--json",
