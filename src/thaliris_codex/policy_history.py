@@ -14,6 +14,7 @@ project file or a marker, or discard old entries when the prompt changes.
 
 HISTORY: dict[str, frozenset[str]] = {
     "controller": frozenset({
+        "c6dc4cd4b43b54c036f92b6aeca9223e21e6a49c91433503956dde15b443c931",  # external model roles
         "d59791aad81bd477d11118f63e6572e52272243168e3dd3089123c8ef48280d4",  # 454099c5c7
         "e571de5c9718a315e5a00a42c9e4120e4f49571ba8982e585db706efa283fa24",  # 92309eb5f7
         "53cf71c6bed9fccb6592a8bb645f06a34786c982c766dd39a64b85e47f192b82",  # 9b50ed6ac8
@@ -79,6 +80,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "90d53746283bde3a16076ed36000f3581cf7d0d8dfa4c0dbc8dfd3d34c86b162",  # inline admission and outcome checks
     }),
     "registry": frozenset({
+        "3915f2383f401063a13e1405213413a19fb865d789e0be4beef3fea2c79c2f5e",  # external model roles
         "b4ed3e53315009c79bb48f3b221e8599c36a47574b90e6ba56e0e7791a2fe982",  # immutable 4a754d2 document, blob f3ed5169eb5ed53e1c3bde4445ce0c275fb64e4a
         "b55b370ac265e4802f19d4034b234d8725437ade2e286eb52d1f0c4142a04e91",  # b1d517f
         "8a1393b2e175860242923d7387a6207b44fb13fc5b2900b10219458264ca3fad",  # 981bf6d06e
@@ -89,6 +91,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "1160818490b2c41b830f26a664d4fc4b8a4748c4eecf5cfc3703698346aba932",  # eb5fafc9c3
     }),
     "packs": frozenset({
+        "ea4c381cfb71ff9433d1892da5f30efdcdd6795986f8acd15434aefa4fed334e",  # external model roles
         "4e4a1af986df48f8c9e0e632506ef13636531dba163fa7ae7032a7d18ab2c36a",  # ec1ad7b committed generated role pack
         "4f6f4a41baedc5bc0b01fa8a37b86d3bdee2384846e260bf8f896cff12b650f4",  # e4b6975 committed generated role pack
         "7009fc69d97ca403404c57d739e354cc3ebf7656fdca690c0fd60b2cfa9f6267",  # 9b5bcf2

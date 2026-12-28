@@ -110,6 +110,12 @@ def recovery(ledger: dict, *, compact: bool = False) -> dict:
 
 def valid_work(record: dict, *, unresolved: bool) -> bool:
     """Legacy records have no work. A work selection belongs to the Controller."""
+    if "external" in record or record.get("role") in roles.EXTERNAL_RELAYS:
+        route = record.get("external")
+        return (isinstance(route, dict) and "work" not in record and record.get("depth", 1) == 1
+                and isinstance(route.get("handoff_id"), str) and re.fullmatch("handoff-[a-f0-9]{32}", route["handoff_id"]) is not None
+                and route.get("provider") in roles.EXTERNAL_RELAYS.values()
+                and roles.EXTERNAL_RELAYS.get(record.get("role")) == route["provider"])
     if "custom_role" in record or "custom_role_id" in record:
         if not ("work" in record and isinstance(record.get("custom_role"), str) and record["custom_role"]
                 and isinstance(record.get("custom_role_id"), str) and re.fullmatch("[a-f0-9]{64}", record["custom_role_id"])):
@@ -157,6 +163,11 @@ def resolve(selection: object, *, root: Path | None = None) -> dict:
     """Normalize new input without consulting handoff text or persisted aliases."""
     if not isinstance(selection, dict):
         raise ValueError("next_dispatch requires an object with work (or role), candidate and requirement_refs")
+    if "external" in selection:
+        from . import external_roles
+        if root is None:
+            raise ValueError("External dispatch requires a project root.")
+        return external_roles.resolve(root, selection)
     result = dict(selection)
     if "custom_role" in result:
         from . import custom_roles
@@ -164,6 +175,8 @@ def resolve(selection: object, *, root: Path | None = None) -> dict:
             raise ValueError("A project root is required for custom_role.")
         name = result.pop("custom_role")
         definition = custom_roles.lookup(root, name)
+        if "provider" in definition:
+            raise ValueError("External custom roles also require external.provider and an authorized external.prompt.")
         if result.setdefault("work", definition["work"]) != definition["work"]:
             raise ValueError("Omit work or match the custom role's declared work.")
     if "work" in result:
@@ -179,6 +192,8 @@ def resolve(selection: object, *, root: Path | None = None) -> dict:
     binding = roles.get_codex_binding(role) if isinstance(role, str) else None
     if binding is None or not roles.delegation_allowed("controller", role):
         raise ValueError("Specify next_dispatch.work or a delegable role. Use controller-instructions --section routing.")
+    if role in roles.EXTERNAL_RELAYS:
+        raise ValueError("Use next_dispatch.external with provider, model and an authorized prompt.")
     profile = result.setdefault("expected_agent_type", binding.native_profile)
     if not isinstance(profile, str) or roles.native_agent_roles().get(profile) != role:
         raise ValueError(f"Omit next_dispatch.expected_agent_type to use {binding.native_profile} for role={role}.")
@@ -224,6 +239,13 @@ def hint(root: Path, selection: dict, constraint: str | None) -> dict:
     """Describe the intended route before any write. This is no Host observation."""
     role, profile = selection["role"], selection["expected_agent_type"]
     work = selection.get("work")
+    if "external" in selection:
+        if constraint:
+            raise ValueError("THALIRIS_EXECUTION_CONSTRAINT: external models are unavailable under a frozen constraint.")
+        route = selection["external"]
+        return {"provider": route["provider"], "model": route["model"], "source": "external-cli",
+                "transport_model": defaults(role, None)[0],
+                "boundary": "Text-only. Omit model and effort on spawn_agent. Give the child only relay_command."}
     model, effort, _ = roles.agent_profiles(constraint)[profile + ".toml"]
     source = "fixed-profile"
     if constraint == "luna-only":

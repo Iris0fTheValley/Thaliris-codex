@@ -54,13 +54,16 @@ def _read(path: Path) -> dict[str, str]:
     except (ValueError, RecursionError):
         # Parser messages can quote private instructions.
         raise ValueError("expected valid UTF-8 TOML") from None
-    if entry.keys() != _FIELDS:
-        raise ValueError("specify exactly work, description and instructions")
+    if entry.keys() not in (_FIELDS, _FIELDS | {"provider", "model"}):
+        raise ValueError("specify exactly work, description and instructions, optionally both provider and model")
     for key, value in entry.items():
         if not isinstance(value, str) or not value.strip() or "\x00" in value:
             raise ValueError(f"{key} must be nonblank text without NUL")
     if entry["work"] not in dispatch.WORK_ROLES:
         raise ValueError("work must be one of " + ", ".join(dispatch.WORK_ROLES))
+    if "provider" in entry:
+        from . import external_roles
+        external_roles.validate(entry["work"], entry["provider"], entry["model"])
     return entry
 
 
@@ -115,6 +118,7 @@ def notice(root: Path) -> str:
         summary = " ".join(entry["description"].split())
         if len(summary) > 160:
             summary = summary[:159] + "…"
-        lines.append(f"{name} ({entry['work']}, {entry['source']}) {summary!r}")
+        vendor = f", external={entry['provider']}/{entry['model']}" if "provider" in entry else ""
+        lines.append(f"{name} ({entry['work']}, {entry['source']}{vendor}) {summary!r}")
     lines.extend(f"Invalid custom role — {error}" for error in errors.values())
     return "\n".join(lines)

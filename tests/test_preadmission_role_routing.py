@@ -58,6 +58,10 @@ def test_registered_roles_receive_defaults_without_managed_reservation(project, 
     request = spawn(root, role)
     original = dict(request["tool_input"])
     output = route(root, request)
+    if role in roles.EXTERNAL_RELAYS:
+        assert output["permissionDecision"] == "deny" and "XHOST_SELECTION_REQUIRED" in str(output)
+        assert_no_reservation(root)
+        return
     assert output["permissionDecision"] == "allow"
     assert output["updatedInput"]["model"] == roles.ROLE_MODEL_ROUTING_DEFAULTS[role][0]
     assert output["updatedInput"]["reasoning_effort"] == roles.ROLE_MODEL_ROUTING_DEFAULTS[role][1]

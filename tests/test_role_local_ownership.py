@@ -29,7 +29,7 @@ def test_child_profiles_keep_local_decisions_without_controller_routing_or_proto
     for policy in (None, "luna-only"):
         for name, (model, effort, role) in roles.agent_profiles(policy).items():
             text = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())["developer_instructions"]
-            assert "task-observe" in text
+            assert ("task-observe" in text) == (role not in roles.EXTERNAL_RELAYS)
             assert "23 characters" not in text
             if roles.get_codex_binding(role).allowed_delegation_targets:
                 assert 'fork_turns="none"' in text and "fork_context=false" in text

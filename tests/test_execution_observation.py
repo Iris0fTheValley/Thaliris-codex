@@ -32,7 +32,7 @@ def test_owned_wait_helper_is_discoverable_without_injecting_its_full_procedure(
     for role in roles.role_choices():
         if role != "controller":
             instructions = roles.get_role(role).instructions
-            assert instructions.count("execution-wait --tool-source") == 1
+            assert instructions.count("execution-wait --tool-source") == (0 if role in roles.EXTERNAL_RELAYS else 1)
             assert text not in instructions
     assert text not in controller_instructions.resident("runner")
     assert controller_instructions.render().count(text) == 1

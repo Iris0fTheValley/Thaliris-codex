@@ -70,6 +70,11 @@ def test_classification_mirrors_the_sibling_adapter() -> None:
 def test_bound_role_cannot_call_spawn_mcp_tools(tmp_path: Path, role: str, profile: str, writes: bool) -> None:
     root = repo(tmp_path)
     _owned_task_start(root, "mcp guard", None, None)
+    if role in roles.EXTERNAL_RELAYS:
+        for tool in (*READ_TOOLS, SPAWN_TOOL):
+            decision, reason = _child_call(root, "child-1", profile, tool)
+            assert decision == "deny" and "XHOST_RELAY_ONLY" in reason
+        return
     spawn_start(root, "child-1", profile)
     decision, reason = _child_call(root, "child-1", profile, SPAWN_TOOL)
     assert decision == "deny", role

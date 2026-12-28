@@ -517,6 +517,10 @@ def test_managed_spawn_supplies_default_pair_in_updated_input(active, role):
     original = dict(request["tool_input"])
     result = json.loads(lifecycle.handle_hook(active, "PreToolUse", request))
     output = result["hookSpecificOutput"]
+    if role in roles.EXTERNAL_RELAYS:
+        assert output["permissionDecision"] == "deny" and "XHOST_SELECTION_REQUIRED" in str(output)
+        assert not state(active).get("pending_authorized_spawn")
+        return
     assert output["permissionDecision"] == "allow"
     assert output["updatedInput"]["model"] == roles.ROLE_MODEL_ROUTING_DEFAULTS[role][0]
     assert output["updatedInput"]["reasoning_effort"] == roles.ROLE_MODEL_ROUTING_DEFAULTS[role][1]

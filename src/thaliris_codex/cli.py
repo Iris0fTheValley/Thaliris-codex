@@ -352,7 +352,9 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("--expected-lifecycle-sha256", required=True)
     q.add_argument("--reason", required=True)
     from . import xhost
-    q = sub.add_parser("xhost-reserve", help="reserve one selected read-only Claude handoff on the current task")
+    q = sub.add_parser("xhost-models", help="list external role bindings or discover one provider's models")
+    q.add_argument("--provider", choices=xhost.PROVIDERS)
+    q = sub.add_parser("xhost-reserve", help="reserve a read-only external handoff on the current task")
     q.add_argument("--role", required=True, choices=xhost.READONLY_ROLES)
     q.add_argument("--base-revision", type=int, required=True)
     q.add_argument("--input", required=True, help="UTF-8 JSON file containing the selected handoff")
@@ -744,6 +746,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "task-recover-authority": out = task_authority.recover(root, args.expected_authority_sha256, args.reason)
         elif args.command == "task-recover-state": out = codex_adapter.task_recover_state(root, args.expected_sha256, args.abandon_active, args.hook_attestation, args.controller_bridge_sha256)
         elif args.command == "task-dispose-dependency": out = lifecycle.task_dispose_dependency(root, args.handoff_id, args.base_revision, args.expected_lifecycle_sha256, args.reason, args.conflict_id)
+        elif args.command == "xhost-models":
+            from . import external_roles
+            out = external_roles.inventory(args.provider, root=root)
         elif args.command == "xhost-reserve":
             from . import xhost
             out = xhost.reserve_from_hook(root, role=args.role, base_revision=args.base_revision,

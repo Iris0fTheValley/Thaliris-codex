@@ -25,6 +25,8 @@ def test_selector_exposes_the_deliverable_and_only_fixed_variants_promise_effort
         "focused-implementer": ("iterate", "layout", "animation", "coupled behavior"),
         "reviewer": ("challenge", "finished candidate", "Read only"),
         "verifier": ("specified", "compatibility checks", "Read only"),
+        "antigravity": ("Controller only", "Antigravity", "next_dispatch.external", "external.model", "never in spawn_agent.model"),
+        "claude-code": ("Controller only", "Claude Code", "next_dispatch.external", "external.model", "never in spawn_agent.model"),
     }
     descriptions = set()
     for name, (model, effort, role) in roles.agent_profiles(constraint).items():
@@ -48,6 +50,22 @@ def test_selector_exposes_the_deliverable_and_only_fixed_variants_promise_effort
         else:
             assert roles.is_astra_model(model)
             assert parsed["description"] == f"Controller only. Fixed Astra {effort}. {purpose}"
+
+
+@pytest.mark.parametrize("role,provider", [("antigravity", "antigravity"), ("claude-code", "claude")])
+def test_external_relays_only_forward_the_bound_command(role, provider):
+    assert roles.EXTERNAL_RELAYS[role] == provider
+    assert {r for r in roles.role_choices() if roles.delegation_allowed(r, role)} == {"controller"}
+    assert not roles.get_codex_binding(role).allowed_delegation_targets
+    assert not roles.control_state_modification_allowed(role)
+    assert not roles.repo_write_allowed(role)
+    prompt = roles.get_role(role).instructions
+    for term in ("Codex transport", "Never infer a provider or model from free text", "literal pinned runner",
+                 "xhost-run --handoff <id>", "once", "assigned --root", "external handoff ID", "modify or retry",
+                 "No other tools", "No file access", "Do not delegate", "verbatim in FINAL", "missing or mismatched",
+                 "On failure", "Never infer or fabricate"):
+        assert term in prompt
+    assert "task-verify" not in prompt and "thaliris-claims" not in prompt
 
 
 def test_research_does_not_expand_an_execution_handoff_into_creative_production():
@@ -115,7 +133,7 @@ def test_exact_predecessor_migrates_without_claiming_edits_or_other_filenames(
     agents = home / "agents"
     agents.mkdir(parents=True)
     previous = predecessor[constraint]
-    assert previous.keys() == roles.agent_profiles(constraint).keys()
+    assert previous.keys() | {"thaliris-antigravity.toml", "thaliris-claude-code.toml"} == roles.agent_profiles(constraint).keys()
     for name, raw in previous.items():
         assert adapter._agent_profile_state(raw, name, constraint) == "legacy"
         assert adapter._agent_profile_state(raw + b"\n# user edit", name, constraint) == "user"
@@ -153,5 +171,39 @@ def test_incomplete_predecessor_luna_mapping_remains_a_conflict(tmp_path, monkey
     mixed["thaliris-reviewer.toml"] = predecessor[None]["thaliris-reviewer.toml"]
     for name, raw in mixed.items():
         (agents / name).write_bytes(raw)
+    with pytest.raises(ValueError, match="EXECUTION_PROFILE_CONSTRAINT_MISMATCH"):
+        adapter._installed_execution_constraint()
+
+
+def test_pre_relay_inventory_is_recognized_only_for_constraint_detection(tmp_path, monkeypatch, predecessor):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    for name, raw in predecessor["luna-only"].items():
+        (agents / name).write_bytes(raw)
+    assert adapter._installed_execution_constraint() == "luna-only"
+    with pytest.raises(ValueError, match="EXECUTION_PROFILE_CONSTRAINT_MISMATCH"):
+        adapter.execution_profile_semantics(tmp_path / "project", "luna-only")
+    name = "thaliris-claude-code.toml"
+    (agents / name).write_bytes(adapter._render_profile(name, roles.agent_profiles("luna-only")[name]))
+    with pytest.raises(ValueError, match="EXECUTION_PROFILE_CONSTRAINT_MISMATCH"):
+        adapter._installed_execution_constraint()
+
+
+def test_receipt_distinguishes_pre_relay_installation_from_missing_files(tmp_path, monkeypatch, pinned_test_thaliris):
+    home = tmp_path / "test-host"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    with monkeypatch.context() as prior:
+        prior.setattr(roles, "ROLE_REGISTRY", {
+            role: entry for role, entry in roles.ROLE_REGISTRY.items() if role not in roles.EXTERNAL_RELAYS
+        })
+        assert authorized_host_install(tmp_path, pinned_test_thaliris, execution_constraint="luna-only")["ok"]
+    original = adapter._agent_profile
+    monkeypatch.setattr(adapter, "_agent_profile", lambda *args: original(*args) + b"# new release\n")
+    assert adapter._installed_execution_constraint() == "luna-only"
+    monkeypatch.setattr(adapter, "_agent_profile", original)
+    assert authorized_host_install(tmp_path, pinned_test_thaliris, execution_constraint="luna-only")["ok"]
+    for role in roles.EXTERNAL_RELAYS:
+        (home / "agents" / roles.get_codex_binding(role).profile_filename).unlink()
     with pytest.raises(ValueError, match="EXECUTION_PROFILE_CONSTRAINT_MISMATCH"):
         adapter._installed_execution_constraint()

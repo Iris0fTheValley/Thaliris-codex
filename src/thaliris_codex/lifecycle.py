@@ -133,7 +133,7 @@ RECOVERY_CONTROLLER_OPERATIONS = frozenset({"task-fulfillment", "task-recovery"}
 _CONTEXT_OPERATIONS = frozenset({
     "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
-    "controller-instructions", "xhost-reserve", "xhost-run", "xhost-result",
+    "controller-instructions", "xhost-models", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
     "init", "codex-bootstrap", "codex-install", "codex-uninstall", "codex-maintenance-plan", "codex-model-catalog-refresh", "doctor", "stale", "milestone-check", "memory-status", "uninstall",
     "task-start", "task-abandon", "task-recover-state", "task-update", "task-show",
@@ -148,7 +148,7 @@ _CONTEXT_OPERATIONS = frozenset({
 _ACTIVE_ROOT_CONTEXT_OPERATIONS = frozenset({
     "work-prompts-update",
     *RECOVERY_CONTROLLER_OPERATIONS, "task-fulfillment-list",
-    "controller-instructions", "xhost-reserve", "xhost-run", "xhost-result",
+    "controller-instructions", "xhost-models", "xhost-reserve", "xhost-run", "xhost-result",
     "task-recover-authority", "task-mode", "task-associate", "task-dispose-dependency",
     "codex-bootstrap", "codex-maintenance-plan", "doctor", "milestone-check", "memory-status", "task-update", "task-status", "task-get", "artifact-get",
     "catalog", "document-get", "task-artifact", "task-close", "task-promote",
@@ -1790,6 +1790,12 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
         binding = roles.get_codex_binding(role)
         if _context_operation(payload) in _CHILD_LEDGER_APPENDS and not _obvious_write_attempt(payload, broad=True):
             mutating = False
+        if role in roles.EXTERNAL_RELAYS:
+            # Only this exact, previously authorized transport operation can pass.
+            # Binding, fences and the command line are checked under the selected task.
+            if _context_operation(payload) != "xhost-run":
+                return _permission_deny("XHOST_RELAY_ONLY: run only the assigned relay_command.")
+            mutating = False
         if mutating and (payload.get("readonly") is True or binding is not None and not binding.repo_write_allowed):
             return _permission_deny("THALIRIS_READONLY_ACTOR: this known role remains readonly even when task association or authority is unavailable")
     try:
@@ -1869,6 +1875,11 @@ def _handle_hook_routed(root: Path, event: str, payload: object, managed_hook_ab
                         _best_effort_record(_record_bound_role_session_denial, root, payload,
                             {"field_status": statuses, "identity_hashes": hashes})
                         return _permission_deny("THALIRIS_BOUND_ROLE_SESSION_REQUIRED: supplied fields contradict this exact known handoff identity")
+                    if expected["role"] in roles.EXTERNAL_RELAYS:
+                        from . import xhost
+                        return xhost.relay_output(root, payload, managed_hook_abi)
+        if event == "PreToolUse" and role in roles.EXTERNAL_RELAYS:
+            return _permission_deny("XHOST_RELAY_ONLY: no exact live transport binding.")
         output = _handle_hook_selected(root, event, payload, managed_hook_abi)
         if event == "PreToolUse" and normalized in {"list_agents", "wait_agent", "interrupt_agent", "close_agent"}:
             # Interpret the actual decision, rather than the presence of prose
@@ -3076,10 +3087,10 @@ _RESERVATION_FIELDS = frozenset({
     "task_revision", "producer", "payload_hash", "created_at_ns", "parent_agent_id_hash", "parent_role",
     "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash"})
 _RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly",
-    "role_resolution", "work", "custom_role", "custom_role_id", "expected_route", "preselected", "fulfillment", "package_id"})
+    "role_resolution", "work", "custom_role", "custom_role_id", "external", "expected_route", "preselected", "fulfillment", "package_id"})
 _BOUND_DISPATCH_FIELDS = (
     "parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id",
-    "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work", "package_id", "custom_role", "custom_role_id")
+    "spawn_tool_use_id_hash", "spawn_turn_id_hash", "workstream_id", "parallel_readonly", "work", "package_id", "custom_role", "custom_role_id", "external")
 _RESERVATION_IDENTITY_FIELDS = frozenset({"native_agent_id_hash", "native_identity_source"})
 # A persisted role or native profile that is unknown to this code even after
 # the rename tables. The record stays visible and disposable; it can never
@@ -3199,7 +3210,7 @@ def _load_lifecycle(path: Path, task_id: str, *, verify_authority: bool = True) 
         if (
                 not dispatch.valid_package_id(selection.get("package_id"))
                 or not dispatch.valid_work(selection, unresolved=selection.get("role_resolution") == _ROLE_UNRESOLVED)
-                or set(selection) - {"work", "custom_role", "custom_role_id", "role", "expected_agent_type", "candidate", "requirement_refs",
+                or set(selection) - {"work", "custom_role", "custom_role_id", "external", "role", "expected_agent_type", "candidate", "requirement_refs",
                                       "durable_paths", "owner_session_id_hash", "role_resolution", "fulfillment", "retry_workstream", "package_id"}
                 or (selection.get("retry_workstream") is not None and not _bounded_name(selection["retry_workstream"]))
                 or not {"role", "expected_agent_type", "candidate", "requirement_refs", "owner_session_id_hash"} <= set(selection)
@@ -3803,7 +3814,7 @@ def _release_dispatch_selection(root: Path, ledger: dict, pending: dict) -> dict
     name = dispatch.retry_name(pending["handoff_id"])
     selection = {
         "package_id": pending.get("package_id") or pending["handoff_id"][-24:],
-        **{key: pending[key] for key in ("role", "expected_agent_type", "work", "custom_role", "custom_role_id", "fulfillment") if key in pending},
+        **{key: pending[key] for key in ("role", "expected_agent_type", "work", "custom_role", "custom_role_id", "external", "fulfillment") if key in pending},
         **{key: handoff[key] for key in ("candidate", "requirement_refs", "durable_paths") if key in handoff},
         "owner_session_id_hash": owner, "retry_workstream": pending.get("workstream_id")}
     ledger.setdefault("dispatch_retries", {})[name] = selection
@@ -3816,7 +3827,7 @@ def _reconcile_consumed_reservations(state: dict[str, Any]) -> bool:
     remaining = []
     metadata = ("role", "session_id_hash", "task_revision", "producer", "payload_hash",
                 "depth", "root_handoff_id", "parent_agent_id_hash", "parent_role",
-                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work", "package_id", "custom_role", "custom_role_id")
+                "parent_turn_id_hash", "spawn_tool_use_id_hash", "spawn_turn_id_hash", "work", "package_id", "custom_role", "custom_role_id", "external")
     for reservation in pending:
         matches = [child for child in state["children"] if isinstance(child, dict)
                    and child.get("handoff_id") == reservation["handoff_id"]]
@@ -4052,6 +4063,15 @@ def _reserve_managed_spawn(
                     f" (selected: {selection['expected_agent_type']}). It stays unconsumed. Spawn that profile, or the owning"
                     " Controller cancels or replaces it with task-evidence-register input"
                     ' {"cancel_next_dispatch":{"reason":"<actual decision>"}} (optionally with a new "next_dispatch").')
+            if role in roles.EXTERNAL_RELAYS:
+                if not selection or not selection.get("external") or nested:
+                    return _permission_deny("XHOST_SELECTION_REQUIRED: register next_dispatch.external before spawning this relay.")
+                if overrides or authority["contract"].get("execution_constraint"):
+                    return _permission_deny("XHOST_ROUTE_REFUSED: use external.model without native overrides or frozen constraints.")
+                from . import xhost
+                foreign = xhost.handoff_in(core._load_state(root, active=True), selection["external"]["handoff_id"])
+                if not foreign or foreign["run_state"] != "reserved" or foreign["executor_host"] != roles.EXTERNAL_RELAYS[role]:
+                    return _permission_deny("XHOST_RESERVATION_REQUIRED: cancel this selection and register a new brief.")
             work = selection.get("work") if selection else None
             # Ordinary tasks retain one Scanner slot per exact parent.  A
             # Controller-selected parallel contract permits distinct
@@ -4193,6 +4213,8 @@ def _reserve_managed_spawn(
                     del state["next_evidence_dispatch"]
                 new_pending["package_id"] = selection["package_id"]
                 new_pending["preselected"] = True
+                if "external" in selection:
+                    new_pending["external"] = selection["external"]
                 if named is not None:
                     new_pending["fulfillment"] = {"request_id": named[0], "case_id": named[1]}
             if work is not None:
@@ -4415,7 +4437,7 @@ def dependency_recovery(root: Path, state: dict[str, Any], ledger: dict) -> dict
         identifier = row.get("handoff_id")
         registered = handoffs.get(identifier, {})
         item = {"binding": binding, "handoff_id": identifier, "role": row.get("role"),
-                **{key: row[key] for key in ("package_id", "work", "custom_role", "workstream_id") if row.get(key)},
+                **{key: row[key] for key in ("package_id", "work", "custom_role", "external", "workstream_id") if row.get(key)},
                 "parent_handoff_id": row.get("root_handoff_id") if row.get("depth") == 2 else None,
                 "task_name_hash": row.get("task_name_hash"),
                 "agent_id_hash": row.get("agent_id_hash") or row.get("native_agent_id_hash"),
@@ -4464,7 +4486,7 @@ def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: i
             raise ValueError("TASK_LIFECYCLE_CHANGED")
         ledger = _load_lifecycle(path, task_id)
         foreign = xhost.handoff_in(state, handoff_id) if handoff_id is not None else None
-        if foreign is not None and foreign.get("executor_host") == "claude":
+        if foreign is not None and foreign.get("executor_host") in xhost.PROVIDERS:
             cancel_reason = " ".join(reason.split())[:core.FOREIGN_CANCEL_REASON_MAX]
             if not xhost.cancel(state, handoff_id, cancel_reason):
                 raise ValueError("TASK_DEPENDENCY_HANDOFF_NOT_LIVE")
@@ -4566,11 +4588,21 @@ def task_dispose_dependency(root: Path, handoff_id: str | None, base_revision: i
         _write_capture(prior_fence, {**value, "version": 1, "children": fence, "agent_id_hashes": sorted(agents)})
         _write_capture(path, ledger)
         revision = state["revision"]
+        # Keep unbound reservations for native retry. A disposed bound
+        # transport, however, has relinquished its external assignment.
+        cancelled = []
+        for child in selected:
+            if child.get("external"):
+                foreign_id = child["external"]["handoff_id"]
+                if xhost.cancel(state, foreign_id, "Native transport disposed"):
+                    cancelled.append(foreign_id)
         _record_disposed_usage(state, [child.get("handoff_id") for child in selected]
                                + [pending.get("handoff_id") for pending in pending_selected])
         state["revision"] = revision + 1
         core._write_state(root, state)
         task_authority.checkpoint(root)
+        for foreign_id in cancelled:
+            xhost.signal_cancel(ledger.get(xhost.DIRECT_RUNS, {}).get(foreign_id))
     unfenced = [entry["agent_fence_reason"] for entry in fencing if not entry["agent_fenced"]]
     return {"ok": True, "task_id": task_id, "revision": state["revision"], "handoff_id": handoff_id,
         **({"retry_available": retry} if retry else {}),
@@ -4888,6 +4920,20 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
             continue
         exact = child.get("management_disposition") != _DISPOSED and not child.get("native_status_conflict")
         inbox_ref = None
+        if child.get("external"):
+            # External claims are imported exactly once by Core from the provider
+            # result, never from a transport's free-form summary.
+            message = None
+            record_missing = False
+            if exact and _native_execution_terminal(child):
+                from . import xhost
+                foreign_id = child["external"]["handoff_id"]
+                foreign = xhost.handoff_in(task_state, foreign_id)
+                # A shell session already running may outlive normal relay
+                # completion. Only an interruption or a never-launched run
+                # loses its owner at this point.
+                if foreign and (foreign["run_state"] == "reserved" or child["native_terminal_status"] != "completed"):
+                    xhost.cancel(task_state, foreign_id, "Native transport ended before delivery")
         if exact and isinstance(message, str):
             try:
                 inbox_ref = recovery.inbox_append(root, task_id, "claims", handoff_id,
@@ -4959,6 +5005,12 @@ def _write_child_result(root: Path, task_state: dict[str, Any] | None, path: Pat
     if task_state is not None:
         try:
             _write_evidence_reservation(root, task_state, path, state)
+            for child in children:
+                if child.get("external"):
+                    from . import xhost
+                    foreign_id = child["external"]["handoff_id"]
+                    if (xhost.handoff_in(task_state, foreign_id) or {}).get("run_state") == "cancelled":
+                        xhost.signal_cancel(state.get(xhost.DIRECT_RUNS, {}).get(foreign_id))
             for receipt in projected:
                 _best_effort_record(recovery.inbox_projected, root, task_state["task_id"], receipt)
             return
@@ -5450,6 +5502,10 @@ def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: 
                 specialization = dispatch.specialization(root, child)
             except ValueError:
                 specialization = "Custom role unavailable or changed. Pause and report this to the Controller."
+            if child.get("external"):
+                from . import xhost
+                specialization = "Only relay this command once:\n" + xhost.relay_command(
+                    root, task_id, child["external"]["handoff_id"])
             if child.pop("work_prompt_pending", False):
                 _write_capture(path, state)
             if evidence or preference or specialization:
@@ -8368,6 +8424,8 @@ def _ordinary_native_role_routing(
 
 def _pre_admission_role_route(root: Path, payload: dict[str, Any]) -> str:
     """Apply native role defaults where no managed reservation is created."""
+    if _managed_spawn_role(payload) in roles.EXTERNAL_RELAYS:
+        return _permission_deny("XHOST_SELECTION_REQUIRED: use a managed task and next_dispatch.external.")
     decision, routed_input = _ordinary_native_role_routing(root, payload)
     if decision:
         return decision

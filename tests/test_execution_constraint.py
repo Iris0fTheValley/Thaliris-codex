@@ -84,6 +84,9 @@ def test_all_semantic_roles_share_constrained_execution_only():
 @pytest.mark.parametrize("role", [binding.role_id for binding in roles.iter_codex_bindings()])
 def test_same_semantic_role_identity_is_admitted(constrained, role):
     root, _ = constrained
+    if role in roles.EXTERNAL_RELAYS:
+        assert "XHOST_SELECTION_REQUIRED" in lifecycle._reserve_managed_spawn(root, spawn(role))
+        return
     assert lifecycle._reserve_managed_spawn(root, spawn(role)) == ""
     state = core._load_state(root)
     ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, state["task_id"]), state["task_id"])

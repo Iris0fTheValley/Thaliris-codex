@@ -13,6 +13,8 @@ Generated from `thaliris_codex.roles.ROLE_REGISTRY`. Role prompts are canonical 
 | `focused-implementer` | `(host/user)` | `(host/task)` | `thaliris-focused-implementer` | YES | investigator | NO | `thaliris-focused-implementer.toml` |
 | `verifier` | `(host/user)` | `(host/task)` | `thaliris-verifier` | NO | NO | NO | `thaliris-verifier.toml` |
 | `reviewer` | `(host/user)` | `(host/task)` | `thaliris-reviewer` | NO | investigator | NO | `thaliris-reviewer.toml` |
+| `antigravity` | `(host/user)` | `(host/task)` | `thaliris-antigravity` | NO | NO | NO | `thaliris-antigravity.toml` |
+| `claude-code` | `(host/user)` | `(host/task)` | `thaliris-claude-code` | NO | NO | NO | `thaliris-claude-code.toml` |
 
 Controller-only exceptional native profiles (same stable role IDs; defaults above remain unchanged):
 

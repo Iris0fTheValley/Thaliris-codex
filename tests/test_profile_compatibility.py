@@ -32,7 +32,8 @@ def test_every_ordinary_target_fixed_conflict_prevents_reservation(active, role,
     target = roles.get_codex_binding(role).native_profile
     path = profile(home / "agents", target, model="gpt-6.1-sol", effort="low", filename=target + ".toml")
     before = path.read_bytes()
-    deny_without_reservation(active, spawn(role=role, use_route_defaults=explicit), "ROLE_PROFILE_BINDING_CONFLICT")
+    reason = "XHOST_SELECTION_REQUIRED" if role in roles.EXTERNAL_RELAYS else "ROLE_PROFILE_BINDING_CONFLICT"
+    deny_without_reservation(active, spawn(role=role, use_route_defaults=explicit), reason)
     assert path.read_bytes() == before
 
 

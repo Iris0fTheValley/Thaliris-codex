@@ -13,7 +13,9 @@ import uuid
 
 from thaliris import authority, core
 
-from . import foreign_session, lifecycle, task_authority
+from . import foreign_session, lifecycle, roles, task_authority
+
+PROVIDERS = tuple(roles.EXTERNAL_RELAYS.values())
 
 READONLY_ROLES = ("investigator", "reviewer", "reasoning-specialist")
 CLAUDE_DEFAULT_MODEL = {"investigator": "haiku", "reviewer": "sonnet", "reasoning-specialist": "sonnet"}
@@ -37,7 +39,7 @@ def handoff_in(state, handoff_id):
 
 def live_handoffs(state):
     return [item for item in state.get("evidence_continuity", {}).get("handoffs", [])
-            if item.get("executor_host") == "claude" and item.get("run_state") in core.FOREIGN_LIVE_RUN_STATES]
+            if item.get("executor_host") in PROVIDERS and item.get("run_state") in core.FOREIGN_LIVE_RUN_STATES]
 
 
 def _require_controller(root, owner_hash):
@@ -48,7 +50,7 @@ def _require_controller(root, owner_hash):
         raise ValueError("XHOST_CONTROLLER_REQUIRED: an intact ACTIVE task and its owning Codex session are required")
     contract = anchor["contract"]
     if contract["execution_mode"] == "single-agent" or contract.get("execution_constraint") is not None:
-        raise ValueError("XHOST_ROUTE_REFUSED: this task's frozen execution policy does not authorize a Claude child")
+        raise ValueError("XHOST_ROUTE_REFUSED: this task's frozen execution policy does not authorize an external child")
 
 
 def _controller_session_matches(root, task_id, session_hash):
@@ -118,6 +120,19 @@ def reserve_from_hook(root, *, role, base_revision, input_file, ticket):
 
 
 def reserve(root, *, role, base_revision, selection, owner_hash):
+    if isinstance(selection, dict) and "external" in selection:
+        from . import external_roles
+        request = external_roles.resolve(root, selection)
+        if role != external_roles.producer(request):
+            raise ValueError("Use --role " + external_roles.producer(request) + " for this external work type.")
+        with task_authority._lock(root):
+            _require_controller(root, owner_hash)
+            state = core._load_state(root, active=True)
+            core.check_revision(state, base_revision)
+            result = external_roles.reserve(root, state, request)
+            lifecycle._write_evidence_reservation(root, state, lifecycle._lifecycle_path(root, state["task_id"]), None)
+        return {"ok": True, "task_id": state["task_id"], "revision": state["revision"], "foreign": result,
+                "external": request["external"], "launch_args": ["xhost-run", "--handoff", result["handoff_id"]]}
     required = {"candidate", "requirement_refs", "prompt"}
     if (role not in READONLY_ROLES or not isinstance(selection, dict) or not required <= set(selection)
             or set(selection) - required - {"claude_model", "claude_effort"}):
@@ -155,30 +170,76 @@ def result(root, handoff_id):
         task_authority.check(root, enforce_execution_constraint=False)
         state = core._load_state(root)
         text = core.foreign_body(root, state, handoff_id, "result")
-        handoff = handoff_in(state, handoff_id)
+        handoff = core._foreign_handoff(state, handoff_id)  # Includes archived runs without reviving them.
         return {"ok": True, "task_id": state["task_id"], "handoff_id": handoff_id, "kind": "result",
                 "sha256": handoff["result_sha256"], "run_state": handoff["run_state"], "role": handoff["producer"],
-                "candidate": handoff["candidate"], "executor_host": handoff["executor_host"], "text": text}
+                "candidate": handoff["candidate"], "executor_host": handoff["executor_host"],
+                "result_source": handoff["result_source"], "usage": handoff.get("usage"), "text": text}
 
 
-def issue_launch_ticket(root, handoff_id, payload):
+def relay_command(root, task_id, handoff_id):
+    runner = lifecycle._trusted_installed_runner(lifecycle._trusted_thaliris_executable())
+    # The CLI renders a hint. Only the Host Hook holds the execution pin and
+    # verifies the exact command in pinned_controller_command before ticketing.
+    from .controller_instructions import runner_command
+    runner = runner or lifecycle._host_home_path() / lifecycle.HOST_RUN_SCRIPT_NAME
+    if os.name == "nt":
+        quoted_root = "'" + str(root).replace("'", "''") + "'"
+    else:
+        from shlex import quote
+        quoted_root = quote(str(root))
+    return (f"{runner_command(runner)} --root {quoted_root} --task-id {task_id} "
+            f"xhost-run --handoff {handoff_id}")
+
+
+def relay_output(root, payload, abi):
+    """A relay can consume one exact Controller-selected brief. No user-supplied CLI arguments."""
+    try:
+        if (abi != lifecycle.MANAGED_HOOK_ABI or not pinned_controller_command(payload)
+                or payload.get("readonly") or payload.get("fenced")):
+            raise ValueError("Use the exact authorized xhost-run command on a live bound relay.")
+        handoff_id = lifecycle._direct_context_option(payload, {"--handoff"}, digest_only=False)
+        if not handoff_id or lifecycle._bash_command(payload).strip() != relay_command(root, core.selected_task(root), handoff_id):
+            raise ValueError("Copy relay_command exactly, without extra arguments.")
+        ticket = issue_launch_ticket(root, handoff_id, payload, relay=True)
+        return lifecycle._updated_command_output(payload, "--launch-ticket " + ticket)
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, core.ThalirisError) as exc:
+        return lifecycle._permission_deny("XHOST_RELAY_REQUIRED: " + str(exc))
+
+
+def issue_launch_ticket(root, handoff_id, payload, *, relay=False):
     task_id = core.selected_task(root)
-    session_hash = _controller_hook_session(payload)
+    session_hash = None if relay else _controller_hook_session(payload)
     if not isinstance(handoff_id, str) or re.fullmatch(HANDOFF, handoff_id) is None:
         raise ValueError("XHOST_HANDOFF_REQUIRED: supply the exact reserved handoff ID")
     with task_authority._lock(root):
-        _require_controller(root, session_hash)
         path = lifecycle._lifecycle_path(root, task_id)
         ledger = lifecycle._load_lifecycle(path, task_id)
+        if relay:
+            child = lifecycle._bound_child_record(ledger, payload)
+            anchor = task_authority.check(root)
+            if (not child or child.get("depth") != 1 or child.get("stop_observed") is not None
+                    or lifecycle._native_execution_terminal(child) or child.get("native_turn_identity_unknown")
+                    or not anchor or child["agent_id_hash"] in anchor["fenced_agents"]
+                    or child["session_id_hash"] in anchor["fenced_sessions"]
+                    or lifecycle._undisposed_identity_conflicts(ledger)
+                    or (child.get("external") or {}).get("handoff_id") != handoff_id):
+                raise ValueError("Only the exact live transport can launch its assignment.")
+            session_hash = ledger["owner_session_id_hash"]
+        _require_controller(root, session_hash)
         state = core._load_state(root, active=True)
         handoff = handoff_in(state, handoff_id)
-        if handoff is None or handoff["executor_host"] != "claude" or handoff["run_state"] != "reserved":
-            raise ValueError("XHOST_RESERVATION_REQUIRED: launch requires the exact unlaunched Claude handoff")
+        if handoff is None or handoff["executor_host"] not in PROVIDERS or handoff["run_state"] != "reserved":
+            raise ValueError("XHOST_RESERVATION_REQUIRED: launch requires the exact unlaunched external handoff")
+        if relay and roles.EXTERNAL_RELAYS.get(child["role"]) != handoff["executor_host"]:
+            raise ValueError("The selected provider and relay differ.")
         live = {row["id"] for row in live_handoffs(state)}
         launches = {key: value for key, value in ledger.get(DIRECT_RUNS, {}).items() if key in live}
         ticket = secrets.token_hex(32)
         launches[handoff_id] = {"ticket_hash": core.foreign_session_hash(ticket),
             "session_hash": session_hash, "issued_at": time.time_ns()}
+        if relay:
+            launches[handoff_id]["transport_agent_id_hash"] = child["agent_id_hash"]
         ledger[DIRECT_RUNS] = launches
         lifecycle._write_capture(path, ledger)
     return ticket
@@ -312,7 +373,7 @@ def incoming_hook(root, event, payload):
 def cancel(state, handoff_id, cause):
     """Under the dispatching adapter's task lock, mark cancellation before result commit."""
     handoff = handoff_in(state, handoff_id)
-    if handoff is None or handoff.get("executor_host") != "claude" or handoff["run_state"] not in core.FOREIGN_LIVE_RUN_STATES:
+    if handoff is None or handoff.get("executor_host") not in PROVIDERS or handoff["run_state"] not in core.FOREIGN_LIVE_RUN_STATES:
         return False
     return core.cancel_foreign_run(state, handoff_id, cause)[1]
 

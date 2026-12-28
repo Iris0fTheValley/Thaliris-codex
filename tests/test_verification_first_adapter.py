@@ -785,6 +785,9 @@ def test_child_guidance_states_task_verify_and_the_exact_claim_block():
     for policy in (None, "luna-only"):
         for name, (model, effort, role) in roles.agent_profiles(policy).items():
             text = tomllib.loads(codex_adapter._agent_profile(name[:-5], role, model, effort).decode())["developer_instructions"]
+            if role in roles.EXTERNAL_RELAYS:
+                assert "task-verify" not in text and "thaliris-claims" not in text
+                continue
             assert "task-verify --check <id>" in text
             verify = next(line for line in text.splitlines() if "task-verify" in line)
             assert {"only", "declared", "ids", "handoff", "none", "evidence"} <= set(re.findall(r"\w+", verify.lower()))

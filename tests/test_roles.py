@@ -62,13 +62,14 @@ def test_registry_is_authoritative_for_native_profiles_and_mechanical_facts() ->
     native = roles.native_role_definitions()
     assert [definition.id for definition in native] == [
         "investigator", "curator", "reasoning-specialist", "implementer", "focused-implementer", "verifier", "reviewer",
+        "antigravity", "claude-code",
     ]
     for definition in native:
         assert definition.native_profile == f"thaliris-{definition.id}"
         assert definition.profile_filename == f"thaliris-{definition.id}.toml"
         assert definition.instructions
         assert definition.default_model is None and definition.reasoning_effort is None
-        assert definition.legacy_profile_hashes or definition.id == "focused-implementer"
+        assert definition.legacy_profile_hashes or definition.id in {"focused-implementer", "antigravity", "claude-code"}
     assert roles.ROLE_MODEL_ROUTING_DEFAULTS == {
         "investigator": ("gpt-6.2-sol", "high"),
         "implementer": ("gpt-6.2-sol", "high"),
@@ -77,6 +78,8 @@ def test_registry_is_authoritative_for_native_profiles_and_mechanical_facts() ->
         "focused-implementer": ("gpt-6.3-astra", "high"),
         "reasoning-specialist": ("gpt-6.3-astra", "high"),
         "verifier": ("gpt-6.2-sol", "high"),
+        "antigravity": ("gpt-6-luna", "high"),
+        "claude-code": ("gpt-6-luna", "high"),
     }
     assert not set(roles.ROLE_MODEL_ROUTING_DEFAULTS) & {"controller"}
     assert roles.native_agent_roles() == {
@@ -108,7 +111,7 @@ def test_ordinary_profiles_inherit_selection_and_static_astra_profiles_stay_fixe
             assert "model" not in value and "model_reasoning_effort" not in value
         else:
             assert (value["model"], value["model_reasoning_effort"]) == (model, effort)
-        assert roles.repo_write_allowed(role) is (role not in {"reviewer", "verifier"})
+        assert roles.repo_write_allowed(role) is (role not in {"reviewer", "verifier", "antigravity", "claude-code"})
         assert roles.resolve_native_profile(value["name"]).id == role
         assert value["developer_instructions"] == roles.profile_instructions(role, name.removesuffix(".toml"))
         assert "Never select your own model or reasoning effort" not in value["developer_instructions"]
@@ -350,7 +353,7 @@ def test_40fd5f2_focused_profiles_upgrade_only_exact_historical_bytes(tmp_path: 
         assert codex_adapter._agent_profile_state((agents / name).read_bytes(), name) == "current"
         assert f"agents/{name}" in result["files"]
     assert codex_adapter._host_profile_definition_present(host_home) == "YES"
-    assert len(list(agents.glob("thaliris-*.toml"))) == 11
+    assert {path.name for path in agents.glob("thaliris-*.toml")} == set(roles.agent_profiles())
 
     edited_name = "thaliris-focused-implementer.toml"
     edited = historical[edited_name] + b"\nuser edit\n"
@@ -417,7 +420,7 @@ def test_fd4fba36_profiles_upgrade_exact_historical_set_and_preserve_unknown_byt
     )
 
     assert result["manual_action_required"] == []
-    assert len(list(agents.glob("thaliris-*.toml"))) == 11
+    assert {path.name for path in agents.glob("thaliris-*.toml")} == set(roles.agent_profiles())
     assert codex_adapter._host_profile_definition_present(host_home) == "YES"
     for name in roles.agent_profiles():
         assert codex_adapter._agent_profile_state((agents / name).read_bytes(), name) == "current"
@@ -494,7 +497,7 @@ def test_210782b1_all_profiles_migrate_and_unknown_modifications_stay_manual(
         "thaliris-verifier.toml": "81a9e2a9526962c0facf064e40b22b9ec261b1af9d2a6545bb41da21b1033f90",
     }
     assert historical_profiles("210782b1") == expected
-    assert set(expected) == set(roles.agent_profiles())
+    assert set(expected) | {"thaliris-antigravity.toml", "thaliris-claude-code.toml"} == set(roles.agent_profiles())
 
     historical = {
         name: _historical_profile("210782b1", name)

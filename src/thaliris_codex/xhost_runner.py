@@ -1,4 +1,4 @@
-"""Deterministic Claude subprocess owner for one Codex cross-Host handoff."""
+"""Own one provider subprocess for a Codex cross-Host handoff."""
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
@@ -20,10 +20,11 @@ import uuid
 
 from thaliris import core
 
-from . import foreign_session, lifecycle, task_authority, xhost
+from . import external_cli, foreign_session, lifecycle, task_authority, xhost
 
 TIMEOUTS = {"investigator": 180, "reviewer": 480, "reasoning-specialist": 600}
 _LINE_LIMIT = 2 * 1024 * 1024
+_TEXT_STREAM_LIMIT = 8 * core.FOREIGN_BODY_MAX_BYTES
 
 
 class _WindowsJob:
@@ -190,19 +191,27 @@ def _consume_and_prebind(root, handoff_id, ticket, session_id, endpoint):
             raise ValueError("XHOST_LAUNCH_TICKET_EXPIRED")
         xhost._require_controller(root, launch["session_hash"])
         handoff = xhost.handoff_in(state, handoff_id)
-        if handoff is None or handoff["executor_host"] != "claude" or handoff["producer"] not in xhost.READONLY_ROLES:
+        if handoff is None or handoff["executor_host"] not in xhost.PROVIDERS or handoff["producer"] not in xhost.READONLY_ROLES:
             raise ValueError("XHOST_RESERVATION_REQUIRED")
         body = core.foreign_body(root, state, handoff_id, "prompt")
         settings, _, prompt = body.partition("\n")
         options = json.loads(settings)
-        if not prompt or not isinstance(options, dict) or set(options) != {"model", "effort"}:
+        if not prompt or not isinstance(options, dict):
+            raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
+        if set(options) == {"provider", "model"}:
+            if options["provider"] != handoff["executor_host"]:
+                raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
+            external_cli.validate_model(options["provider"], options["model"])
+        elif handoff["executor_host"] != "claude" or set(options) != {"model", "effort"}:
             raise ValueError("XHOST_FOREIGN_PROMPT_INVALID")
         foreign_hash = core.foreign_session_hash(session_id)
-        core.register_foreign_launch(state, handoff_id, foreign_hash, launch["session_hash"])
+        transport = launch.get("transport_agent_id_hash", launch["session_hash"])
+        core.register_foreign_launch(state, handoff_id, foreign_hash, transport)
         binding, changed = core.bind_foreign_session(state, foreign_hash)
         if not changed or binding is None or binding["handoff_id"] != handoff_id:
             raise ValueError("XHOST_FOREIGN_PREBIND_FAILED")
-        xhost.publish_selector(root, task_id, handoff_id, foreign_hash)
+        if "provider" not in options:  # Only the hooked Claude session uses a selector.
+            xhost.publish_selector(root, task_id, handoff_id, foreign_hash)
         launch.pop("ticket_hash")
         launch["endpoint"] = endpoint
         lifecycle._write_evidence_reservation(root, state, path, ledger)
@@ -259,10 +268,10 @@ def _events(process, events, stop):
         _publish(events, stop, ("eof", None))
 
 
-def _feed(process, prompt):
+def _feed(process, data):
     try:
         with process.stdin as handle:
-            handle.write(prompt.encode("utf-8"))
+            handle.write(data)
     except OSError:
         pass
 
@@ -370,7 +379,7 @@ def _settle(root, handoff_id, status, result_text, usage):
         if handoff["run_state"] == "cancelled":
             return {"handoff_id": handoff_id, "run_state": "cancelled"}
         if status != "completed" and not result_text:
-            result, changed = core.cancel_foreign_run(state, handoff_id, "Claude runner " + status)
+            result, changed = core.cancel_foreign_run(state, handoff_id, handoff["executor_host"].capitalize() + " runner " + status)
             if not changed:
                 return result
         else:
@@ -380,7 +389,7 @@ def _settle(root, handoff_id, status, result_text, usage):
         return result
 
 
-def _start_if_live(stack, root, handoff_id, argv, environment, prompt):
+def _start_if_live(stack, root, handoff_id, argv, environment, data, *, cwd=None):
     with task_authority._lock(root):
         if task_authority.check(root) is None:
             return None
@@ -388,8 +397,8 @@ def _start_if_live(stack, root, handoff_id, argv, environment, prompt):
         handoff = xhost.handoff_in(state, handoff_id)
         if handoff is None or handoff["run_state"] != "bound":
             return None
-        process = stack.enter_context(_owned_process(argv, root, environment))
-        threading.Thread(target=_feed, args=(process, prompt), daemon=True).start()
+        process = stack.enter_context(_owned_process(argv, cwd or root, environment))
+        threading.Thread(target=_feed, args=(process, data), daemon=True).start()
         return process
 
 
@@ -402,6 +411,83 @@ def _claude_executable(root):
     return None
 
 
+def _capture_text(process, events, stop):
+    # Parsing needs the complete stream. Bound it independently of the final reply.
+    try:
+        data = process.stdout.read(_TEXT_STREAM_LIMIT + 1)
+        if len(data) > _TEXT_STREAM_LIMIT:
+            event = ("output limit exceeded. Request a shorter response.", None)
+        elif (code := process.wait()) != 0:
+            event = (f"exited with code {code}. Check CLI sign-in, model access and quota.", None)
+        else:
+            event = ("completed", data)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        event = ("output unavailable", None)
+    _publish(events, stop, event)
+
+
+def _text_exchange(root, handoff_id, events, stop, provider, model, prompt, timeout):
+    try:
+        argv = external_cli.command(provider, model, math.ceil(timeout))
+    except RuntimeError:
+        return "provider executable unavailable. Check the native CLI on PATH outside the project.", None
+    executable = Path(argv[0]).resolve(strict=True)
+    if executable.is_relative_to(root.resolve()) or not executable.is_file():
+        return "untrusted executable. Install the native CLI outside the project.", None
+    argv[0] = str(executable)
+    data = external_cli.encode_prompt(prompt)
+    with tempfile.TemporaryDirectory(prefix="thaliris-xhost-") as cwd, ExitStack() as child:
+        process = _start_if_live(child, root, handoff_id, argv, external_cli.environment(), data, cwd=cwd)
+        if process is None:
+            return "cancelled", None
+        threading.Thread(target=_capture_text, args=(process, events, stop), daemon=True).start()
+        try:
+            status, stdout = events.get(timeout=timeout)
+        except queue.Empty:
+            return "timeout. Remote completion unknown. No retry attempted.", None
+        finally:
+            stop.set()
+    if stdout is None:
+        return status, None
+    try:
+        reply = external_cli.parse(provider, model, stdout)
+    except RuntimeError as exc:
+        # The parser emits fixed diagnostics only, never raw CLI output.
+        return str(exc)[:160], None
+    if len(reply["response"].encode("utf-8")) > core.FOREIGN_BODY_MAX_BYTES:
+        return "result limit exceeded. Request a shorter response.", None
+    return "completed", reply
+
+
+def _text_usage(reply):
+    usage = reply.get("usage", {})
+    report = {"model": reply["model"], "cost_basis": "unknown"}
+    for key in ("input_tokens", "output_tokens", "total_tokens"):
+        count = usage.get(key)
+        if type(count) is int and 0 <= count <= core.LANE_COUNTER_MAX:
+            report[key] = count
+    return report
+
+
+def _run_text(root, handoff_id, events, stop, options, prompt, timeout):
+    provider, model = options["provider"], options["model"]
+    try:
+        status, reply = _text_exchange(root, handoff_id, events, stop, provider, model, prompt, timeout)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        status, reply = "launch failed. Check the CLI installation and temporary directory access.", None
+    except KeyboardInterrupt:
+        status, reply = "interrupted", None
+    result = _settle(root, handoff_id, status, reply["response"] if reply else "", _text_usage(reply) if reply else None)
+    summary = _summary(result)
+    summary.update(provider=provider, requested_model=model)
+    if result["run_state"] == "completed":
+        summary["foreign"]["result_source"] = result["result_source"]
+        summary.update(model=reply["model"], text=reply["response"], usage=result["usage"])
+    else:
+        summary.update(ok=False, diagnostic="cancelled" if reply else status)
+    return summary
+
+
 def run(root, handoff_id, ticket):
     task_id = core.selected_task(root)
     if task_id is None:
@@ -411,6 +497,8 @@ def run(root, handoff_id, ticket):
     stop = threading.Event()
     with _cancel_listener(events, stop) as endpoint:
         prompt, options, role = _consume_and_prebind(root, handoff_id, ticket, session_id, endpoint)
+        if "provider" in options:
+            return _run_text(root, handoff_id, events, stop, options, prompt, TIMEOUTS[role])
         output = _ClaudeOutput(session_id)
         status = "launch failed"
         try:
@@ -425,7 +513,7 @@ def run(root, handoff_id, ticket):
                     output.subscription = _subscription(executable, root, environment)
                     argv = _claude_command(executable, session_id, config, options)
                     with ExitStack() as child:
-                        process = _start_if_live(child, root, handoff_id, argv, environment, prompt)
+                        process = _start_if_live(child, root, handoff_id, argv, environment, prompt.encode("utf-8"))
                         try:
                             status = (_collect(process, events, stop, output, TIMEOUTS[role])
                                       if process is not None else "cancelled")
@@ -439,7 +527,12 @@ def run(root, handoff_id, ticket):
         if not isinstance(result_text, str) or len(result_text.encode("utf-8")) > core.FOREIGN_BODY_MAX_BYTES:
             status, result_text = "invalid result", ""
         result = _settle(root, handoff_id, status, result_text, output.usage(options["effort"]))
-    summary = {"ok": True, "foreign": {key: result[key] for key in ("handoff_id", "run_state", "result_sha256") if key in result}}
+    return _summary(result)
+
+
+def _summary(result):
+    fields = ("handoff_id", "run_state", "result_sha256")
+    summary = {"ok": True, "foreign": {key: result[key] for key in fields if key in result}}
     if "claims" in result:
         claims = result["claims"]
         summary["claims"] = {"status": claims["status"], "adverse_count": len(claims.get("observations", [])),

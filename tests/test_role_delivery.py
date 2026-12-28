@@ -25,6 +25,9 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
         raw = adapter._agent_profile(name[:-5], role, model, effort)
         profile = tomllib.loads(raw.decode())
         text = profile["developer_instructions"]
+        if role in roles.EXTERNAL_RELAYS:
+            assert "verbatim in FINAL" in text and "work=" not in text
+            continue
         assert "Keep raw material local" in text
         assert "conflicts and gaps" in text
         assert ("real inputs" in text and "end to end" in text) == (role in {"implementer", "focused-implementer"})

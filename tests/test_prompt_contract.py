@@ -404,6 +404,10 @@ def test_technical_design_reaches_every_focused_executor():
     for name, (model, effort, role) in roles.agent_profiles().items():
         native = tomllib.loads(adapter._agent_profile(name[:-5], role, model, effort).decode())
         text = native["developer_instructions"]
+        if role in roles.EXTERNAL_RELAYS:
+            concepts(text, ("assigned --root", "xhost-run --handoff", "No other tools"))
+            assert "task-observe" not in text
+            continue
         assert "Reserve task-observe for evidence needed early or beyond the block" in text
         assert "block alone can suffice" in text and "task-observe --text" not in text
         concepts(text, ("assigned --root", "never infer from cwd"))
@@ -442,7 +446,7 @@ def test_profile_delegation_text_matches_role_capability(execution_constraint):
         assert round(len(value.encode()) * 0.18) <= 500
         assert execution_observation.INSTRUCTIONS.strip() not in value
         assert "Default native model/effort" not in value
-        assert core.parse_claim_block(value)["status"] == "present"
+        assert core.parse_claim_block(value)["status"] == ("missing" if role in roles.EXTERNAL_RELAYS else "present")
         if roles.get_codex_binding(role).allowed_delegation_targets:
             assert 'fork_turns="none"' in value and "fork_context=false" in value
             assert value.count("wait_agent") == 1

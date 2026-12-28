@@ -331,7 +331,16 @@ def execution_profile_snapshot(root: Path, constraint: str | None) -> dict:
     return snapshot
 
 
-def _receipt_execution_constraint(home: Path) -> tuple[bool, str | None]:
+def _installation_profile_names(home: Path, owned: dict[str, str]) -> set[str]:
+    """Recognize the pre-relay inventory only for policy detection, never admission."""
+    names = set(roles.agent_profiles())
+    added = {"thaliris-antigravity.toml", "thaliris-claude-code.toml"}
+    if added.isdisjoint(owned) and not any(os.path.lexists(home / "agents" / name) for name in added):
+        return names - added
+    return names
+
+
+def _receipt_execution_constraint(home: Path, owned: dict[str, str], names: set[str]) -> tuple[bool, str | None]:
     """(known, constraint) from a valid receipt that owns every installed profile."""
     from . import host_maintenance
     receipt = home / host_maintenance.RECEIPT_NAME
@@ -341,12 +350,11 @@ def _receipt_execution_constraint(home: Path) -> tuple[bool, str | None]:
         recorded = json.loads(receipt.read_bytes()).get("execution_constraint")
     except (OSError, ValueError, AttributeError):
         return False, None
-    owned = receipt_owned_profiles(home)
     if not owned or (recorded is not None and roles.canonical_execution_constraint(recorded) is None):
         return False, None
     constraint = roles.canonical_execution_constraint(recorded) if recorded is not None else None
     agents = home / "agents"
-    for name in roles.agent_profiles(constraint):
+    for name in names:
         try:
             raw = (agents / name).read_bytes()
         except OSError:
@@ -358,10 +366,13 @@ def _receipt_execution_constraint(home: Path) -> tuple[bool, str | None]:
 
 
 def _installed_execution_constraint() -> str | None:
-    known, constraint = _receipt_execution_constraint(_codex_home())
+    home = _codex_home()
+    owned = receipt_owned_profiles(home)
+    names = _installation_profile_names(home, owned)
+    known, constraint = _receipt_execution_constraint(home, owned, names)
     if known:
         return constraint
-    agents = _codex_home() / "agents"
+    agents = home / "agents"
     profiles = roles.agent_profiles("luna-only")
     defaults = roles.agent_profiles()
     # Historical fixed defaults can share exact Luna bytes with a constrained
@@ -370,7 +381,7 @@ def _installed_execution_constraint() -> str | None:
     # partial frozen constraint after ordinary profiles begin inheriting.
     observed_luna_profiles = 0
     complete_luna_install = True
-    for name in profiles:
+    for name in names:
         try:
             raw = (agents / name).read_bytes()
             prior_default, prior_luna = profile_history.installation_modes(name, hashlib.sha256(raw).hexdigest())
@@ -1961,6 +1972,11 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
             cancelled = retries.pop(name, None) if name else ledger.pop("next_evidence_dispatch", None)
             if cancelled is None:
                 raise ValueError("no unconsumed dispatch selection to cancel")
+            if "external" in cancelled:
+                from . import xhost
+                revision = state["revision"]
+                xhost.cancel(state, cancelled["external"]["handoff_id"], " ".join(cancel["reason"].split())[:core.FOREIGN_CANCEL_REASON_MAX])
+                state["revision"] = revision  # One revision for the whole withdrawal or replacement.
             history = ledger.setdefault("evidence_dispatch_cancellations", [])
             history.append({"selection": dict(cancelled), "reason": cancel["reason"],
                             "task_revision": state["revision"], "cancelled_at_ns": time.time_ns()})
@@ -2023,7 +2039,12 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         # Core replaces the continuity mapping on a validated append: pop the
         # provisional prototype from the current mapping, not the stale alias.
         state["evidence_continuity"]["handoffs"].pop()
-        state["revision"] += 1
+        if "external" in selection:
+            from . import external_roles, xhost
+            foreign = external_roles.reserve(root, state, selection)
+            hint["relay_command"] = xhost.relay_command(root, task_id, foreign["handoff_id"])
+        else:
+            state["revision"] += 1
         hint["package_id"] = secrets.token_hex(12)
         ledger["next_evidence_dispatch"] = {**selection, "owner_session_id_hash": owner, "package_id": hint["package_id"]}
         lifecycle._write_evidence_reservation(root, state, path, ledger)
@@ -2371,8 +2392,23 @@ def task_recovery(root: Path, controller_session_id_hash: str | None, *, inbox_r
                              "candidate": registered.get("candidate"), "requirement_refs": registered.get("requirement_refs"),
                              "outcome": "terminal_conflict" if row.get("native_status_conflict") else row["native_terminal_status"]})
             exceptional_view = {"exceptional_handoffs": {"total": len(exceptional), "handoffs": rows}}
+        from . import xhost
+        packages = dispatch.recovery(ledger)
+        for package in [packages.get("next_dispatch", {}), *packages.get("dispatch_retries", [])]:
+            if "external" in package:
+                package["relay_command"] = xhost.relay_command(root, task_id, package["external"]["handoff_id"])
+        # On-demand recovery after a relay finishes or a direct call loses its
+        # tool output. Keep the answer out of the recovery packet.
+        external = [item for item in state.get("evidence_continuity", {}).get("handoffs", [])
+                    if item.get("executor_host") in xhost.PROVIDERS]
+        if external:
+            packages["external_handoffs"] = [
+                {"handoff_id": item["id"], "provider": item["executor_host"], "candidate": item["candidate"],
+                 "run_state": item["run_state"], "model": (item.get("usage") or {}).get("model")}
+                for index, item in enumerate(external) if item["run_state"] in core.FOREIGN_LIVE_RUN_STATES
+                or index >= len(external) - lifecycle._PACKET_LIST_MAX]
         return {"ok": True, "task_id": task_id, "revision": state["revision"],
-                **dispatch.recovery(ledger),
+                **packages,
                 **({"native_dependencies": dependencies} if dependencies else {}),
                 **exceptional_view,
                 "state_sha256": task_authority.digest(core._state_path(root)), "inbox_refs": recovery.inbox_pending(root, task_id),
