@@ -139,6 +139,8 @@ Controller 必须同时具备以下能力，每一项都很重要：
 
 用户授权按成本选型时，保留角色，在派发时同时指定 `model` 和 `reasoning_effort`。`design` 允许同系列更新版本，仍至少需要 gpt-6.3-astra/high。该工作类型显式选择可用的 Astra 模型但省略 effort 时，Hook 补 high。交付质量相同时，用[计算器的「同一任务」模式](docs/model-cost.html)比较从现在到验收的总成本。计入全树的未缓存输入、缓存读取、输出（含推理），以及重试、交接和验证。新增输入少时，Astra 若能少跑几轮，可能比 Sol 更省。需要大量冷读时，Sol 更有优势。
 
+对已知预期的检查，可以让工具连续执行，遇到异常再交还判断。任务关闭时会附上本机可见的用量摘要。需要比较方案时，再按模型或父子线程查看[用量明细和实际覆盖范围](docs/usage.md)。这些读数不会触发降档、强制压缩或放宽验收。
+
 Astra（包括 Hook 补入默认值）仅在适用于当前工作的用户常设角色/模型偏好，或用户对当前任务的明确授权下才能使用。不得从角色默认、旧授权、未回复或成功派发推断授权。冻结约束和用户明确模型选择优先；冲突时拒绝并报告。子代理不能为自己或下一步选择 Astra。旧的 `role`-only 派发继续兼容；若 `work` 与 `role` 同时出现，两者必须匹配，否则拒绝。
 
 这套具体映射是 Thaliris 项目决策。OpenAI 的[子代理指南](https://learn.chatgpt.com/docs/agent-configuration/subagents)介绍按任务配置不同模型和推理设置；[GPT-6.3 指南](https://developers.openai.com/api/docs/guides/latest-model?site_locale=en)将 Astra 描述为适用于编码和视觉设计的模型。文档支持按任务选择模型的原则，表内路由和最低要求属于本项目规则。角色与模型配置都只描述派发意图；需要确认实际模型时，应依据 Host 执行证据。

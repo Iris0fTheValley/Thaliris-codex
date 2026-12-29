@@ -1,5 +1,6 @@
 """Public retrieval and action routing preserve native/authority boundaries."""
 import json
+from hashlib import sha256
 from pathlib import Path
 
 from thaliris_codex import cli, controller_instructions, execution_observation, roles
@@ -12,6 +13,14 @@ def test_packaged_source_retrieval_is_readonly_without_task_or_home(tmp_path, mo
     assert result["source"] == execution_observation.TOOL_SOURCE
     assert Path("tools/owned_tool_wait.js").read_text(encoding="utf-8") == result["source"]
     assert "async function observeOwnedCommand" in result["source"]
+    assert "async function runOwnedChecks" in result["source"]
+    assert result["source_sha256"] == sha256(result["source"].encode()).hexdigest()
+    assert result["limits"]["semantic_done"] is False
+    guide = execution_observation.guide()
+    assert "source" not in guide
+    assert guide["usage"] == result["usage"]
+    for term in ("runOwnedChecks", "expect", "load(evidence_key)[i]", "summary and evidence"):
+        assert term in " ".join(guide["usage"])
     assert not list(tmp_path.iterdir())
 
 

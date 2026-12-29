@@ -44,6 +44,7 @@ def check_output(raw, event, work):
     output = json.loads(raw)["hookSpecificOutput"]
     assert output["hookEventName"] == event
     text = output["additionalContext"]
+    assert json.loads(text.splitlines()[1])["work"] == work
     assert text.endswith(f"[private/{work}] 雪") and text.count("[private/") == 1
     assert "gAAAA" not in text
     return output

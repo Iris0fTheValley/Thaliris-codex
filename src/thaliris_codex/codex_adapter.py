@@ -2354,10 +2354,22 @@ def task_fulfillment(root: Path, entry: dict, expected_sha256: str | None, contr
 
 
 def task_recovery(root: Path, controller_session_id_hash: str | None, *, inbox_ref: str | None = None,
-                  predecessor: bool = False) -> dict:
+                  predecessor: bool = False, usage: bool = False) -> dict:
     """Retrieve exact recovery material for the owning Controller on demand."""
     from thaliris import recovery
 
+    if usage:
+        from .usage_projection import task_usage
+        if inbox_ref is not None or predecessor:
+            raise ValueError("Use --usage on the current task without an Inbox or predecessor selection.")
+        with task_authority._lock(root):
+            task_authority.check(root, enforce_execution_constraint=False)
+            state = core._load_state(root, active=True)
+            task_id = state["task_id"]
+            require_controller_owner(root, task_id, controller_session_id_hash, "recovery evidence")
+            ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)
+        return {"ok": True, "task_id": task_id, "revision": state["revision"],
+                "usage": task_usage(lifecycle._host_home_path(), state, ledger, detail=True)}
     with task_authority._lock(root):
         anchor = task_authority.check(root, enforce_execution_constraint=False)
         state = core._load_state(root, active=True)
@@ -2526,6 +2538,9 @@ def task_close(root: Path, base_revision: int, *, override_reason: str | None = 
         result = {**result, "task_disposition": "CLOSED_BY_CONTROLLER",
             "native_execution": "UNKNOWN", "death_proof": "UNKNOWN", "writing_risk": "UNKNOWN",
             "closure_basis": "DEPENDENCY_DISPOSITION_WITHOUT_NATIVE_TERMINATION"}
+    if ledger.get("owner_session_id_hash"):
+        from .usage_projection import task_usage
+        result["native_usage"] = task_usage(lifecycle._host_home_path(), state, ledger)
     return result
 
 

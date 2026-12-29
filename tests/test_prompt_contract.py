@@ -411,7 +411,9 @@ def test_technical_design_reaches_every_focused_executor():
         assert "Reserve task-observe for evidence needed early or beyond the block" in text
         assert "block alone can suffice" in text and "task-observe --text" not in text
         concepts(text, ("assigned --root", "never infer from cwd"))
-        assert "including --help" in text
+        # A startup help probe is unnecessary for scoped read-only work.
+        assert "Only for managed commands" in text and "--help" not in text
+        assert "including `--help` when needed" in roles.demand_role_procedures()
         assert "separate tool call" in text and "no shell variables" in text
         if role == "focused-implementer":
             assert "separable bulk discovery" in text

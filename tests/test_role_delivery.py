@@ -27,10 +27,26 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
         text = profile["developer_instructions"]
         if role in roles.EXTERNAL_RELAYS:
             assert "verbatim in FINAL" in text and "work=" not in text
+            assert "runOwnedChecks" not in text and "Message the parent" not in text
             continue
-        assert "Keep raw material local" in text
-        assert "conflicts and gaps" in text
+        mission, output = text.split("### Output Contract")
+        assert "execution-wait --tool-source" in mission
+        if role in {"implementer", "focused-implementer", "investigator", "reviewer", "verifier"}:
+            assert mission.index("execution-wait --tool-source") < mission.index("runOwnedChecks")
+            assert "finite noninteractive checks and waits" in mission
+            assert "Stop on surprises" in mission and "inspect originals" in mission
+            assert "Reuse valid results without losing coverage" in mission
+        else:
+            assert "runOwnedChecks" not in text
+        assert "Keep raw material local and retrievable" in output
+        assert "early only if a pending decision could change" in output
+        assert "better option, conflict, blocker" in output
+        assert "conflicts and gaps once in FINAL" in output
+        assert "Skip progress pings and duplicate summaries" in output
         assert ("real inputs" in text and "end to end" in text) == (role in {"implementer", "focused-implementer"})
+        if role in {"implementer", "focused-implementer"}:
+            assert "proven local defaults" in mission and "better fit within scope" in mission
+            assert "Test user paths" in mission and "fix local defects and verify the result" in mission
         if role in {"focused-implementer", "reviewer"}:
             if model is None or (model, effort) == ("gpt-6.3-astra", "xhigh"):
                 works = ("creative",) if role == "focused-implementer" else ("ideate", "critique")
@@ -67,6 +83,14 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
             assert "authorized workflow" in text and "observed final state" in text
         elif role == "investigator":
             assert "supplied rules only" in text and "leave taste judgments open" in text
+
+
+def test_detailed_procedures_preserve_failure_evidence_and_native_fallback():
+    procedures = roles.demand_role_procedures()
+    for cue in ("candidate, inputs and relevant conditions", "skipped cases or warnings",
+                "original tool observations", "expected output", "no decision intervenes",
+                "helper is unavailable", "Never relaunch", "source the parent can reopen"):
+        assert cue in procedures
 
 
 @pytest.mark.parametrize("work", ["ideate", "creative", "critique"])

@@ -14,6 +14,7 @@ project file or a marker, or discard old entries when the prompt changes.
 
 HISTORY: dict[str, frozenset[str]] = {
     "controller": frozenset({
+        "8b0df3c267e11040169fb0da01d1bb119b7c4b7c122bee4582ae38a5ca1d89bd",  # owned execution and usage
         "8fd297f6849b7ad4f06d559634b6a040cd22ca98237505dc14c42e25affd5dad",  # direct external consultation
         "c6dc4cd4b43b54c036f92b6aeca9223e21e6a49c91433503956dde15b443c931",  # external model roles
         "d59791aad81bd477d11118f63e6572e52272243168e3dd3089123c8ef48280d4",  # 454099c5c7
@@ -92,6 +93,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "1160818490b2c41b830f26a664d4fc4b8a4748c4eecf5cfc3703698346aba932",  # eb5fafc9c3
     }),
     "packs": frozenset({
+        "3091cd313d25e2ebd6af5b72f2037b1bc165eaa37177def516fbee63365bcf58",  # owned execution and usage
         "ea4c381cfb71ff9433d1892da5f30efdcdd6795986f8acd15434aefa4fed334e",  # external model roles
         "4e4a1af986df48f8c9e0e632506ef13636531dba163fa7ae7032a7d18ab2c36a",  # ec1ad7b committed generated role pack
         "4f6f4a41baedc5bc0b01fa8a37b86d3bdee2384846e260bf8f896cff12b650f4",  # e4b6975 committed generated role pack

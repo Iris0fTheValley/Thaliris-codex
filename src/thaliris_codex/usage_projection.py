@@ -1,0 +1,193 @@
+"""Observations for the Controller. Nothing here grants or records authority."""
+from __future__ import annotations
+
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timezone
+from hashlib import sha256
+import os
+from pathlib import Path
+import sqlite3
+from uuid import UUID
+
+from .response_usage import read_usage, standard_credits
+
+# One shared I/O allowance for the optional closing summary, independent of
+# the number of children. It never limits work, model choice or verification.
+_CLOSE_BYTES = 16 * 1024 * 1024
+
+
+def _rollout(home: Path, thread: str, value: str) -> Path | None:
+    # The Host index is a locator, never permission to read an arbitrary file.
+    if not isinstance(value, str) or not isinstance(thread, str):
+        return None
+    if os.name == "nt" and value.startswith("\\\\?\\") and value[5:7] == ":\\":
+        # Older Windows rollouts and their newer children can use different
+        # spellings of the same local drive.
+        value = value[4:]
+    path = Path(value)
+    if not path.is_absolute() or not path.is_relative_to(home) or str(UUID(thread)) != thread:
+        return None
+    if path.suffix == ".jsonl" and not path.exists():
+        path = path.with_suffix(".jsonl.zst")
+    path = path.resolve()
+    if (not path.name.startswith("rollout-") or thread not in path.name
+            or not path.name.endswith((".jsonl", ".jsonl.zst"))):
+        return None
+    if any(path.is_relative_to(home / folder) for folder in ("sessions", "archived_sessions")):
+        return path
+    return None
+
+
+def _predecessors(home: Path, files: list) -> dict:
+    """Look up explicitly selected split histories in a single directory walk."""
+    current = {tid: path.name.removesuffix(".zst") for tid, _, path in files
+               if path and f"-{tid}_" in path.name}
+    if not current:
+        return {}
+    paths = {tid: {} for tid in current}
+    for folder in ("sessions", "archived_sessions"):
+        for entry in (home / folder).rglob("rollout-*.jsonl*"):
+            # Match the UUID immediately before the optional segment suffix.
+            key = entry.name.removesuffix(".zst")
+            thread = key.removesuffix(".jsonl").partition("_")[0][-36:]
+            if thread not in current or key >= current[thread] or (key in paths[thread] and entry.suffix == ".zst"):
+                continue
+            path = _rollout(home, thread, str(entry))
+            if path:
+                paths[thread][key] = path
+    return {tid: [items[k] for k in sorted(items)] for tid, items in paths.items()}
+
+
+def _files(home: Path, session: str, agents: set[str] | None) -> list:
+    """Only the offline reader selects the complete native tree (agents=None)."""
+    home = home.resolve()
+    if str(UUID(session)) != session:
+        return []
+    with closing(sqlite3.connect((home / "state_5.sqlite").as_uri() + "?mode=ro",
+                                 uri=True, timeout=0.05)) as db:
+        selected = db.execute("SELECT rollout_path FROM threads WHERE id=?", (session,)).fetchone()
+        if not selected:
+            return []
+        rows = [(session, None, _rollout(home, session, selected[0]))]
+        if agents is None or agents:
+            for thread, path in db.execute("""
+                WITH RECURSIVE tree(id) AS (
+                    SELECT ? UNION SELECT e.child_thread_id FROM thread_spawn_edges e
+                    JOIN tree ON tree.id=e.parent_thread_id)
+                SELECT id,rollout_path FROM threads JOIN tree USING(id) WHERE id<>?
+            """, (session, session)):
+                if not isinstance(thread, str):
+                    continue
+                key = sha256(thread.encode()).hexdigest()
+                if agents is None or key in agents:
+                    rows.append((thread, key, _rollout(home, thread, path)))
+        return rows
+
+
+def context_hint(home: Path, session: str) -> str:
+    """Only at a new task or resume. A compaction already changed the prefix."""
+    try:
+        files = _files(home, session, set())
+        if not files or not files[0][2]:
+            return ""
+        recent = read_usage([files[0][2]], thread_id=session, tail_bytes=256 * 1024)
+        if (recent["responses"] < 2 or len(recent["by_model"]) != 1
+                or recent["current_model"] != recent["latest_model"]
+                or recent["unpriced_responses"] or recent["invalid_records"]
+                or recent["cached_credits"] <= recent["uncached_credits"] + recent["output_credits"]):
+            return ""
+        replay = recent["cached_credits"] / recent["responses"]
+        cold = standard_credits(recent["latest_model"], 1_000_000, 0, 0)
+        return (f"Recent cached reads ≈{replay:.3g} standard credits/reply "
+                f"(≈{round(replay * 1_000_000 / cold):,} new tokens on this model). "
+                "For independent work, compare avoided rereads over remaining calls with rebuild cost. "
+                "Keep active owners and evidence. Group settled checks in a loop or use execution-wait --tool-source.")
+    except (OSError, sqlite3.Error, LookupError, ValueError, TypeError, RuntimeError, OverflowError):
+        return ""
+
+
+def task_usage(home: Path, state: dict, ledger: dict, *, detail: bool = False) -> dict:
+    """Stream once after close or on explicit request, outside the task lock."""
+    unknown = {"coverage": "unknown"}
+    try:
+        session = os.environ.get("CODEX_THREAD_ID")
+        if not session or sha256(session.encode()).hexdigest() != ledger.get("owner_session_id_hash"):
+            return unknown
+        children = {row["agent_id_hash"]: row for row in ledger.get("children", [])
+                    if row.get("managed") and row.get("handoff_bound") and row.get("agent_id_hash")}
+        files = _files(home, session, set(children))
+        return _summarize(home.resolve(), files, state["created_at"], datetime.now(timezone.utc).isoformat(),
+                          children=children, detail=detail)
+    except (OSError, sqlite3.Error, LookupError, ValueError, TypeError, RuntimeError, OverflowError, AttributeError):
+        return unknown
+
+
+def indexed_usage(home: Path, session: str, start: str | None, end: str | None) -> dict:
+    """Explicit offline audit of one native thread tree, independent of Thaliris task state."""
+    home = home.resolve()
+    files = _files(home, session, None)
+    return _summarize(home, files, start, end, children=None, detail=True)
+
+
+def _closing_limits(files):
+    """Redistribute unused shares before reading. The owner is usually the largest log."""
+    sizes = []
+    for thread, _, path in files:
+        if path and path.suffix != ".zst":
+            try:
+                sizes.append((path.stat().st_size, thread))
+            except OSError:
+                continue
+    remaining, limits = _CLOSE_BYTES, {}
+    for index, (size, thread) in enumerate(sorted(sizes)):
+        limits[thread] = min(size, remaining // (len(sizes) - index))
+        remaining -= limits[thread]
+    return limits
+
+
+def _summarize(home, files, start, end, *, children, detail):
+    prior = _predecessors(home, files) if detail else {}
+    limits = {} if detail else _closing_limits(files)
+    totals, controller, agents, failed = Counter(), Counter(), Counter(), Counter()
+    models = {}
+    observed = sampled = 0
+    for thread, key, path in files:
+        limit = None if detail else limits.get(thread, 0)
+        if not path or limit == 0:
+            continue
+        report = read_usage([*prior.get(thread, ()), path], thread_id=thread, start=start, end=end,
+                            tail_bytes=limit)
+        sampled += int(report["truncated"] or report["missing_history"])
+        if report["responses"]:
+            observed += 1
+        counts = {k: v for k, v in report.items() if type(v) in (int, float)}
+        totals.update(counts)
+        (controller if key is None else agents).update(counts)
+        if detail:
+            for model, bucket in report["by_model"].items():
+                models.setdefault(model, Counter()).update(bucket)
+        if (key and children is not None and children[key].get("native_terminal_status") == "errored"
+                and not children[key].get("native_status_conflict")):
+            failed.update(counts)
+    if not observed:
+        return {"coverage": "unknown"}
+    missing = (len(files) if children is None else 1 + len(children)) - observed
+    incomplete = (missing or sampled or totals["invalid_records"] or totals["unreadable_files"]
+                  or totals["unpriced_responses"])
+    priced = totals["responses"] > totals["unpriced_responses"]
+    result = dict(coverage="partial" if incomplete else "observed",
+                  scope="indexed native tree" if children is None else "controller window + bound native children",
+                  responses=totals["responses"], missing_threads=missing, sampled_threads=sampled,
+                  standard_credits=round(totals["standard_credits"], 6) if priced else None,
+                  cached_credits=round(totals["cached_credits"], 6) if priced else None,
+                  messages=totals["message_calls"], handoffs=totals["handoff_calls"])
+    if detail:
+        for counts in (totals, controller, agents, failed, *models.values()):
+            if counts["responses"] and counts["responses"] == counts["unpriced_responses"]:
+                for field in ("standard_credits", "cached_credits", "uncached_credits", "output_credits"):
+                    counts[field] = None
+        result.update(start=start, end=end, totals=dict(totals), controller=dict(controller), children=dict(agents),
+                      by_model=models, failed_children=None if children is None else dict(failed), notes="Standard credit estimates. "
+                      "Includes retries in scope. Semantic rework and acceptance require evidence.")
+    return result

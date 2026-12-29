@@ -2228,6 +2228,9 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     owner_hint = ""
     if managed_entry and anchor and anchor["status"] == "ACTIVE":
         owner_hint = "\n".join(filter(None, (work_prompts.owner_notice(root), _role_notice(root, anchor))))
+        if (payload.get("source") == "resume" if compact else _context_operation(payload) == "task-start"):
+            from .usage_projection import context_hint
+            owner_hint = "\n".join(filter(None, (owner_hint, context_hint(_host_home_path(), payload["session_id"]))))
         # A tool workdir inside the target can hide the Host's launch cwd from bootstrap.
         if not compact and _context_operation(payload) == "task-start":
             from . import codex_bootstrap
@@ -5476,6 +5479,9 @@ def _child_evidence_context(task: dict[str, Any], child: dict[str, Any]) -> str:
         return ""
     selected = {"handoff_id": handoff["id"], "candidate": handoff["candidate"],
                 "requirement_refs": handoff["requirement_refs"]}
+    if (child.get("work") and not child.get("external")
+            and dispatch.WORK_ROLES.get(child["work"]) == child.get("role")):
+        selected["work"] = child["work"]
     if dispatch.valid_package_id(child.get("package_id")):
         selected["package_id"] = child["package_id"]
     return ("Bound handoff. Use only these requirement_refs for typed claims.\n"

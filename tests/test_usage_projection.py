@@ -1,0 +1,209 @@
+"""Native receipts change visibility, never task state or routing."""
+import hashlib
+import json
+import os
+import sqlite3
+import uuid
+
+import pytest
+
+from thaliris import core
+from thaliris_codex import cli, lifecycle, usage_projection as usage
+from thaliris_codex.response_usage import read_usage
+from tests.test_evidence_continuity_adapter import _event, evidence_task
+
+SESSION, CHILD, UNRELATED = (str(uuid.uuid4()) for _ in range(3))
+MODEL = "gpt-6.3-astra"
+START = "2026-01-02T00:00:00Z"
+
+
+def receipt(thread, key, stamp=START, model=MODEL):
+    return dict(type="token_usage_record", timestamp=stamp, ordinal=key,
+                payload=dict(thread_id=thread, response_id=f"response-{key}", model=model,
+                             usage=dict(input_tokens=100_000, cached_input_tokens=99_950,
+                                        output_tokens=50, reasoning_output_tokens=30)))
+
+
+def write(path, *rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return path
+
+
+@pytest.fixture
+def indexed(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_THREAD_ID", SESSION)
+    db = sqlite3.connect(tmp_path / "state_5.sqlite")
+    db.executescript("CREATE TABLE threads(id TEXT, rollout_path TEXT);"
+                     "CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT);")
+    for thread in (SESSION, CHILD, UNRELATED):
+        path = tmp_path / "sessions" / f"rollout-1-{thread}.jsonl"
+        write(path, receipt(thread, 0, "2025-01-01T00:00:00Z"), receipt(thread, 1), receipt(thread, 2))
+        if thread != SESSION:
+            db.execute("INSERT INTO thread_spawn_edges VALUES(?,?)", (SESSION, thread))
+        name = str(path)
+        if os.name == "nt" and thread == SESSION:
+            name = "\\\\?\\" + name
+        db.execute("INSERT INTO threads VALUES(?,?)", (thread, name))
+    db.commit()
+    db.close()
+    return dict(owner_session_id_hash=lifecycle._identity_hash(SESSION), children=[
+        dict(agent_id_hash=lifecycle._identity_hash(CHILD), managed=True,
+             handoff_bound=True, native_terminal_status="errored"),
+        dict(agent_id_hash=lifecycle._identity_hash(UNRELATED), managed=True, handoff_bound=False)])
+
+
+def test_scoped_receipts_and_trigger_only_on_relevant_reads(indexed, tmp_path, monkeypatch):
+    state = {"created_at": START}
+    detail = usage.task_usage(tmp_path, state, indexed, detail=True)
+    assert detail["coverage"] == "observed" and detail["responses"] == 4
+    assert detail["controller"]["responses"] == detail["failed_children"]["responses"] == 2
+    assert detail["by_model"][MODEL]["responses"] == 4
+    assert detail["by_model"][MODEL]["standard_credits"] == pytest.approx(detail["standard_credits"])
+    assert detail["standard_credits"] == pytest.approx(4 * (0.01 + 0.9995 + 0.05))
+    assert all(x not in json.dumps(detail) for x in (SESSION, CHILD, str(tmp_path)))
+    assert "4,998 new tokens" in usage.context_hint(tmp_path, SESSION)
+    assert usage.context_hint(tmp_path, "invalid") == ""
+    path = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
+    write(path, receipt(SESSION, 1), receipt(SESSION, 2), dict(type="event_msg", payload={
+        "type": "thread_settings_applied", "thread_id": SESSION,
+        "thread_settings": {"model": "gpt-6.1-terra"}}))
+    assert usage.context_hint(tmp_path, SESSION) == ""
+    cold = receipt(SESSION, 2)
+    cold["payload"]["usage"]["cached_input_tokens"] = 0
+    write(path, receipt(SESSION, 1), cold)
+    assert usage.context_hint(tmp_path, SESSION) == ""
+    path.unlink()
+    assert usage.task_usage(tmp_path, state, indexed)["missing_threads"] == 1
+    monkeypatch.setenv("CODEX_THREAD_ID", UNRELATED)
+    assert usage.task_usage(tmp_path, state, indexed) == {"coverage": "unknown"}
+
+
+def test_older_segment_and_bad_index_are_isolated(indexed, tmp_path):
+    target = tmp_path / "sessions" / f"rollout-2-{SESSION}_{uuid.uuid4()}.jsonl"
+    write(target, dict(type="session_meta", payload=dict(id=SESSION, history_base={
+        "thread_id": SESSION, "end_ordinal_exclusive": 2})), receipt(SESSION, 3))
+    outside = tmp_path / f"rollout-1-{CHILD}.jsonl"
+    write(outside, receipt(CHILD, 3))
+    db = sqlite3.connect(tmp_path / "state_5.sqlite")
+    db.executemany("UPDATE threads SET rollout_path=? WHERE id=?", [(str(target), SESSION), (str(outside), CHILD)])
+    db.commit()
+    db.close()
+    result = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
+    assert result["coverage"] == "partial" and result["missing_threads"] == 1
+    assert result["responses"] == 2 and not result["sampled_threads"]
+    (tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl").unlink()
+    indexed["children"].clear()
+    result = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
+    assert result["coverage"] == "partial" and result["sampled_threads"] == 1
+    assert result["responses"] == 1 and not result["missing_threads"]
+
+
+def test_closing_uses_shared_io_and_does_not_discover_more_files(indexed, tmp_path, monkeypatch):
+    path = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
+    monkeypatch.setattr(usage, "_CLOSE_BYTES", 2 * len(path.read_bytes().splitlines(keepends=True)[-1]))
+    with monkeypatch.context() as patch:
+        patch.setattr(usage, "_predecessors", lambda *a: pytest.fail("directory walk on close"))
+        partial = usage.task_usage(tmp_path, {"created_at": START}, indexed)
+    assert partial["coverage"] == "partial" and partial["sampled_threads"] == 2
+    assert partial["responses"] == 2
+    full = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
+    assert full["coverage"] == "observed" and full["responses"] == 4
+    assert full["children"]["responses"] == 2
+
+
+def test_small_children_return_unused_budget_to_the_owner(indexed, tmp_path, monkeypatch):
+    owner = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
+    child = tmp_path / "sessions" / f"rollout-1-{CHILD}.jsonl"
+    write(child, receipt(CHILD, 1))
+    budget = owner.stat().st_size + child.stat().st_size
+    monkeypatch.setattr(usage, "_CLOSE_BYTES", budget)
+    files = [(SESSION, None, owner), (CHILD, "key", child), ("missing", None, None)]
+    assert usage._closing_limits(files) == usage._closing_limits(files[::-1])
+    assert sum(usage._closing_limits(files).values()) == budget
+    summary = usage.task_usage(tmp_path, {"created_at": START}, indexed)
+    assert summary["coverage"] == "observed" and summary["responses"] == 3
+
+
+def test_inherited_metadata_on_a_full_history_fork_and_explicit_model_fallback(tmp_path):
+    parent = dict(type="session_meta", payload={"id": SESSION})
+    inherited = dict(type="response_item", payload=dict(type="function_call", name="spawn_agent", call_id="p"))
+    settings = dict(type="event_msg", payload=dict(type="thread_settings_applied",
+                    thread_id=CHILD, thread_settings=dict(model=MODEL)))
+    local = dict(type="response_item", payload=dict(type="function_call", name="send_message", call_id="c"))
+    inconsistent = receipt(CHILD, 4)
+    inconsistent["payload"]["usage"]["total_tokens"] = 1
+    path = write(tmp_path / "sample", dict(type="session_meta", payload={"id": CHILD}), parent,
+                 inherited, receipt(SESSION, 1), receipt(CHILD, 2), settings, receipt(CHILD, 3, model=None),
+                 local, inconsistent)
+    result = read_usage([path], thread_id=CHILD)
+    assert result["responses"] == 2 and result["inferred_models"] == 1
+    assert result["tool_calls"] == result["message_calls"] == result["invalid_records"] == 1
+    assert not result["handoff_calls"]
+
+
+def test_missing_or_unpriced_history_never_means_zero_spend(indexed, tmp_path):
+    indexed["children"].clear()
+    path = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
+    write(path, receipt(SESSION, 1, model="unknown"))
+    out = usage.task_usage(tmp_path, {"created_at": START}, indexed)
+    assert out["coverage"] == "partial" and out["standard_credits"] is None
+    detail = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
+    for section in (detail["by_model"]["unknown"], detail["totals"], detail["controller"]):
+        assert section["standard_credits"] is None and section["unpriced_responses"] == 1
+    home = tmp_path / "empty"
+    home.mkdir()
+    assert usage.context_hint(home, SESSION) == ""
+    assert not list(home.iterdir())
+    assert usage.task_usage(home, {"created_at": START}, indexed) == {"coverage": "unknown"}
+
+
+def test_only_owner_can_read_detail_and_only_on_request(evidence_task, capsys, monkeypatch):
+    root, task = evidence_task
+    reads = []
+    monkeypatch.setattr(usage, "task_usage", lambda *a, detail=False: reads.append(detail) or {"coverage": "unknown"})
+    args = ["--root", str(root), "--task-id", task, "task-recovery", "--controller-session-id-hash"]
+    owner = lifecycle._identity_hash(_event()["session_id"])
+    assert cli.main([*args, hashlib.sha256(b"other").hexdigest(), "--usage"]) != 0
+    capsys.readouterr()
+    assert cli.main([*args, owner]) == 0
+    capsys.readouterr()
+    assert reads == []
+    assert cli.main([*args, owner, "--usage"]) == 0
+    assert json.loads(capsys.readouterr().out)["usage"]["coverage"] == "unknown"
+    assert reads == [True]
+    revision = str(core._load_state(root)["revision"])
+    assert cli.main(["--root", str(root), "--task-id", task, "task-close", "--base-revision", revision]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "DONE" and result["native_usage"]["coverage"] == "unknown"
+    assert reads == [True, False]
+
+
+def test_entry_advice_does_not_repeat_after_compaction_or_go_to_child(evidence_task, monkeypatch):
+    root, _ = evidence_task
+    calls = []
+    monkeypatch.setattr(usage, "context_hint", lambda home, session: calls.append(session) or "REPLAY COST")
+    for source in ("compact", "startup", "clear", "resume"):
+        payload = _event(source=source)
+        raw = lifecycle.handle_hook(root, "SessionStart", payload)
+        assert ("REPLAY COST" in raw) == (source == "resume")
+        for extra in (dict(agent_id=CHILD), dict(fenced=True), dict(readonly=True)):
+            assert "REPLAY COST" not in lifecycle.handle_hook(root, "SessionStart", {**payload, **extra})
+    assert calls == [_event()["session_id"]]
+
+
+def test_explicit_offline_audit_has_distinct_tree_scope(indexed, tmp_path, capsys):
+    from tools import agent_tree_audit
+
+    args = ["--root", SESSION, "--sessions-dir", str(tmp_path / "sessions"), "--from", START, "--usage"]
+    assert agent_tree_audit.main(args) == 0
+    raw = capsys.readouterr().out
+    data = json.loads(raw)
+    assert data["scope"] == "indexed native tree"
+    assert data["responses"] == 6 and data["children"]["responses"] == 4
+    assert data["failed_children"] is None
+    assert not any(k in raw for k in (SESSION, CHILD, UNRELATED, str(tmp_path)))
+    assert agent_tree_audit.main([*args, "--annotations", "unused"]) == 2
+    assert "regular audit" in capsys.readouterr().err
+    assert agent_tree_audit.main([*args, "--until", START]) == 2
+    assert "later than" in capsys.readouterr().err

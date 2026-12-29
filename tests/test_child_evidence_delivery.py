@@ -35,7 +35,7 @@ def test_opaque_selection_delivered_only_to_exact_child(evidence_task, delivery,
     assert "deny" not in lifecycle.handle_hook(root, "PreToolUse", request)
     pending = ledger(root, task_id)["pending_authorized_spawn"]
     expected = {"handoff_id": pending["handoff_id"], "candidate": "C1", "requirement_refs": refs,
-                "package_id": result["dispatch_hint"]["package_id"]}
+                "package_id": result["dispatch_hint"]["package_id"], "work": "review"}
     if delivery != "SubagentStart":
         assert not lifecycle.handle_hook(root, "SubagentStart", child)
     parent = lifecycle.handle_hook(root, "PostToolUse", {

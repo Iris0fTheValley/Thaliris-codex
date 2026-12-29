@@ -141,12 +141,22 @@ _SHARED_BOUNDARIES = (
     "Honor handoff and invariants. Controller owns routing and acceptance.",
 )
 
+_OWNED_COMMANDS = (
+    "Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. "
+    "Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source."
+)
+
+_LOCAL_CHECKS = (
+    " Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. "
+    "Stop on surprises and inspect originals. Reuse valid results without losing coverage."
+)
+
 _SHARED_OUTPUT = (
-    "Use the literal pinned runner (including --help) in a separate tool call, no shell variables. "
-    "Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.",
     "Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. "
     "Reserve task-observe for evidence needed early or beyond the block.",
-    "Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. "
+    "Keep raw material local and retrievable. Message the parent early only if a pending decision "
+    "could change (better option, conflict, blocker).",
+    "Report decisive facts, conflicts and gaps once in FINAL. Skip progress pings and duplicate summaries. "
     "The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. "
     "Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. "
     "No refs or claims means body none. Cite unbound findings in prose.\n"
@@ -175,9 +185,9 @@ _ROLE_PURPOSES = {
 }
 
 _EXECUTOR_MISSION = (
-    "For unfamiliar work, find tools and usage examples first. Treat proven local methods as defaults where "
-    "the evidence applies. Choose a better fit freely within scope. Report what changed for the user.",
-    "Use real inputs. Render from canonical sources, fix local defects and verify the result end to end.",
+    "For unfamiliar work, find tools and usage examples. Use proven local defaults or a better fit "
+    "within scope. Report what changed for the user.",
+    "Render from canonical sources. Test user paths with real inputs, fix local defects and verify the result end to end.",
 )
 
 _ROLE_MISSIONS = {
@@ -273,8 +283,12 @@ def _instructions(role: str, *, technical_only: bool = False) -> str:
                   "Distinguish predictions from observations.", *output)
     elif role not in {"investigator", "implementer"}:
         mission += (_RETURN_TASTE,)
-    if role in {"implementer", "focused-implementer"}:
+    executor = role in {"implementer", "focused-implementer"}
+    if executor:
         mission += _EXECUTOR_MISSION
+    if role not in EXTERNAL_RELAYS:
+        checks = executor or role in {"investigator", "reviewer", "verifier"}
+        mission += (_OWNED_COMMANDS + (_LOCAL_CHECKS if checks else ""),)
     boundaries = _SHARED_BOUNDARIES
     if role in EXTERNAL_RELAYS:
         boundaries += ("No other tools or actions. No file access, nested agents or direct vendor calls.",)

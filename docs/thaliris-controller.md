@@ -6,7 +6,7 @@ and one selected procedure with `controller-instructions --section <name>`.
 
 ## Start
 
-Read INDEX/design docs. Unfamiliar? Find tools/examples.
+Read INDEX/design docs. Unfamiliar? Tools/examples.
 READY? Run alone via Hook
 `--root '<repo>' task-start '<goal>' --authority-json '<compact JSON object>'`
 UTF-8 JSON human_instruction, boundary, invariants, acceptance.
@@ -38,7 +38,7 @@ Equal quality? Min total cost (rounds/handoffs/checks/rework,
 uncached input, paid cache reads, output including reasoning).
 Authorized spawn overrides keep role. model+reasoning_effort
 or omit both (Hook defaults).
-Complex facts/checks Sol/high. Routine reason/review Astra/medium OK.
+Complex facts/checks Sol/high. Routine reason/review Astra/medium.
 Honor user choices. Reserve xhigh for specific risks.
 
 ## Handoff
@@ -52,8 +52,7 @@ sources, why, counterevidence, gaps, declared check IDs, managed --root. Leave m
 ## Acceptance
 
 Verify user paths and visible output vs full user goal.
-Weigh FINAL thaliris-claims,
-adverse evidence per candidate/criterion in task-judge.
+Weigh FINAL thaliris-claims, adverse evidence per candidate/criterion in task-judge.
 task-check then task-verify --check ID for compiled requirements.
 Keep judgment-only requirements, VERIFICATION_WITHHELD.
 Finish independent work first. One long native wait per needed unfinished direct child. Never poll or sleep. Check status once on wake-only. UNKNOWN without proof.
@@ -191,6 +190,13 @@ Default delegated routing,
 fresh isolation, readonly restrictions and explicit Astra authorization otherwise hold.
 
 ## Task recovery
+
+For a remaining-cost decision the owning Controller can request
+`--task-id <id> task-recovery --usage`. It reads local native receipts for the
+Controller's time window and bound children. It can include concurrent work
+in the same thread. Partial figures omit unobserved activity and unpriced
+models. External provider costs are separate. A short summary also accompanies
+closure. Neither changes acceptance, authority, routing or the task revision.
 
 On CURRENT_CONTINUATION continue or explicitly abandon using the exact task-abandon
 packet. Native termination and Controller disposition are different facts.
@@ -336,8 +342,10 @@ hashes, attestations and lifecycle details out of that prose and report blocked 
 
 ### Choose the next deliverable
 
-Controller owns direction, routing, context selection and global acceptance. For every
-dispatch or supplement, ask what must come back and which decisions are still open.
+Controller owns direction, routing, context selection and global acceptance.
+Reuse a valid outcome or existing tool where it covers the work. Combine
+pre-decided operations until an exception or judgment could change the next
+step. Delegate the remaining outcome with the decisions still open.
 Reassess when the phase, evidence or quality bar changes, after compaction or recovery,
 and throughout persistent mode. Apply the current user's instructions and frozen
 constraints afresh. Previous roles, prices, settings and available capacity do not
@@ -434,8 +442,11 @@ Leave `next_dispatch` alone for these updates. A new deliverable, incompatible
 role or work after FINAL needs a fresh handoff if delegated.
 Retain evidence and decisions across the change. Give a fresh Investigator separable
 bulk discovery or independent cold reads with precise questions and source pointers.
-Reuse established findings. A fresh child may need to rebuild a warm prefix.
-Cache hits are never guaranteed.
+For independent new work, weigh the cost of rebuilding a warm prefix against the
+reads it could avoid over the work left. A cache hit still costs tokens.
+Recent reads on task entry or resume describe the previous prefix only.
+Near completion a rebuild can cost more. Never discard contrary evidence,
+required coverage or an active owner to reach a token target.
 
 When a design affects acceptance, select its exact section and derive a user action
 and observable result. Check the user's actual entry point, main interaction, narrow
@@ -930,8 +941,12 @@ the real workflow unverified. If access is limited, report exactly what the
 available evidence covers and what remains unknown. A read-only verifier checks
 existing results. Do not assign it a new script or interactive session.
 
-Ask for the evidence a pending decision needs. A claim can connect the
-criterion to an observed result, its source and any counterexample or gap.
+Ask what could make a convincing result wrong. Give reviewers access to the
+source needed to check those failures, even when a summary looks complete.
+Send a mid-task update when it changes a pending decision, including a
+conflict with another owner. Keep ordinary progress and local retries with
+the executor. A claim can connect the criterion to an observed result, its
+source and any counterexample or gap.
 Avoid requesting a second account of the same finding in prose or `task-observe`.
 Keep raw logs local. Rechecking the executor's diff, logs or runtime while
 waiting duplicates work. When no independent global decision remains, wait for
@@ -1219,7 +1234,7 @@ check exact native status once and use valid completion once. After timeout, rea
 the dependency and available independent work. Avoid repeated uninformative waits.
 Executors observe their own tests, builds, CI and external processes with their tools.
 
-For your own expected-long, finite, noninteractive command or CI observation, invoke `<installed pinned runner> execution-wait --tool-source`. This command supplies the packaged tool helper and exact usage; keep observation in one functions.exec call. Short, interactive, unsupported or unowned operations use their native tool; missing capability must not block authorized work. A running outer cell is a Host boundary: continue only its exact cell with functions.wait, requesting a supported long yield when no decision is pending. Do not relaunch its command or equate progress, timeout or tool termination with completion. Runtime interruption and automatic recovery remain UNKNOWN without direct evidence.
+Use an existing check or a small native loop when it already handles the work. For owned finite noninteractive waits or a sequence needing stop-on-surprise and recoverable evidence, fetch `<installed pinned runner> execution-wait --tool-source` inside functions.exec. Use observeOwnedCommand or runOwnedChecks. Keep judgment and exceptions visible. Missing capability must not block authorized work. Continue only the exact running outer cell with functions.wait, requesting a supported long yield when no decision is pending. Do not relaunch its command or equate progress, timeout or tool termination with completion. Runtime interruption and automatic recovery remain UNKNOWN without direct evidence.
 
 After user/model steering or turn interruption, an earlier dependency view may be stale.
 Use one exact current status snapshot when needed before waiting again. Wait only when the

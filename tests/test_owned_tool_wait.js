@@ -1,5 +1,129 @@
 const assert = require("node:assert/strict");
-const {waitOwnedCommand, observeOwnedCommand} = require("../tools/owned_tool_wait.js");
+const {waitOwnedCommand, observeOwnedCommand, runOwnedChecks} = require("../tools/owned_tool_wait.js");
+
+async function testChecks() {
+  const first = {cmd: "check", workdir: "dir with spaces", sandbox_permissions: "use_default",
+    max_output_tokens: 42};
+  const steps = [{...first, expect: /ok|ok\r?\n/}, {cmd: "quiet", expect: ""}];
+  const start = {session_id: 3, output: "o"};
+  const end = {exit_code: 0, output: "k\r\n"};
+  const silent = {exit_code: 0, output: ""};
+  const launches = [];
+  const native = {
+    exec_command: async args => {
+      launches.push(args);
+      return launches.length === 1 ? start : silent;
+    },
+    write_stdin: async args => {
+      assert.deepEqual(args, {session_id: 3, chars: "", yield_time_ms: 300000, max_output_tokens: 42});
+      return end;
+    },
+  };
+  // Invalid plans are rejected before even the first command starts.
+  for (const bad of [[], [steps[0], {cmd: "no expectation"}], [{...steps[0], tty: true}]])
+    await assert.rejects(runOwnedChecks(native, bad));
+  await assert.rejects(runOwnedChecks({exec_command: native.exec_command}, steps));
+  assert.deepEqual(launches, []);
+  const batch = await runOwnedChecks(native, steps);
+  assert.deepEqual(launches, [first, {cmd: "quiet"}]);
+  assert.deepEqual(batch.evidence, [[start, end], [silent]]);
+  assert.equal(batch.summary.semantic_done, false);
+  assert.equal(batch.summary.stopped_at, undefined);
+  assert.deepEqual(batch.summary.steps.map(s => [s.matched, s.observations, s.output]),
+    [[true, 2, "ok\r\n"], [true, 1, ""]]);
+
+  const kept = new Map();
+  global.store = (k, v) => kept.set(k, v);
+  global.load = k => kept.get(k);
+  try {
+    const added = {...silent, timing_ms: 30};
+    const observed = {exit_code: 0, output: "warning"};
+    const queue = [added, added, added, observed];
+    const withStorage = {...native, exec_command: async () => queue.shift()};
+    const ready = await runOwnedChecks(withStorage, [steps[1], steps[1]]);
+    assert.equal(ready.matched, 2);
+    assert.ok(!("evidence" in ready) && !("observation" in ready));
+    const stopped = await runOwnedChecks(withStorage, [steps[1], steps[1], steps[1]]);
+    assert.equal(stopped.stopped_at, 1);
+    assert.equal(stopped.observation.output, "warning");
+    assert.deepEqual(load(ready.evidence_key), [[added], [added]]);
+    assert.deepEqual(load(stopped.evidence_key), [[added], [observed]]);
+    global.store = () => {throw new Error("full");};
+    const fallback = await runOwnedChecks({...native, exec_command: async () => silent}, [steps[1]]);
+    assert.deepEqual(fallback.evidence, [[silent]]);
+  } finally {
+    delete global.store;
+    delete global.load;
+  }
+
+  // A nonempty warning anywhere, including before a matching last line, matters.
+  const guard = [{cmd: "first", expect: /^ok$/m}, steps[1]];
+  for (const [result, status] of [
+    [{exit_code: 0, output: "warning\nok"}, "TERMINAL"],
+    [{exit_code: 0, output: "ok\n"}, "TERMINAL"],
+    [{exit_code: 1, output: "ok"}, "TERMINAL"],
+    [{exit_code: 0, output: "ok", status: "ABORTED"}, "UNKNOWN"],
+    [{exit_code: 0, output: "ok", truncated: true}, "UNKNOWN"],
+    [{exit_code: 0, output: "ok", original_token_count: "bad"}, "UNKNOWN"],
+    [{session_id: -1, output: "ok"}, "UNKNOWN"],
+    [{exit_code: 0, output: "ok", session_id: 9}, "UNKNOWN"],
+    [{exit_code: 0, output: "ok", isError: true}, "UNKNOWN"],
+    [{exit_code: 0}, "UNKNOWN"],
+    [{exit_code: "0", output: ""}, "UNKNOWN"],
+    [{output: "ok"}, "UNKNOWN"],
+    [{exit_code: 0, output: "Warning: truncated output (original token count: 60)"}, "UNKNOWN"]
+  ]) {
+    let attempts = 0;
+    const {summary, evidence} = await runOwnedChecks({...native,
+      exec_command: async () => {attempts++; return result;}
+    }, guard);
+    assert.equal(attempts, 1);
+    assert.deepEqual(evidence, [[result]]);
+    assert.equal(summary.stopped_at, 0);
+    assert.equal(summary.steps[0].status, status);
+    assert.ok(summary.steps[0].reason);
+    assert.ok(!summary.steps[0].matched);
+  }
+  let attempts = 0;
+  const error = await runOwnedChecks({...native, exec_command: async () => {
+    attempts++;
+    throw Error("uncertain launch");
+  }}, steps);
+  assert.equal(attempts, 1);
+  assert.equal(error.summary.steps[0].status, "UNKNOWN");
+  assert.match(error.summary.steps[0].reason, /uncertain launch/);
+  const changed = {session_id: 4, output: "not this session"};
+  const switched = await runOwnedChecks({exec_command: async () => start,
+    write_stdin: async () => changed}, steps);
+  assert.deepEqual(switched.evidence, [[start, changed]]);
+  assert.equal(switched.summary.steps[0].session_id, 3);
+  assert.equal(switched.summary.steps[0].status, "UNKNOWN");
+
+  const signal = {aborted: false};
+  const cancel = await runOwnedChecks({...native, exec_command: async () => {
+    signal.aborted = true;
+    return silent;
+  }}, [steps[1], steps[1]], {signal});
+  assert.equal(cancel.summary.stopped_at, 0);
+  assert.match(cancel.summary.steps[0].reason, /Cancellation/);
+  assert.deepEqual(cancel.evidence, [[silent]]);
+  const never = await runOwnedChecks(native, steps, {signal});
+  assert.equal(never.summary.steps[0].observations, 0);
+  assert.equal(launches.length, 2);
+
+  const long = {exit_code: 0, output: "a".repeat(500)};
+  const source = {...native, exec_command: async () => long};
+  const check = [{cmd: "verbose", expect: /a{500}/}];
+  const compact = await runOwnedChecks(source, check);
+  assert.equal(compact.summary.steps[0].matched, true);
+  assert.equal(compact.summary.steps[0].chars, 500);
+  assert.ok(compact.summary.steps[0].tail.length < long.output.length);
+  assert.deepEqual(compact.evidence, [[long]]);
+  const overflow = await runOwnedChecks(source, [{cmd: "verbose", expect: /a{10}/}, steps[1]],
+    {maxBufferedChars: 10});
+  assert.equal(overflow.summary.steps[0].status, "UNKNOWN");
+  assert.deepEqual(overflow.evidence, [[long]]);
+}
 
 (async () => {
   let calls = 0;
@@ -61,5 +185,6 @@ const {waitOwnedCommand, observeOwnedCommand} = require("../tools/owned_tool_wai
   }, write_stdin: selectedTools.write_stdin}, {}, selection);
   assert.equal(unknown.status, "UNKNOWN");
   assert.equal(failedLaunches, 1);
+  await testChecks();
   process.stdout.write("owned tool wait: PASS\n");
-})().catch(error => {process.stderr.write(String(error)); process.exitCode = 1;});
+})().catch(error => {process.stderr.write(error.stack); process.exitCode = 1;});

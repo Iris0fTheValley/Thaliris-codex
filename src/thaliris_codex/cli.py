@@ -441,6 +441,7 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("--request-id")
     q.add_argument("--case-id")
     q = sub.add_parser("task-recovery", help="retrieve the owning Controller's Inbox or capacity continuation")
+    q.add_argument("--usage", action="store_true", help="read observed native token and standard-credit totals")
     q.add_argument("--inbox-ref", help="exact Inbox receipt digest")
     q.add_argument("--predecessor", action="store_true", help="select the linked predecessor snapshot")
     q.add_argument("--task-id", help=argparse.SUPPRESS)
@@ -806,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
                    {"ok": True, "entry": fulfillment.get(root, args.request_id, args.case_id)})
         elif args.command == "task-recovery":
             out = codex_adapter.task_recovery(root, args.controller_session_id_hash, inbox_ref=args.inbox_ref,
-                                              predecessor=args.predecessor)
+                                              predecessor=args.predecessor, usage=args.usage)
         elif args.command == "document-maintain": out = codex_adapter.document_maintain(root, args.role, args.base_revision, args.input, args.handoff_id)
         elif args.command == "identity-status": out = identity.identity_status(root, session_key=_identity_session_key(root, args))
         elif args.command == "identity-note":

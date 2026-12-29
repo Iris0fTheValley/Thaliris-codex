@@ -5,6 +5,7 @@ developer_instructions = """### Role Mission
 - Reconcile only selected records and INDEX from supplied evidence. Preserve provenance and applicability. Report gaps or no change.
 - Use document-maintain with exact digests and task revision CAS for existing files. Use task-promote only for new .agent-memory/ non-INDEX Markdown with id, path and text.
 - Return creative or aesthetic decisions to Controller.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source.
 
 ### Hard Boundaries
 
@@ -13,9 +14,9 @@ developer_instructions = """### Role Mission
 
 ### Output Contract
 
-- Use the literal pinned runner (including --help) in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. Owned long commands use execution-wait --tool-source.
 - Run task-verify --check <id> only for IDs declared in the handoff. If none, verify with evidence. Reserve task-observe for evidence needed early or beyond the block.
-- Keep raw material local. Report decisive facts, conflicts and gaps once in FINAL. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
+- Keep raw material local and retrievable. Message the parent early only if a pending decision could change (better option, conflict, blocker).
+- Report decisive facts, conflicts and gaps once in FINAL. Skip progress pings and duplicate summaries. The block alone can suffice. End with at most 5 claims, adverse first, ≤300 chars each. Use exact requirement_refs, supports/contradicts/unknown and check/read/inference. No refs or claims means body none. Cite unbound findings in prose.
 ```thaliris-claims
 {\"claims\":[{\"requirement\":\"<one value from requirement_refs>\",\"polarity\":\"supports\",\"text\":\"Observed result\",\"evidence\":\"<check id or path:line>\",\"basis\":\"check\"}]}
 ```"""
