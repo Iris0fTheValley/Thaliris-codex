@@ -4,7 +4,9 @@
 
 让工具接着做下一步，直到结果可能改变选择。例如，一组有明确预期的检查可以共用一次模型调用。遇到异常输出，即使命令退出码是 0 也要停下来核对。判断质量、解释失败、取舍和最终验收仍由相应负责人承担。
 
-简单检查优先复用已有测试或原生循环。需要等待、核对完整输出或保留原始回执时，固定入口的 `execution-wait --tool-source` 提供 `runOwnedChecks` 和单命令 `observeOwnedCommand`。已知预期可以是精确字符串或匹配完整输出的正则，包含换行。工具只跟踪自己启动的命令。执行状态不明时，先查原进程或持久回执。使用 `load(evidence_key)[i]` 在同一工具会话内复查原始返回值，步骤从 0 开始。不支持存储时直接返回 `evidence`。需要跨会话交接时保留可重新打开的原件。
+简单检查优先复用已有测试或原生循环。需要等待、核对完整输出或保留原始回执时，固定入口的 `execution-wait --tool-source` 提供 `runOwnedChecks` 和单命令 `observeOwnedCommand`。已知预期可以是精确字符串或匹配完整输出的正则，包含换行。工具只跟踪自己启动的命令。执行状态不明时，先查原进程或持久回执。
+
+默认遇到首个异常就停。仅当同一版本的检查彼此独立，且失败后仍可继续时，才传入 `{independent: true}`。为各步的 `exception` 指定正整数 `exit_code` 和精确的非空完整诊断 `expect`。两者都匹配且输出与成功预期不同，才会把失败记入 `exceptions` 后继续。其他异常、取消或状态不明都会停止。按步骤索引在同一工具会话用 `load(evidence_key)[i]` 复查原始返回值，无存储时看 `evidence[i]`。跨会话交接时保留可重新打开的原件。
 
 ## 什么时候读用量
 
@@ -27,7 +29,9 @@ python tools/agent_tree_audit.py --usage --root <thread-uuid> --sessions-dir <co
 
 ## Usage and coverage
 
-Combine known operations until a result could change the next decision. Prefer existing tests or a simple native loop. For finite noninteractive checks with waits or retained evidence, retrieve `execution-wait --tool-source` from the pinned runner. Its `runOwnedChecks` matches the entire output including line endings and stops on the first exception, even on exit zero. Inspect `load(evidence_key)[i]` in the same tool session or `evidence[i]` on direct return. Keep durable originals for handoff. Reconcile an uncertain launch before doing anything that could repeat it.
+Combine known operations until a result could change the next decision. Prefer existing tests or a simple native loop. For finite noninteractive checks with waits or retained evidence, retrieve `execution-wait --tool-source` from the pinned runner. Its `runOwnedChecks` matches the entire output including line endings and stops on the first exception by default, even on exit zero. Reconcile an uncertain launch before doing anything that could repeat it.
+
+Use `{independent: true}` only when each check can run on the same revision regardless of the others. For a known failure, declare a step's `exception` with a positive integer `exit_code` and a specific nonempty full diagnostic in `expect`. Only a match on both, distinct from successful output, goes into `exceptions` and lets the sequence continue. Unexpected results, cancellation and uncertainty stop it. Use the step index to inspect `load(evidence_key)[i]` in the same tool session or `evidence[i]` on direct return. Keep durable originals for handoff.
 
 When recent cache reads dominate, task start or resume can show a cost comparison to the owner. It never forces a context switch. Closure shares a roughly 16 MiB tail budget across uncompressed files. For details on an active task use the pinned runner with `--root <project> --task-id <id> task-recovery --usage`. Both reports start at the first controller binding and cover the controller thread, including interleaved work, and bound native children. Older tasks without a start time return `unknown`. The offline command above uses the installed adapter environment and the entire indexed native tree. Both time bounds are optional. The start is inclusive and the end exclusive. Compressed histories need Python 3.14+ or optional `zstandard`.
 

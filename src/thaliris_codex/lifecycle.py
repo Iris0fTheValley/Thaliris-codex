@@ -2111,8 +2111,12 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
         if event == "SubagentStart":
             return _subagent_start_output(root, payload)
         if event == "SubagentStop":
-            _best_effort_record(_record_subagent_stop, root, payload)
-            return ""
+            try:
+                result = _record_subagent_stop(root, payload)
+                return result if isinstance(result, str) else ""
+            except Exception:
+                # No recovery advice may block a child without a committed receipt.
+                return ""
         if event == "PreToolUse" and normalized in _FRESH_CHILD_REUSE_TOOL_NAMES:
             target = _managed_handoff_target(root, payload)
             if target is not None and target.get("stop_observed") is not None:
@@ -2198,15 +2202,92 @@ def _controller_evidence_context(root: Path, payload: dict[str, Any], *, compact
         return _controller_evidence_delta(root, payload, compact=compact)
 
 
+def _retry_return(child: dict) -> bool:
+    diagnostic = child.get("claim_ingest") or {}
+    return any(str(diagnostic.get(field, "")).startswith("error:") for field in ("claims", "usage"))
+
+
+_STATUS_TOOLS = {"wait_agent", "list_agents", "interrupt_agent", "close_agent"}
+
+
+def _collect_stopped_returns(root: Path, ledger: dict, payload: dict, results: list, *, retry: bool) -> bool:
+    """Join exact completions to the snapshot before projecting *any* claim.
+
+    A matching Stop and list body may both predate the final response.
+    Consult the bounded index once per Stop, then only on explicit snapshots
+    or reentry. A still-visible live turn always wins over history.
+    """
+    session = payload.get("session_id")
+    if (not isinstance(session, str) or len(session) != 36 or not _controller_context_recipient(payload)
+            or not lifecycle_stamp_compatible(ledger)):
+        return False
+    live = {id(row) for row, status, _ in results if _native_terminal_status(status) in {"pending_init", "running"}}
+    candidates = [row for row in ledger["children"] if isinstance(row, dict)
+                  and row.get("managed") is True and row.get("handoff_bound") is True
+                  and type(row.get("stop_observed")) is int and (retry or "stop_lookup" not in row)
+                  and id(row) not in live and not row.get("native_status_conflict")
+                  and (row.get("native_status_identity_scope") != "exact_turn" or _retry_return(row))
+                  and row.get("native_terminal_status") in {None, "pending_init", "running", "not_found", "completed"}
+                  and not row.get("native_turn_identity_unknown") and not row.get("external")
+                  and row.get("management_disposition") != _DISPOSED
+                  and _parent_binding_matches(ledger, row, require_live=False)]
+    if not candidates or _session_fenced(root, _identity_hash(session)) or _undisposed_identity_conflicts(ledger):
+        return False
+    from . import native_returns
+    # Missing rollouts must not pin the first page. Read fresh Stops first,
+    # then the least recently checked page on explicit snapshots.
+    rotate = len(candidates) > native_returns.BATCH_LIMIT and retry
+    candidates.sort(key=lambda row: row.get("stop_lookup", 0))
+    candidates = candidates[:native_returns.BATCH_LIMIT]
+    roots = {row.get("handoff_id"): row for row in ledger["children"] if row.get("depth") == 1}
+    found = native_returns.completed_turns(_host_home_path(), session, candidates, roots)
+    mark = rotate or any("stop_lookup" not in row for row in candidates)
+    if mark:
+        ledger["sequence"] += 1
+    for child in candidates:
+        if mark:
+            child["stop_lookup"] = ledger["sequence"]
+        if result := found.get(child["agent_id_hash"]):
+            recorded = _record_native_terminal(ledger, child, "completed", "task_complete")
+            if not (result["completed"] or "").strip():
+                # An exact empty result cannot certify an older snapshot's text.
+                if child.get("native_return_ref"):
+                    child["native_status_conflict"] = True
+                else:
+                    child["native_return_ref"] = None
+            results.append((child, result, recorded))
+    return mark or bool(found)
+
+
+def _commit_native_results(root: Path, task_id: str, ledger: dict, results: list, source: str) -> bool:
+    path = _lifecycle_path(root, task_id)
+    entries = _terminal_result_entries(results)
+    task, projected = _record_child_results(root, task_id, ledger, entries, source) if entries else (None, [])
+    _write_child_result(root, task, path, ledger, *(entry[0] for entry in entries), projected=projected)
+    return task is not None
+
+
 def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: bool) -> str:
     task_id = core.selected_task(root)
     session_hash = _session_id_hash(payload)
     if session_hash is None or task_id is None or active_controller_owner(root, task_id) != session_hash:
         return ""
-    if compact and not _reentry_allowed(root, payload, session_hash):
+    operation = _context_operation(payload) if not compact else None
+    reentry = compact or operation == "task-recovery"
+    if reentry and not _reentry_allowed(root, payload, session_hash):
         return ""
     anchor = task_authority.check(root)
     state = core._load_state(root)
+    try:
+        ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
+        tool = payload.get("tool_name") or payload.get("tool")
+        results = []
+        if (anchor and state.get("status") == "ACTIVE" and not (isinstance(tool, str) and _tool_basename(tool) in _STATUS_TOOLS)
+                and _collect_stopped_returns(root, ledger, payload, results, retry=reentry)
+                and _commit_native_results(root, task_id, ledger, results, "task_complete")):
+            state = core._load_state(root)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        ledger = {}
     try:
         lines = verification_lines(root, state, anchor["contract"] if anchor is not None else None)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
@@ -2224,16 +2305,16 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     # A fresh bootstrap has no owner yet. Its task-start callback is the
     # first place to report a configuration problem to the checked owner.
     managed_entry = compact or (
-        _direct_context_root(payload) == root and _context_operation(payload) in {"task-start", "codex-bootstrap"}
+        operation in {"task-start", "codex-bootstrap"} and _direct_context_root(payload) == root
         and _reentry_allowed(root, payload, session_hash))
     owner_hint = ""
     if managed_entry and anchor and anchor["status"] == "ACTIVE":
         owner_hint = "\n".join(filter(None, (work_prompts.owner_notice(root), _role_notice(root, anchor))))
-        if (payload.get("source") == "resume" if compact else _context_operation(payload) == "task-start"):
+        if (payload.get("source") == "resume" if compact else operation == "task-start"):
             from .usage_projection import context_hint
             owner_hint = "\n".join(filter(None, (owner_hint, context_hint(_host_home_path(), payload["session_id"]))))
         # A tool workdir inside the target can hide the Host's launch cwd from bootstrap.
-        if not compact and _context_operation(payload) == "task-start":
+        if operation == "task-start":
             from . import codex_bootstrap
             cwd, workdir = payload.get("cwd"), payload["tool_input"].get("workdir")
             if isinstance(cwd, str) and isinstance(workdir, str) and Path(workdir).is_relative_to(root):
@@ -2242,7 +2323,6 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
                     pointer = f"Target entry {json.dumps(target['entry'], ensure_ascii=False)}. {target['guidance']}"
                     owner_hint = "\n".join(filter(None, (owner_hint, pointer)))
     try:
-        ledger = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
         if state.get("status") == "ACTIVE":
             if anchor is not None and (
                     (_open_native_dependencies(ledger) or _exceptional_handoffs(ledger)) if compact else
@@ -2258,18 +2338,27 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
             pending_stop = max((child["stop_observed"] for child in ledger["children"]
                 if isinstance(child, dict) and child.get("depth") == 1 and child.get("managed") is True
                 and type(child.get("stop_observed")) is int and child.get("management_disposition") != _DISPOSED
-                and not child.get("native_status_conflict") and not _native_execution_terminal(child)), default=0)
+                and not child.get("native_status_conflict") and not child.get("stop_waitable")
+                and not _native_execution_terminal(child)), default=0)
         unassociated = [{"handoff_id": item["handoff_id"], "role": item["role"],
                         "parent_handoff_id": item["root_handoff_id"] if item.get("depth") == 2 else None}
                        for item in ledger["children"]
                        if item.get("managed") is True and item.get("handoff_bound") is True
                        and item.get("handoff_id") and item["handoff_id"] not in handoffs]
         # A final message whose claims could not be ingested must not vanish.
-        failed = [{"handoff_id": item["handoff_id"], "claims": item["claim_ingest"]["claims"]}
-                  for item in ledger["children"]
-                  if isinstance(item, dict) and isinstance(item.get("claim_ingest"), dict)
-                  and str(item["claim_ingest"].get("claims", "")).startswith("error:")
-                  and item.get("handoff_id") in handoffs and "claims" not in handoffs[item["handoff_id"]]]
+        failed = []
+        for item in ledger["children"]:
+            if item.get("handoff_id") not in handoffs:
+                continue
+            error = (item.get("claim_ingest") or {}).get("claims", "")
+            if item.get("stop_capture_error"):
+                error = "error:INBOX_" + item["stop_capture_error"]
+            elif item.get("legacy_return_mismatch"):
+                error = "error:PREVIOUS_INSTALLATION_DIFFERENT_RETURN"
+            elif item.get("native_status_conflict"):
+                error = "error:CONFLICTING_NATIVE_RESULTS"
+            if error.startswith("error:"):
+                failed.append({"handoff_id": item["handoff_id"], "claims": error})
         if failed and state.get("status") == "ACTIVE":
             lines = {**lines, "Claims": {**lines.get("Claims", {}), "ingest_errors": failed[:_PACKET_LIST_MAX],
                                          "ingest_errors_total": len(failed)}}
@@ -2283,8 +2372,20 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     try:
         pending = recovery.inbox_pending(root, task_id)
         if pending:
-            packet["inbox_pending"] = {"refs": pending[:_PACKET_LIST_MAX], "total": len(pending)}
-    except (OSError, ValueError):
+            # On reentry, surface only the receipts with adverse findings from
+            # unfinished turns. A draft never supplies support or alters Core.
+            staged = {ref: row for row in ledger.get("children", []) if not _native_execution_terminal(row)
+                      and not row.get("native_status_conflict") and row.get("management_disposition") != _DISPOSED
+                      for ref in row.get("stop_reports", ())}
+            visible = [ref for ref in pending if ref not in staged]
+            if reentry:
+                adverse = [ref for ref in pending if ref in staged and any(
+                    claim["polarity"] != "supports" for claim in _return_claims(root, task_id, staged[ref], ref))]
+                visible = adverse + visible
+            if visible:
+                packet["inbox_pending"] = {"refs": visible[:_PACKET_LIST_MAX], "total": len(visible),
+                    "review": "Unprojected reports may contain counterevidence. Use task-recovery --inbox-ref."}
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         packet["inbox_pending"] = {"status": "UNKNOWN"}
     routing = _installed_routing(anchor) if compact else ""
     first_screen = recovery_context.recovery_first_screen(
@@ -3376,7 +3477,8 @@ def _spawn_parent_matches(root: Path, record: dict[str, Any], payload: dict[str,
     return not _matches_abandoned_spawn(root, payload)
 
 
-def _bound_child_record(state: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+def _bound_child_record(state: dict[str, Any], payload: dict[str, Any], *,
+                        allow_ended_report: bool = False) -> dict[str, Any] | None:
     agent_id = payload.get("agent_id")
     native_type = _native_spawn_agent_type({"tool_input": payload})
     session, turn = _session_id_hash(payload), _turn_id_hash(payload)
@@ -3392,7 +3494,8 @@ def _bound_child_record(state: dict[str, Any], payload: dict[str, Any]) -> dict[
         and child.get("management_disposition") != "ABANDONED_DEPENDENCY"
         and isinstance(child.get("handoff_id"), str)
         and _parent_binding_matches(state, child, require_live=False)
-        and not _native_execution_terminal(child) and not child.get("native_status_conflict")]
+        and (allow_ended_report or not _native_execution_terminal(child))
+        and not child.get("native_status_conflict")]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -4809,41 +4912,83 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
     return bound
 
 
-def _record_subagent_stop(root: Path, payload: dict[str, Any]) -> bool:
+def _record_subagent_stop(root: Path, payload: dict[str, Any]) -> bool | str:
+    """Save a proposed return. Even the last handler cannot predict Host continuation."""
     task_id = _active_task_id(root)
-    agent_id = payload.get("agent_id")
-    native_agent_type = _native_spawn_agent_type({"tool_input": {"agent_type": payload.get("agent_type")}})
-    session_id_hash = _session_id_hash(payload)
-    turn_id_hash = _turn_id_hash(payload)
-    if task_id is None or not isinstance(agent_id, str) or not agent_id or native_agent_type is None or session_id_hash is None or turn_id_hash is None:
+    if task_id is None or payload.get("fenced") is True:
         return False
     with task_authority._lock(root):
-        if _active_task_id(root) != task_id or _session_fenced(root, session_id_hash):
+        if (_active_task_id(root) != task_id or _session_fenced(root, _session_id_hash(payload))
+                or _abandoned_child_fenced(root, payload)):
             return False
         path = _lifecycle_path(root, task_id)
         state = _load_lifecycle(path, task_id)
-        child_hash = _identity_hash(agent_id)
-        for child in state["children"]:
-            if (
-                child.get("agent_id_hash") == child_hash
-                and child.get("agent_type") == native_agent_type
-                and child.get("session_id_hash") == session_id_hash
-                and child.get("turn_id_hash") == turn_id_hash
-                and child.get("managed") is True
-                and child.get("stop_observed") is None
-            ):
-                state["sequence"] = int(state.get("sequence", 0)) + 1
-                child["stop_observed"] = state["sequence"]
-                # An optional hook observation is not native terminal proof.
-                # Preserve naturally returned execution evidence in either order.
-                _runtime_metadata(state, payload)
-                # The final message of this exact handoff: Core ingests its typed claims; a
-                # message without a block leaves Core's marker. The stop is recorded either way.
-                task_state, projected = _record_child_results(root, task_id, state, [
-                    (child, payload.get("last_assistant_message"), True, payload.get("model"))], "SubagentStop")
-                _write_child_result(root, task_state, path, state, child, projected=projected)
-                return True
-    return False
+        child = _bound_child_record(state, payload, allow_ended_report=True)
+        if child is None or not lifecycle_stamp_compatible(state):
+            return False
+        anchor = task_authority.check(root)
+        if anchor is None and state.get("owner_session_id_hash") != child["session_id_hash"]:
+            return False
+        message = payload.get("last_assistant_message")
+        ref = None
+        if isinstance(message, str) and message.strip() and not child.get("external"):
+            try:
+                ref = _return_receipt(root, task_id, child, message)
+            except (OSError, TypeError, ValueError, KeyError) as exc:
+                child["stop_capture_error"] = type(exc).__name__
+        active = payload.get("stop_hook_active") is True
+        if (child.get("stop_observed") is not None and ref == child.get("stop_receipt")
+                and active == child.get("stop_hook_active", False) and not child.get("stop_capture_error")):
+            return False
+        state["sequence"] = int(state.get("sequence", 0)) + 1
+        child["stop_observed"] = state["sequence"]
+        child["stop_hook_active"] = active
+        child.pop("stop_waitable", None)
+        child.pop("stop_lookup", None)
+        model = payload.get("model")
+        child.update(stop_receipt=ref, stop_observed_at_ns=time.time_ns(),
+                     stop_model=model if ref and isinstance(model, str) and 0 < len(model) <= 128 else None)
+        if ref is not None:
+            child.pop("stop_capture_error", None)
+            reports = child.setdefault("stop_reports", [])
+            if ref not in reports:
+                reports.append(ref)
+                del reports[:-MAX_RAW_RECORDS]
+        _runtime_metadata(state, payload)
+        if _native_execution_terminal(child):
+            # A late Stop can corroborate a body or expose a concern. It cannot
+            # supply a missing terminal body, revise a result or reopen a grant.
+            corroborated = (message,) if ref and ref == child.get("native_return_ref") else ()
+            task_state, projected = _record_child_results(root, task_id, state, [(child, corroborated)],
+                                                          child["native_terminal_source"])
+            _write_child_result(root, task_state, path, state, child, projected=projected)
+            return True
+        reason = None
+        if (anchor and ref and not active and not payload.get("readonly") and _pending_parent_live(state, child)
+                and child.get("native_terminal_status") != "not_found" and not _undisposed_identity_conflicts(state)):
+            try:
+                from . import revision_feedback
+                reason = revision_feedback.offer(root, task_id, state, child, payload)
+            except Exception:
+                # Optional producer failure never loses the underlying report.
+                reason = None
+        if reason:
+            child["stop_waitable"] = True
+        _write_capture(path, state)
+        return json.dumps({"decision": "block", "reason": reason}) if reason else True
+
+
+def _return_receipt(root: Path, task_id: str, child: dict, message: str) -> str:
+    return recovery.inbox_append(root, task_id, "claims", child["handoff_id"],
+                                 {"message": message, "agent_id_hash": child["agent_id_hash"]})
+
+
+def _return_claims(root: Path, task_id: str, child: dict, digest: str) -> list[dict]:
+    receipt = recovery.inbox_get(root, task_id, digest)
+    if (receipt.get("kind") != "claims" or receipt.get("handoff_id") != child["handoff_id"]
+            or receipt.get("task_id") != task_id or receipt["raw"].get("agent_id_hash") != child["agent_id_hash"]):
+        raise ValueError("unbound return receipt")
+    return core.parse_claim_block(receipt["raw"]["message"])["claims"]
 
 
 def _usage_outcome(child: dict[str, Any]) -> str:
@@ -4896,12 +5041,47 @@ def _observe_native_supports(task: dict, handoff: dict, agent_hash: str, message
         core.append_observations(task, entries)
 
 
+def _observe_earlier_reports(root: Path, task: dict, child: dict, handoff: dict, refs: set[str]) -> None:
+    """Keep displaced adverse findings reviewable without projecting draft support.
+
+    A normal child observation is an open obligation, independent of the
+    handoff's single final claims marker. Preserve original Inbox bytes for
+    unassigned, malformed, partial and otherwise unprojectable reports.
+    """
+    from .codex_adapter import namespaced_observation
+
+    if not refs or handoff["producer"] != "handoff:" + handoff["id"] or "executor_host" in handoff:
+        return
+    locators = {item["id"]: item["locator"] for item in task["evidence_refs"]}
+    seen = {(ref, row["text"], locators.get(source), row.get("claim", {}).get("polarity"))
+            for row in task["evidence_continuity"]["observations"] if row["handoff_id"] == handoff["id"]
+            for ref in row["requirement_refs"] for source in row["source_refs"]}
+    for digest in sorted(refs):
+        entries = []
+        for claim in _return_claims(root, task["task_id"], child, digest):
+            ref, locator = claim["requirement"], claim["evidence"]
+            if claim["polarity"] == "supports" or ref not in handoff["requirement_refs"]:
+                continue
+            text = f'Prior report ({claim["polarity"]}): {claim["text"]}'
+            if (ref, claim["text"], locator, claim["polarity"]) in seen or (ref, text, locator, None) in seen:
+                continue
+            seen.add((ref, text, locator, None))
+            entries.append((handoff["producer"], namespaced_observation(handoff["id"], {
+                "handoff_id": handoff["id"], "native_actor": child["agent_id_hash"],
+                "candidate": handoff["candidate"], "requirement_refs": [ref], "text": text,
+                "sources": [{"kind": "claim-evidence", "locator": locator,
+                             "summary": f"Unconfirmed report, {claim['basis']}. Inbox {digest}"}],
+            })))
+        if entries:
+            core.append_observations(task, entries)
+
+
 def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
-                          entries: list[tuple[dict[str, Any], object, bool, object]], source: str
+                          entries: list[tuple[dict[str, Any], tuple[str, ...]]], source: str
                           ) -> tuple[dict[str, Any] | None, list[str]]:
     """Record exact handoffs' typed claims and adapter-observable usage in one loaded task state.
 
-    ``entries`` are ``(child, final message or None, record a missing block, observed model)``
+    Entries pair each child with all distinct native completion bodies
     of one hook observation. The caller holds the task lock and writes the
     returned state together with the lifecycle ledger (``_write_child_result``);
     ``None`` means the task ledger is unchanged. An Inbox projection receipt
@@ -4918,9 +5098,10 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
     unavailable = False
     revision = 0
     projected = []
-    for child, message, record_missing, model in entries:
+    for child, messages in entries:
         earlier = child.get("claim_ingest") if isinstance(child.get("claim_ingest"), dict) else {}
-        diagnostic: dict[str, Any] = {"source": source, "claims": "skipped", "usage": "skipped"}
+        diagnostic: dict[str, Any] = {"source": child.get("native_terminal_source") or source,
+                                      "claims": "skipped", "usage": "skipped"}
         child["claim_ingest"] = diagnostic
         handoff_id = child.get("handoff_id")
         if child.get("managed") is not True or child.get("handoff_bound") is not True or not isinstance(handoff_id, str):
@@ -4938,12 +5119,11 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
             diagnostic.update(claims="error:TASK_UNAVAILABLE", usage="error:TASK_UNAVAILABLE")
             continue
         exact = child.get("management_disposition") != _DISPOSED and not child.get("native_status_conflict")
-        inbox_ref = None
+        reports = set(child.get("stop_reports", ()))
+        bodies = {}
         if child.get("external"):
             # External claims are imported exactly once by Core from the provider
             # result, never from a transport's free-form summary.
-            message = None
-            record_missing = False
             if exact and _native_execution_terminal(child):
                 from . import xhost
                 foreign_id = child["external"]["handoff_id"]
@@ -4953,47 +5133,77 @@ def _record_child_results(root: Path, task_id: str, state: dict[str, Any],
                 # loses its owner at this point.
                 if foreign and (foreign["run_state"] == "reserved" or child["native_terminal_status"] != "completed"):
                     xhost.cancel(task_state, foreign_id, "Native transport ended before delivery")
-        if exact and isinstance(message, str):
-            try:
-                inbox_ref = recovery.inbox_append(root, task_id, "claims", handoff_id,
-                                                   {"message": message, "agent_id_hash": child["agent_id_hash"]})
-            except (OSError, ValueError, TypeError, KeyError) as exc:
-                diagnostic["claims"] = "error:INBOX_" + type(exc).__name__
+        elif child.get("management_disposition") != _DISPOSED and not child.get("native_turn_identity_unknown"):
+            for message in messages:
+                try:
+                    bodies[_return_receipt(root, task_id, child, message)] = message
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    diagnostic["claims"] = "error:INBOX_" + type(exc).__name__
+                    exact = False
+        earlier_ref = child.get("native_return_ref")
+        if len(messages) > 1 or (bodies and "native_return_ref" in child and set(bodies) != {earlier_ref}):
+            # Same-snapshot duplicates and out-of-order snapshots have identical
+            # semantics. Keep all bodies and withhold an ambiguous projection.
+            child["native_status_conflict"] = True
+            exact = False
+        if exact and bodies:
+            child["native_return_ref"] = next(iter(bodies))
+            child["native_body_hash"] = _identity_hash(messages[0])
+        final_ref = child.get("native_return_ref") if exact else None
+        matches_stop = final_ref and final_ref == child.get("stop_receipt")
         handoff = next((item for item in task_state.get("evidence_continuity", {}).get("handoffs", [])
                         if item["id"] == handoff_id), None)
         if handoff is None:
-            # No exact evidence association: nothing is ingested and nothing is guessed.
-            # Nothing was ingested, so no diagnostic key is left on the child record.
             child.pop("claim_ingest", None)
             continue
         prior = dict(handoff.get("usage") or {})
-        if not exact:
-            diagnostic["claims"] = "skipped:not-exact"
-        elif isinstance(message, str) or record_missing:
-            diagnostic["message"] = "PRESENT" if isinstance(message, str) else "ABSENT"
+        reports.update(bodies)
+        message = bodies.get(final_ref)
+        if not earlier_ref and not child.get("external") and handoff.get("claims", {}).get("status") == "present":
+            # A previous installation may have made the first Stop immutable.
+            # Require proof of identical projected bytes even for plain prose,
+            # a null completion or a malformed block. Never relabel that marker.
             try:
-                if not isinstance(message, str) or inbox_ref is not None:
-                    ingested = core.ingest_claims(task_state, handoff_id, message)
-                    diagnostic["claims"] = "already_ingested" if ingested["already_ingested"] else str(ingested["status"])
-                    if inbox_ref is not None and ingested["changed"]:
-                        if ingested["status"] == "present":
-                            _observe_native_supports(task_state, handoff, child["agent_id_hash"], message)
-                        projected.append(inbox_ref)
+                if final_ref and final_ref not in recovery.inbox_pending(root, task_id):
+                    child.pop("legacy_return_mismatch", None)
+                else:
+                    child["legacy_return_mismatch"] = True
+            except (OSError, ValueError):
+                child["legacy_return_mismatch"] = True
+        if not exact:
+            if diagnostic["claims"] == "skipped":
+                diagnostic["claims"] = "skipped:not-exact"
+        elif message is not None and (matches_stop or core.parse_claim_block(message)["status"] != "missing"):
+            diagnostic["message"] = "PRESENT"
+            try:
+                ingested = core.ingest_claims(task_state, handoff_id, message)
+                diagnostic["claims"] = "already_ingested" if ingested["already_ingested"] else str(ingested["status"])
+                if not child.get("legacy_return_mismatch"):
+                    if ingested["status"] == "present":
+                        _observe_native_supports(task_state, handoff, child["agent_id_hash"], message)
+                    projected.append(final_ref)
             except core.ThalirisError as exc:
                 diagnostic["claims"] = "error:" + str(exc.code)[:64]
-            except (ValueError, TypeError, KeyError, RecursionError) as exc:
+            except (ValueError, TypeError, KeyError, OSError, RecursionError) as exc:
                 diagnostic["claims"] = "error:" + type(exc).__name__
         elif earlier.get("claims") not in (None, "skipped"):
-            # A usage-only update keeps what the final message's ingest recorded.
             diagnostic.update({key: earlier[key] for key in ("claims", "message") if key in earlier})
+        if not child.get("legacy_return_mismatch"):
+            reports.discard(final_ref)
+        try:
+            _observe_earlier_reports(root, task_state, child, handoff, reports)
+        except (core.ThalirisError, OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            diagnostic["claims"] = "error:" + str(getattr(exc, "code", type(exc).__name__))[:64]
         usage: dict[str, object] = {"outcome": _usage_outcome(child)}
+        model = child.get("stop_model") if matches_stop else None
         if isinstance(model, str) and model.strip() and len(model) <= 128:
             usage["model"] = model
         effort = state.get("spawn_efforts", {}).get(handoff_id) if isinstance(state.get("spawn_efforts"), dict) else None
         if isinstance(effort, str) and effort.strip() and len(effort) <= 128:
             usage["effort"] = effort
-        created, observed = child.get("handoff_created_at_ns"), time.time_ns()
-        if type(created) is int and observed >= created and prior.get("duration_ms") is None:
+        created = child.get("handoff_created_at_ns")
+        observed = child.get("stop_observed_at_ns") if matches_stop else time.time_ns()
+        if type(created) is int and type(observed) is int and observed >= created and prior.get("duration_ms") is None:
             usage["duration_ms"] = (observed - created) // 1_000_000
         if usage["outcome"] == "unknown" and prior.get("outcome") is not None:
             del usage["outcome"]  # never replace a recorded outcome with a weaker one
@@ -5131,7 +5341,7 @@ def _observe_child_turn_reuse(root: Path, payload: dict[str, Any]) -> None:
 
 
 def _record_native_terminal(state: dict[str, Any], child: dict[str, Any], status: str, source: str) -> bool:
-    """Record supported legacy thread statuses; never accept a model result."""
+    """Record execution evidence without making a semantic acceptance decision."""
     if child.get("management_disposition") == "ABANDONED_DEPENDENCY":
         child.setdefault("late_native_observations", []).append({"status": status, "source": source})
         return True
@@ -5147,6 +5357,12 @@ def _record_native_terminal(state: dict[str, Any], child: dict[str, Any], status
             child["native_terminal_source"] = source
         return True
     prior = child.get("native_terminal_status")
+    if status in {"running", "pending_init"} and child.get("stop_observed") and not _native_execution_terminal(child):
+        # An unrelated tool callback must not override a newer live snapshot
+        # with old history. A fresh Stop or explicit snapshot can check again.
+        child["stop_lookup"] = state["sequence"]
+        if status == "running":
+            child["stop_waitable"] = True
     if _native_execution_terminal(child) and prior != status:
         # Absence does not erase the previous terminal observation. A later
         # active snapshot may concern another turn; different terminal values
@@ -5165,14 +5381,18 @@ def _record_native_terminal(state: dict[str, Any], child: dict[str, Any], status
         child["native_status_conflict"] = True
         return True
     if prior == status:
-        if source in {"list_agents", "wait_agent"} and child.get("native_terminal_source") not in {"list_agents", "wait_agent"}:
+        if source == "task_complete" and child.get("native_status_identity_scope") != "exact_turn":
+            _record_native_history(child, prior, child.get("native_terminal_source"))
+            child.update(native_terminal_source=source, native_status_identity_scope="exact_turn")
+            return True
+        if source in {"list_agents", "wait_agent"} and child.get("native_terminal_source") in {"interrupt_agent", "close_agent"}:
             child["native_terminal_source"] = source
             return True
         return False
     state["sequence"] = int(state.get("sequence", 0)) + 1
     child["native_terminal_status"] = status
     child["native_terminal_source"] = source
-    child["native_status_identity_scope"] = "legacy_thread_snapshot"
+    child["native_status_identity_scope"] = "exact_turn" if source == "task_complete" else "legacy_thread_snapshot"
     return True
 
 
@@ -5235,9 +5455,9 @@ def _record_native_status_call(root: Path, payload: dict[str, Any], tool: str) -
         if payload.get("agent_id") is not None or payload.get("agent_type") is not None:
             if _bound_child_record(state, payload) is None:
                 return
-        elif (task_authority.check(root) is None
-                and active_controller_owner(root, task_id) != key["session_id_hash"]):
+        elif (state.get("owner_session_id_hash") or _pending_controller_owner(state)) != key["session_id_hash"]:
             return
+        task_authority.check(root)
         calls = state.setdefault("native_status_calls", [])
         if key not in calls:
             calls.append(key)
@@ -5298,7 +5518,7 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
     if task_id is None or not isinstance(response, dict):
         return
     with task_authority._lock(root):
-        if _active_task_id(root) != task_id:
+        if _active_task_id(root) != task_id or payload.get("fenced") is True:
             return
         path = _lifecycle_path(root, task_id)
         if not path.is_file():
@@ -5311,11 +5531,12 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
         if nested:
             if _bound_child_record(state, payload) is None:
                 return
-        elif session_hash is None or (task_authority.check(root) is None and active_controller_owner(root, task_id) != session_hash):
+        elif session_hash is None or (state.get("owner_session_id_hash") or _pending_controller_owner(state)) != session_hash:
             return
+        anchor = task_authority.check(root)
         changed = observed = False
         results: list[tuple[dict[str, Any], object, bool]] = []  # (child, raw native status, newly recorded)
-        if (tool in {"list_agents", "wait_agent", "interrupt_agent", "close_agent"}
+        if (tool in _STATUS_TOOLS
                 and (_native_status_call_key(payload, tool) is not None
                      or _dispatch_identity_required(root, state, session_hash))):
             key = _native_status_call_key(payload, tool)
@@ -5419,6 +5640,11 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
         elif tool == "list_agents":
             entries = response.get("agents")
             if isinstance(entries, list):
+                statuses_by_name = {}
+                for entry in entries:
+                    if isinstance(entry, dict) and isinstance(entry.get("agent_name"), str):
+                        statuses_by_name.setdefault(entry["agent_name"], set()).add(
+                            _native_terminal_status(entry.get("agent_status")))
                 for entry in entries:
                     if not isinstance(entry, dict):
                         continue
@@ -5426,6 +5652,13 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                     if not isinstance(name, str) or status is None:
                         continue
                     child = _child_for_native_name(state["children"], name)
+                    if len(statuses_by_name[name]) != 1:
+                        if child is not None and child.get("management_disposition") != _DISPOSED:
+                            child["native_status_conflict"] = True
+                            _record_native_history(child, status, "list_agents")
+                            results.append((child, entry.get("agent_status"), True))
+                            changed = True
+                        continue
                     if child is None:
                         changed = _record_pending_terminal(root, state, name, status, "list_agents") or changed
                         continue
@@ -5434,35 +5667,31 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                     results.append((child, entry.get("agent_status"), did_reconcile))
                     changed = _record_pending_terminal(root, state, name, status, "list_agents") or changed
                     changed = changed or did_reconcile
+        if (anchor and not nested and tool in _STATUS_TOOLS and _native_response_contract(tool, response) != "UNKNOWN"):
+            changed = _collect_stopped_returns(root, state, payload, results, retry=True) or changed
         if changed or observed:
             _runtime_metadata(state, payload)
-            entries = _terminal_result_entries(results)
-            task_state, projected = _record_child_results(root, task_id, state, entries, tool) if entries else (None, [])
-            _write_child_result(root, task_state, path, state, *(entry[0] for entry in entries), projected=projected)
+            _commit_native_results(root, task_id, state, results, tool)
 
 
-def _terminal_result_entries(results: list[tuple[dict[str, Any], object, bool]]) -> list[tuple[dict[str, Any], object, bool, object]]:
-    """Select exact terminal observations of bound handoffs worth carrying into the task ledger.
-
-    A newly recorded terminal status updates the handoff's usage outcome. A
-    ``{"completed": <text>}`` status whose text holds a ``thaliris-claims`` block
-    is ingested, best effort and once; text without a block records nothing,
-    because this snapshot is not known to be the complete final message. The
-    child's own model is not in the observer's payload, so none is reported.
-    """
-    entries: list[tuple[dict[str, Any], object, bool, object]] = []
+def _terminal_result_entries(results: list[tuple[dict[str, Any], object, bool]]) -> list[tuple[dict, tuple[str, ...]]]:
+    """Resolve each bound child once, after inspecting the complete snapshot."""
+    groups = {}
+    changed = set()
     for child, value, recorded in results:
         if (child.get("managed") is not True or child.get("handoff_bound") is not True
-                or not isinstance(child.get("handoff_id"), str) or not _native_execution_terminal(child)
-                or any(child is entry[0] for entry in entries)):
+                or not isinstance(child.get("handoff_id"), str) or child.get("management_disposition") == _DISPOSED
+                or not (_native_execution_terminal(child) or child.get("native_status_conflict"))):
             continue
-        text = value["completed"] if isinstance(value, dict) and set(value) == {"completed"} and isinstance(value["completed"], str) else None
-        ingested = isinstance(child.get("claim_ingest"), dict) and child["claim_ingest"].get("claims") in {"present", "already_ingested"}
-        if text is not None and (ingested or core.parse_claim_block(text)["status"] == "missing"):
-            text = None
-        if recorded or text is not None:
-            entries.append((child, text, False, None))
-    return entries
+        if recorded:
+            changed.add(id(child))
+        bodies = groups.setdefault(id(child), (child, {}))[1]
+        if isinstance(value, dict) and isinstance(value.get("completed"), str) and value["completed"].strip():
+            bodies[value["completed"]] = None
+    return [(child, tuple(bodies)) for key, (child, bodies) in groups.items()
+            if key in changed or _retry_return(child)
+            or any("native_body_hash" not in child or _identity_hash(body) != child["native_body_hash"]
+                   for body in bodies)]
 
 
 def _subagent_start_output(root: Path, payload: dict[str, Any]) -> str:
@@ -5489,8 +5718,16 @@ def _child_evidence_context(task: dict[str, Any], child: dict[str, Any]) -> str:
         selected["work"] = child["work"]
     if dispatch.valid_package_id(child.get("package_id")):
         selected["package_id"] = child["package_id"]
-    return ("Bound handoff. Use only these requirement_refs for typed claims.\n"
-            + json.dumps(selected, ensure_ascii=False, separators=(",", ":")))
+    instruction = "Bound handoff. Use only these requirement_refs for typed claims."
+    if selected.get("work") in {"implement", "design", "verify"} and task.get("checks"):
+        # Project declarations only. A check touching an unselected ref is out of scope.
+        refs = set(handoff["requirement_refs"])
+        checks = [check["id"] for check in task["checks"]
+                  if check["requirement_refs"] and refs.issuperset(check["requirement_refs"])]
+        if checks:
+            selected["optional_checks"] = checks[:3]
+            instruction += " Optional checks use task-verify --check=<id>."
+    return instruction + "\n" + json.dumps(selected, ensure_ascii=False, separators=(",", ":"))
 
 
 def _child_work_output(root: Path, event: str, payload: dict[str, Any], output: str = "", *,
@@ -5671,7 +5908,7 @@ def native_execution_diagnostic(root: Path) -> dict[str, Any]:
         child_identities = [child.get(key) for key in ("task_name_hash", "agent_id_hash") if child.get(key) is not None]
         valid = bool(child_identities) and all(isinstance(identity, str)
                 and re.fullmatch(r"[0-9a-f]{64}", identity) is not None for identity in child_identities)
-        if not valid or child.get("native_terminal_source") not in {"list_agents", "wait_agent", "interrupt_agent", "close_agent"}:
+        if not valid or child.get("native_terminal_source") not in {"list_agents", "wait_agent", "interrupt_agent", "close_agent", "task_complete"}:
             add("child-native-identity-or-source-unverified", **selector,
                 native_terminal_source=child.get("native_terminal_source") or "UNKNOWN")
         if valid:
@@ -5898,10 +6135,11 @@ def _managed_wait_guard(root: Path, payload: dict[str, Any]) -> str:
         stopped = False
         for row in rows:
             if _native_execution_terminal(row):
-                if row.get("native_terminal_source") not in {"list_agents", "wait_agent", "interrupt_agent", "close_agent"}:
+                if row.get("native_terminal_source") not in {"list_agents", "wait_agent", "interrupt_agent", "close_agent", "task_complete"}:
                     raise _ManagedWaitUnknown("direct-dependency", "terminal source is unavailable")
                 continue
-            if row.get("stop_observed") is not None:
+            if (row.get("stop_observed") is not None and not row.get("stop_waitable")
+                    and (targets is None or row.get("task_name_hash") is not None)):
                 stopped = True
                 continue
             reserved = any(row is item for item in pending)

@@ -2049,7 +2049,14 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         ledger["next_evidence_dispatch"] = {**selection, "owner_session_id_hash": owner, "package_id": hint["package_id"]}
         lifecycle._write_evidence_reservation(root, state, path, ledger)
         registered = [str(item["id"]) for field in ("requirements", "handoffs") for item in payload.get(field, []) if isinstance(item, dict) and "id" in item]
-        return {**core.task_write_response(state, ["evidence_continuity"], appended=registered), "next_dispatch": dispatch.receipt(selection), "dispatch_hint": hint}
+        response = core.task_write_response(state, ["evidence_continuity"], appended=registered)
+        if ("external" not in selection and selection["role"] in {"implementer", "focused-implementer"}
+                and selection.get("work") in {None, "implement", "design", "creative"}
+                and selection["candidate"] != "UNKNOWN"):
+            from . import repair_feedback
+            if feedback := repair_feedback.prior_feedback(state, selection, response["evidence"]):
+                hint["prior_feedback"] = feedback
+        return {**response, "next_dispatch": dispatch.receipt(selection), "dispatch_hint": hint}
 
 
 def _selected_handoff(root: Path, handoff_id: str) -> dict:
@@ -2698,7 +2705,8 @@ def doctor(root: Path) -> dict[str, object]:
     evidence = lifecycle.runtime_evidence(root, observe)
     latest_item = latest[1] if latest is not None else None
     tool_schemas = {tool: sample for tool, (_, sample) in by_tool.items()}
-    lifecycle_start = lifecycle_stop = lifecycle_reconciled = lifecycle_bound = False
+    lifecycle_start = lifecycle_stop = lifecycle_bound = False
+    terminal_scopes: set[str] = set()
     identity_sources: set[str] = set()
     routing_counts = {field: {status: 0 for status in ("MATCH", "MISMATCH", "INVALID", "UNKNOWN")}
                       for field in ("model", "reasoningEffort")}
@@ -2731,9 +2739,13 @@ def doctor(root: Path) -> dict[str, object]:
                 if bound and isinstance(child.get("native_identity_source"), str):
                     identity_sources.add(child["native_identity_source"])
                 lifecycle_stop = lifecycle_stop or isinstance(child.get("stop_observed"), int)
-                lifecycle_reconciled = lifecycle_reconciled or (
-                    lifecycle._native_execution_terminal(child) and not child.get("native_status_conflict")
-                    and child.get("native_terminal_source") in {"list_agents", "wait_agent", "interrupt_agent", "close_agent"})
+                if lifecycle._native_execution_terminal(child) and not child.get("native_status_conflict"):
+                    source = child.get("native_terminal_source")
+                    if source in ("list_agents", "wait_agent", "interrupt_agent", "close_agent"):
+                        terminal_scopes.add("legacy_thread_snapshot")
+                    elif (bound and source == "task_complete" and child["native_terminal_status"] == "completed"
+                          and child.get("native_status_identity_scope") == "exact_turn"):
+                        terminal_scopes.add("exact_turn")
             if isinstance(child, dict) and isinstance(child.get("started"), int):
                 lifecycle_start = True
                 binding = roles.get_codex_binding(child.get("role")) if isinstance(child.get("role"), str) else None
@@ -2810,10 +2822,10 @@ def doctor(root: Path) -> dict[str, object]:
     result["lifecycle_reconciliation"] = {
         "subagent_stop_path": "PASS" if lifecycle_stop else "UNKNOWN",
         "managed_child_turn_notification_ingress": "UNKNOWN",
-        "native_status_identity_scope": "legacy_thread_snapshot",
+        "native_status_identity_scope": "mixed" if len(terminal_scopes) > 1 else next(iter(terminal_scopes), "UNKNOWN"),
         # The pinned source supplies these shapes, but a
         # Host hook must observe a real payload before this is a live PASS.
-        "native_terminal_reconciliation": "PASS" if lifecycle_reconciled else ("LIVE_NOT_OBSERVED" if posttool_schema == "PASS" else "UNKNOWN"),
+        "native_terminal_reconciliation": "PASS" if terminal_scopes else ("LIVE_NOT_OBSERVED" if posttool_schema == "PASS" else "UNKNOWN"),
         "PostToolUse_source_schema_support": posttool_schema,
         "PostToolUse_live_host_hook": "PASS" if "PostToolUse" in events else "LIVE_NOT_OBSERVED",
         "tool_response_schemas": tool_schemas,

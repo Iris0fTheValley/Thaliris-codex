@@ -60,6 +60,8 @@ def test_opaque_selection_delivered_only_to_exact_child(evidence_task, delivery,
             assert not lifecycle.handle_hook(root, event, read(child))
     claim = _claim("supports", "Verified exact selection.", delivered["requirement_refs"][0])
     lifecycle.handle_hook(root, "SubagentStop", _stop(child, _claims(claim)))
+    lifecycle._reconcile_lifecycle_post_tool(root, _event(tool_name="wait_agent", tool_input={"targets": ["recipient"]},
+        tool_response={"status": {"recipient": {"completed": _claims(claim)}}, "timed_out": False}), "wait_agent")
     handoff = core._load_state(root)["evidence_continuity"]["handoffs"][-1]
     assert handoff["id"] == delivered["handoff_id"]
     assert handoff["claims"]["supports"][0]["requirement"] == "R2"

@@ -6,7 +6,7 @@ from thaliris import core, recovery
 from thaliris_codex import cli, lifecycle, recovery_context
 from tests.test_evidence_continuity_adapter import _event, _selected_message, _spawn
 from tests.test_verification_first_adapter import (
-    FAILING, OWNER_HASH, _check, _claim, _claims, _declare, _local_fact, _packet, _register, _revision, _run, _stop,
+    FAILING, OWNER_HASH, _check, _claim, _claims, _complete, _declare, _local_fact, _packet, _register, _revision, _run, _stop,
     adaptive_task,
 )
 
@@ -33,6 +33,7 @@ def test_adaptive_diagnostic_changes_do_not_repeat_standing_advisories(adaptive_
         child, _ = _spawn(root, "investigator", f"change-{index}", marker=_selected_message("C1"))
         message = _claims(_claim(polarity, "Review the boundary."))
         assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+        _complete(root, child, message)
         packet = changed_packet()
         assert packet["Claims"]["handoffs_ingested"] == index
         assert packet["unincorporated"][0]["claim"]["polarity"] == polarity
@@ -44,6 +45,7 @@ def test_adaptive_diagnostic_changes_do_not_repeat_standing_advisories(adaptive_
         assert rerun["Verification"]["red"] == 1 and "Claims" not in rerun
     child, handoff = _spawn(root, "investigator", "missing", marker=_selected_message("C1"))
     assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, "No claim block here."))
+    _complete(root, child, "No claim block here.")
     missing = changed_packet()
     assert handoff in missing["Claims"]["without_typed_claims"]["ids"]
     assert "Verification" not in missing
@@ -189,6 +191,7 @@ def test_adaptive_old_cursor_preserves_carry_and_fresh_adverse_evidence(adaptive
     child, _ = _spawn(root, "investigator", "new-result", marker=_selected_message("C1"))
     message = _claims(_claim("contradicts", "Mismatch at the checked boundary."))
     assert not lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+    _complete(root, child, message)
     _, adverse = _packet(_output(root))
     assert adverse["unincorporated"][0]["claim"]["polarity"] == "contradicts"
     assert adverse["task_revision"] == _revision(root)

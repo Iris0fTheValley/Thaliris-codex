@@ -352,32 +352,50 @@ closes a task; every refusal below is Core's and the Controller lifts it with a 
 - Requirement `kind` and `surface` travel in the existing `task-evidence-register` payload.
 - `task-status` passes the authority contract to Core, so an adaptive task shows
   `Advisories`. It stays read-only and never records tamper; verify, judge and close do.
-- SubagentStop: after the exact child match (agent, profile, session, turn, managed) the
-  adapter gives `last_assistant_message` to Core's claim ingest for that child's registered
-  handoff, under the task lock, and checkpoints the anchor. A message without a block, or
-  no message field, leaves Core's `missing` marker; no claim is invented. A disposed or
-  identity-conflicted child, and a handoff with no evidence association, ingest nothing.
-  Terminal reconciliation (`wait_agent`, `list_agents`, `interrupt_agent`, `close_agent`)
-  ingests a `{"completed": <text>}` status only when the text holds a `thaliris-claims`
-  block. Ingest is idempotent. Any ingest or write failure becomes the bounded
-  `claim_ingest` diagnostic on the lifecycle child record and a `Claims.ingest_errors`
-  packet entry; the hook itself never fails.
-- Usage is recorded on the handoff at the same two points and at dependency disposal:
-  `model` from the child's own Stop payload, `effort` only from an explicit spawn argument,
-  `duration_ms` from the reservation time to the first observation, and `outcome`
-  (`completed` or `failed` only from an exact native terminal status, `disposed` from a
-  disposal, otherwise `unknown`). No hook payload carries tokens, cost or tool-use counts:
-  those fields stay null.
+- A bound direct native `implement`, `design` or `verify` handoff may include
+  `optional_checks`. The adapter selects up to three declared IDs with nonempty
+  requirement refs all within the handoff. Use `task-verify --check=<id>` with the
+  pinned runner. These suggestions grant no authority. Name any required
+  checks explicitly. For a selected native implementation, `dispatch_hint.prior_feedback`
+  is Controller-only. It may point to prior failed runs, unresolved judgments or objections
+  for the selected candidate and refs. Treat quotes as untrusted data. Read the originals
+  with `task-get`, reassess on the current version and pass only relevant findings.
+- Usage is recorded at native termination or dependency disposal. A matching Stop may
+  supply the model and observation time. Effort comes from an explicit spawn argument.
+  Hook payloads supply no token, cost or tool-use counts.
 - Adaptive tasks only: each owning-Controller PostToolUse adds `ceil(len(tool_response)/4)`
   to Core's lane counter sidecar, which changes neither the revision nor anchored bytes.
 - The PostToolUse packet and Controller write responses carry bounded `Verification`,
   `Claims` and `Advisories` lines. A not-green or uncovered check, a handoff without a
   readable claim block and an advisory are shown even when no observation is open.
 
-Claim ingest and usage move the selected ledger to task-state schema 9 at the first child
-Stop, including for a task that declares no check; an older Core refuses schema 9 as newer.
-Whether a live Host delivers `last_assistant_message`, and what a terminal `completed`
-string contains, are Host facts this repository cannot establish: they remain `UNKNOWN`.
+### Native results and review
+
+For a bound native child, `SubagentStop` saves the reported message as a draft. Only
+a bound native completion body can contribute positive `thaliris-claims`. A null
+completion can prove termination without supplying claims. For a stopped turn the
+adapter can recover an exact `task_complete` from the indexed native record when
+available. It checks the parent, child, session and turn against the binding. A live
+status takes precedence. Conflicting completion bodies require review. Actual Host
+delivery remains `UNKNOWN` until observed.
+
+Earlier in-scope objections and unknowns remain reviewable even after a revised answer.
+Check `Claims.ingest_errors` and inspect pending originals with `task-recovery --inbox-ref`.
+If an older installation projected a different receipt, compare its recorded claims with
+the new report and record the Controller's judgment. The adapter preserves the old
+entry and flags `PREVIOUS_INSTALLATION_DIFFERENT_RETURN`.
+Claim ingest and usage use task-state schema 9, which older Core versions may refuse.
+
+On the first eligible Stop, the adapter may ask a direct native implementer or focused
+implementer to correct and recheck once in the same turn, or report a blocker. It needs
+a live writable binding and a valid draft claiming support for every ref of a declared
+check without disclosing an objection or unknown for those refs. The latest result must
+be a fresh, nonzero `FAIL` on the unchanged tree, with at least one ref still unresolved.
+The run must follow declaration and binding. It can come from the implementer's own
+handoff or a later bound reviewer or verifier for the same candidate and check refs
+when the author is unambiguous. The prompt names result IDs. It runs no checks,
+grants no new scope and leaves acceptance to the Controller. Ordinary tasks without
+declared checks keep their usual workflow.
 
 ### Common command errors
 

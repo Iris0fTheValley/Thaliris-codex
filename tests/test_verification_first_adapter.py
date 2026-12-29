@@ -115,6 +115,12 @@ def _list_agents(root: Path, *entries: tuple[str, object]) -> str:
         {"agent_name": f"/root/{agent}", "agent_status": status} for agent, status in entries]}))
 
 
+def _complete(root: Path, child: dict, message: str | None) -> None:
+    """Supply Host evidence without advancing the Controller delivery cursor."""
+    lifecycle._reconcile_lifecycle_post_tool(root, _event(tool_name="list_agents", tool_response={"agents": [
+        {"agent_name": "/root/" + child["agent_id"], "agent_status": {"completed": message}}]}), "list_agents")
+
+
 def _packet(raw: str) -> tuple[str, dict]:
     context = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
     return context, json.loads(context.splitlines()[-1])
@@ -369,7 +375,7 @@ def test_task_check_inline_json_uses_the_literal_transport(typed_task):
 
 # --- typed claims at SubagentStop -----------------------------------------------------------------
 
-def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
+def test_only_native_completion_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
     root, task_id = typed_task
     child, handoff = _spawn(root, "implementer", "claims-implementer", marker=_selected_message("C1"))
     message = _claims(_claim("contradicts", "Empty rows are dropped by the parser."),
@@ -377,6 +383,14 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
                       _claim("unknown", "Concurrent writers were not exercised.", requirement="R2"))
     revision = _revision(root)
     assert lifecycle.handle_hook(root, "SubagentStop", _stop(child, message)) == ""
+    assert _revision(root) == revision and "claims" not in _handoff(root, handoff)
+    assert lifecycle._record_subagent_stop(root, _stop(child, message)) is False
+    event = _event(tool_name="Bash", tool_response="ok")
+    _, packet = _packet(lifecycle._controller_evidence_context(root, event))
+    assert "list_agents once" in packet["native_completion"]
+    assert not lifecycle.native_execution_diagnostic(root)["closed"]
+    assert not lifecycle._controller_evidence_context(root, event)
+    assert "native_completion" not in _list_agents(root, ("claims-implementer", {"completed": message}))
     state = _state(root)
     assert state["revision"] == revision + 1  # one hook observation, one revision
     marker = _handoff(root, handoff)["claims"]
@@ -390,7 +404,7 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
     assert task_authority.check(root) is not None  # ingested under the lock and checkpointed
     record = _child_record(root, task_id, "claims-implementer")
     assert record["stop_observed"] and record["claim_ingest"] == {
-        "source": "SubagentStop", "claims": "present", "usage": "recorded", "message": "PRESENT"}
+        "source": "list_agents", "claims": "present", "usage": "recorded", "message": "PRESENT"}
     # The adverse claim is an ordinary open obligation; nothing was judged or dismissed for the model.
     summary = core.evidence_summary(state)
     positive = state["evidence_continuity"]["observations"][-1]
@@ -402,11 +416,6 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
 
     # A repeated Stop, and the same text arriving again as a native result, change nothing.
     assert lifecycle._record_subagent_stop(root, _stop(child, message)) is False
-    event = _event(tool_name="Bash", tool_response="ok")
-    _, packet = _packet(lifecycle._controller_evidence_context(root, event))
-    assert "list_agents once" in packet["native_completion"]
-    assert not lifecycle.native_execution_diagnostic(root)["closed"]
-    assert not lifecycle._controller_evidence_context(root, event)
     assert "native_completion" not in _list_agents(root, ("claims-implementer", {"completed": message}))
     assert lifecycle.native_execution_diagnostic(root)["closed"]
     after = _state(root)
@@ -419,12 +428,12 @@ def test_stop_ingests_typed_claims_of_the_exact_handoff_once(typed_task):
     ("Final report.\n\n```thaliris-claims\nnone\n```\n", "present"),
     ("Final report without any block.", "missing"),
     ("Final report.\n\n```thaliris-claims\n{not json\n```\n", "malformed"),
-    (None, "missing"),
 ])
-def test_stop_records_core_markers_and_invents_no_claims(typed_task, message, status):
+def test_correlated_return_records_core_markers_and_invents_no_claims(typed_task, message, status):
     root, task_id = typed_task
     child, handoff = _spawn(root, "investigator", "marker-investigator", marker=_selected_message("C1"))
     assert lifecycle._record_subagent_stop(root, _stop(child, message)) is True
+    _complete(root, child, message)
     marker = _handoff(root, handoff)["claims"]
     assert marker["status"] == status
     assert not _state(root)["evidence_continuity"]["observations"]
@@ -473,6 +482,7 @@ def test_an_ingest_or_write_failure_degrades_to_a_diagnostic_and_keeps_the_stop(
     with monkeypatch.context() as refusal:
         refusal.setattr(core, "ingest_claims", refuse)
         assert lifecycle.handle_hook(root, "SubagentStop", _stop(child, message)) == ""
+        _complete(root, child, message)
         record = _child_record(root, task_id, "failing-implementer")
         assert record["stop_observed"] and record["claim_ingest"]["claims"] == "error:TASK_STATE_CAPACITY_EXCEEDED"
         assert record["claim_ingest"]["usage"] == "recorded" and "claims" not in _handoff(root, handoff)
@@ -490,6 +500,7 @@ def test_an_ingest_or_write_failure_degrades_to_a_diagnostic_and_keeps_the_stop(
 
     monkeypatch.setattr(lifecycle, "_write_evidence_reservation", unwritable)
     assert lifecycle._record_subagent_stop(root, _stop(second, message)) is True
+    _complete(root, second, message)
     record = _child_record(root, task_id, "unwritable-investigator")
     assert record["stop_observed"] and record["claim_ingest"]["claims"] == "error:OSError"
     assert "claims" not in _handoff(root, second_handoff) and task_authority.check(root) is not None
@@ -510,8 +521,8 @@ def test_stops_batch_one_snapshot_and_surface_its_revision(evidence_task, capsys
     assert hint.count("list_agents once") == 1
     context, packet = _packet(hint)
     assert context.splitlines()[0] == f"Evidence Continuity at task revision {_revision(root)} (next --base-revision)."
-    assert set(packet) == {"task_revision", "native_completion", "Claims", "on_demand"}
-    assert packet["Claims"] == {"handoffs_ingested": 2}
+    assert "Claims" not in packet
+    assert not any("claims" in row for row in _state(root)["evidence_continuity"]["handoffs"])
     assert "lacks terminal proof" in packet["native_completion"]
     assert not lifecycle._controller_evidence_context(root, event, compact=False)
     revision = _revision(root)
@@ -587,17 +598,17 @@ def test_usage_records_only_observable_facts_and_leaves_tokens_unknown(typed_tas
     root, task_id = typed_task
     child, handoff = _spawn(root, "implementer", "usage-implementer", marker=_selected_message("C1"))
     effort = roles.ROLE_MODEL_ROUTING_DEFAULTS["implementer"][1]
-    lifecycle._record_subagent_stop(root, _stop(child, "Final report.\n\n```thaliris-claims\nnone\n```\n", model="gpt-6-terra"))
+    message = "Final report.\n\n```thaliris-claims\nnone\n```\n"
+    lifecycle._record_subagent_stop(root, _stop(child, message, model="gpt-6-terra"))
+    assert not _handoff(root, handoff).get("usage")
+    _list_agents(root, ("usage-implementer", {"completed": message}))
     usage = _handoff(root, handoff)["usage"]
     assert usage["model"] == "gpt-6-terra" and usage["effort"] == effort  # the explicit spawn argument
     assert type(usage["duration_ms"]) is int and usage["duration_ms"] >= 0
-    # A Stop hook is not native terminal proof, so the outcome stays unknown until one is observed.
-    assert usage["outcome"] == "unknown"
+    assert usage["outcome"] == "completed"
     assert all(usage[field] is None for field in ("input_tokens", "output_tokens", "total_tokens", "cost_usd", "tool_uses"))
-    duration = usage["duration_ms"]
-    _list_agents(root, ("usage-implementer", {"completed": None}))
-    usage = _handoff(root, handoff)["usage"]
-    assert usage["outcome"] == "completed" and usage["duration_ms"] == duration and usage["model"] == "gpt-6-terra"
+    record = _child_record(root, task_id, "usage-implementer")
+    assert usage["duration_ms"] == (record["stop_observed_at_ns"] - record["handoff_created_at_ns"]) // 1_000_000
     section = cli._task_status(root, suppress_protocol_notice=True)["Usage"]
     assert section["totals"]["handoffs"] == 1 and section["totals"]["total_tokens"] is None and section["totals"]["cost_usd"] is None
     assert section["outcomes"] == {"completed": 1} and "gpt-6-terra" in section["by_model"]
@@ -774,6 +785,7 @@ def test_claims_without_a_typed_block_are_named_and_a_task_without_features_keep
 
     child, handoff = _spawn(root, "investigator", "silent-investigator", marker=_selected_message("C1"))
     lifecycle._record_subagent_stop(root, _stop(child, "A report with no typed block."))
+    _complete(root, child, "A report with no typed block.")
     context, packet = _packet(lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response="ok")))
     assert packet["Claims"]["without_typed_claims"] == {"total": 1, "ids": [handoff], "missing": 1, "malformed": 0}
     assert "returned no readable typed claim block" in context and "Read their FINAL reports directly" in context
@@ -814,6 +826,7 @@ def test_handoff_example_and_child_template_assign_support_to_selected_requireme
     message = template.replace("<one value from requirement_refs>", selected["requirement_refs"][0]).replace(
         "<check id or path:line>", "csv-roundtrip")
     lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+    _complete(root, child, message)
     assert _handoff(root, handoff)["claims"]["supports"] == [
         {"requirement": "empty-rows", "evidence": "csv-roundtrip", "basis": "check"}]
     item, = _state(root)["evidence_continuity"]["observations"]
@@ -856,6 +869,7 @@ def test_only_sourced_direct_supports_produce_observations(typed_task, capsys):
                       _claim("supports", "Clipped source.", evidence="x" * 301),
                       {**_claim("supports", "The fixture passed.", evidence="C1"), "basis": "check"})
     assert lifecycle._record_subagent_stop(root, _stop(child, message))
+    _complete(root, child, message)
     observation, = _state(root)["evidence_continuity"]["observations"]
     assert observation["text"] == "The fixture passed." and observation["handoff_id"] == handoff
     code, withheld = _judge(root, task_id, capsys, "J1", "R1", [observation["id"]])
@@ -872,6 +886,7 @@ def test_existing_native_observation_is_not_repeated_in_final(typed_task):
                                observation_json=json.dumps(body))
     before = _state(root)["evidence_continuity"]["observations"]
     assert lifecycle._record_subagent_stop(root, _stop(child, _claims(claim)))
+    _complete(root, child, _claims(claim))
     assert _state(root)["evidence_continuity"]["observations"] == before
 
 
@@ -882,6 +897,7 @@ def test_clipped_requirement_prefix_cannot_bind_positive_evidence(evidence_task,
     child, _ = _spawn(root, "investigator", "prefix", marker=_selected_message("C1", [ref]))
     claim = _claim("supports", "This is about another requirement.", requirement=ref + "-other")
     assert lifecycle._record_subagent_stop(root, _stop(child, _claims(claim)))
+    _complete(root, child, _claims(claim))
     assert not _state(root)["evidence_continuity"]["observations"]
 
 
@@ -898,6 +914,7 @@ def test_failed_support_projection_keeps_adverse_finding_and_inbox_receipt(typed
 
     monkeypatch.setattr(core, "append_observations", refuse)
     assert lifecycle._record_subagent_stop(root, _stop(child, message))
+    _complete(root, child, message)
     item, = _state(root)["evidence_continuity"]["observations"]
     assert item["claim"]["polarity"] == "contradicts"
     assert _child_record(root, task_id, "partial")["claim_ingest"]["claims"] == "error:TASK_STATE_CAPACITY_EXCEEDED"

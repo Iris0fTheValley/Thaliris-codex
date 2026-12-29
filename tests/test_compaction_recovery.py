@@ -14,7 +14,7 @@ from thaliris_codex import cli, codex_adapter, lifecycle, recovery_context, role
 from tests.test_evidence_continuity_adapter import (
     evidence_task, _event, _observation, _preselect, _register_requirement, _selected_message, _spawn,
 )
-from tests.test_verification_first_adapter import _claim, _claims, _packet, _run, _stop
+from tests.test_verification_first_adapter import _claim, _claims, _complete, _packet, _run, _stop
 
 
 OWNER = lifecycle._identity_hash("evidence-controller-session")
@@ -261,6 +261,7 @@ def test_hook_cursor_groups_and_only_delivers_new_or_changed_evidence(evidence_t
     child = _event(agent_id="fact-owner", agent_type="thaliris-investigator", turn_id="fact-owner-turn")
     message = _claims(_claim("supports", "This uses a candidate in place of a requirement.", "C_AUDIT"))
     lifecycle.handle_hook(root, "SubagentStop", _stop(child, message))
+    _complete(root, child, message)
     _, delta = _packet(emit())
     finding, = delta["unincorporated"]
     assert finding["classification"] == "unclassified"
@@ -316,6 +317,7 @@ def test_delivery_cursor_keeps_new_contradiction_visible_after_carry_overflow(ev
     assert len(claim_text) == 289
     claims = _claims(_claim("contradicts", claim_text, "R1", "src/result.py:10"))
     assert lifecycle.handle_hook(root, "SubagentStop", _stop(child, claims)) == ""
+    _complete(root, child, claims)
     state = core._load_state(root)
     contrary = next(item for item in state["evidence_continuity"]["observations"]
                     if item.get("claim", {}).get("polarity") == "contradicts")

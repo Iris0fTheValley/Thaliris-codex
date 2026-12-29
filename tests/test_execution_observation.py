@@ -19,7 +19,8 @@ def test_packaged_source_retrieval_is_readonly_without_task_or_home(tmp_path, mo
     guide = execution_observation.guide()
     assert "source" not in guide
     assert guide["usage"] == result["usage"]
-    for term in ("runOwnedChecks", "expect", "load(evidence_key)[i]", "summary and evidence"):
+    for term in ("runOwnedChecks", "expect", "load(evidence_key)[i]", "summary and evidence",
+                 "independent:true", "exception:{exit_code:", "stopped_at", "inline evidence"):
         assert term in " ".join(guide["usage"])
     assert not list(tmp_path.iterdir())
 

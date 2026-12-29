@@ -92,22 +92,35 @@ async function observeOwnedCommand(tools, args, options = {}) {
   }
   return {mode: "OWNED_WAIT", ...await waitOwnedCommand(tools, args, options)};
 }
-// Each step is a pre-authorized finite noninteractive command, with an explicit
-// whole-output expectation. No shell composition, retries or task decisions.
-async function runOwnedChecks(tools, checks, {signal, maxBufferedChars} = {}) {
+function wholeOutput(expect) {
+  if (typeof expect === "string") return value => value === expect;
+  if (!(expect instanceof RegExp)) throw Error("Need an exact string or RegExp expect");
+  const pattern = new RegExp("^(?:" + expect.source + ")(?![\\s\\S])", expect.flags);
+  return value => pattern.exec(value)?.index === 0;
+}
+// Each step is a pre-authorized finite noninteractive command. Dependencies
+// stop on the first failure. Only independent checks may report known defects.
+async function runOwnedChecks(tools, checks, {signal, maxBufferedChars, independent = false} = {}) {
   if (!Array.isArray(checks) || !checks.length || typeof tools.exec_command !== "function" ||
       typeof tools.write_stdin !== "function") throw Error("Need checks and native wait tools");
-  const plan = Array.from(checks, ({expect, ...args}) => {
-    if (typeof args.cmd !== "string" || !args.cmd.trim() || args.tty ||
-        !(typeof expect === "string" || expect instanceof RegExp))
-      throw Error("Need a noninteractive cmd and exact string or RegExp expect");
-    const pattern = typeof expect === "string" ? null :
-      new RegExp("^(?:" + expect.source + ")(?![\\s\\S])", expect.flags);
-    return {args, matches: value => pattern ? pattern.exec(value)?.index === 0 : value === expect};
+  const plan = Array.from(checks, ({expect, exception, ...args}) => {
+    if (typeof args.cmd !== "string" || !args.cmd.trim() || args.tty)
+      throw Error("Need a noninteractive cmd");
+    const step = {args, matches: wholeOutput(expect)};
+    if (exception !== undefined) {
+      const code = exception?.exit_code;
+      if (independent !== true || !Number.isSafeInteger(code) || code <= 0)
+        throw Error("Only independent checks may declare a specific positive exception exit_code");
+      const matches = wholeOutput(exception.expect);
+      if (matches("")) throw Error("Need a specific, nonempty exception output");
+      step.isException = (exit, value) => exit === code && value.trim() && matches(value);
+    }
+    return step;
   });
   const summary = {steps: [], semantic_done: false};
   const evidence = [];
-  for (const {args, matches} of plan) {
+  const exceptions = [];
+  for (const {args, matches, isException} of plan) {
     const trace = [];
     evidence.push(trace);
     const {status, exit_code, observations, output = "", reason, session_id, recovery} =
@@ -116,27 +129,40 @@ async function runOwnedChecks(tools, checks, {signal, maxBufferedChars} = {}) {
     summary.steps.push(row);
     if (output.length <= 256) row.output = output;
     else Object.assign(row, {chars: output.length, tail: output.slice(-256)});
-    if (status !== "TERMINAL" || exit_code !== 0 || signal?.aborted || !matches(output)) {
-      row.reason ??= exit_code !== 0 ? "Nonzero exit" :
-        signal?.aborted ? "Cancellation requested" : "Unexpected output; review evidence";
-      summary.stopped_at = evidence.length - 1;
-      break;
+    const index = evidence.length - 1;
+    if (status === "TERMINAL" && !signal?.aborted) {
+      if (exit_code === 0 && matches(output)) {
+        row.matched = true;
+        continue;
+      }
+      if (isException?.(exit_code, output) && !matches(output)) {
+        // Keep early diagnostics visible even when a tool ends with boilerplate.
+        const preview = output.length <= 512 ? {output} :
+          {chars: output.length, head: output.slice(0, 256), tail: row.tail};
+        exceptions.push({index, exit_code, ...preview});
+        continue;
+      }
     }
-    row.matched = true;
+    row.reason ??= exit_code !== 0 && !(independent && signal?.aborted) ? "Nonzero exit" :
+      signal?.aborted ? "Cancellation requested" : "Unexpected output; review evidence";
+    summary.stopped_at = index;
+    break;
   }
+  const stopped = summary.stopped_at;
+  const report = {matched: (stopped ?? evidence.length) - exceptions.length, planned: plan.length,
+    ...(independent === true ? {exceptions} : {}),
+    ...(stopped === undefined ? {} : {stopped_at: stopped, observation: summary.steps[stopped]}),
+    semantic_done: false};
   // The native isolate can keep the original tool returns across calls.
   // No store (or a full one)? Give the caller the evidence directly.
   if (typeof store === "function" && typeof load === "function") {
     const key = "checks-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     try {
       store(key, evidence);
-      const stopped = summary.stopped_at;
-      return {matched: stopped ?? evidence.length, planned: plan.length, evidence_key: key,
-        ...(stopped === undefined ? {} : {stopped_at: stopped, observation: summary.steps[stopped]}),
-        semantic_done: false};
+      return {...report, evidence_key: key};
     } catch { /* preserve all observations without retrying any command */ }
   }
-  return {summary, evidence};
+  return independent === true ? {...report, evidence} : {summary, evidence};
 }
 if (typeof module !== "undefined") module.exports = {waitOwnedCommand, observeOwnedCommand, runOwnedChecks};
 '''
@@ -146,7 +172,8 @@ INSTRUCTIONS = (
     "Use an existing check or a small native loop when it already handles the work. "
     "For owned finite noninteractive waits or a sequence needing stop-on-surprise and "
     "recoverable evidence, fetch `<installed pinned runner> execution-wait --tool-source` "
-    "inside functions.exec. Use observeOwnedCommand or runOwnedChecks. Keep judgment "
+    "inside functions.exec. Use observeOwnedCommand or runOwnedChecks. For independent "
+    "checks, collect declared exceptions together. Keep judgment "
     "and exceptions visible. Missing capability must not block authorized work. Continue only the "
     "exact running outer cell with functions.wait, requesting "
     "a supported long yield when no decision is pending. Do not relaunch its command "
@@ -168,14 +195,17 @@ def guide(*, include_source: bool = False) -> dict:
             "For checks with no intervening decision, use the following two lines. For a single long command use observeOwnedCommand instead.",
             "const run = new Function(packet.source + '; return runOwnedChecks;')();",
             "text(await run(tools,[{cmd:'git diff --check',expect:''},{cmd:'git diff --cached --check',expect:''}]));",
-            "Use only authorized steps. expect matches the entire output (exact string or specific RegExp including line endings). A nonzero exit, mismatch, cancellation or uncertainty stops the sequence. Use text(load(evidence_key)[i]) to inspect step i (zero-based) in this session. Without store/load the result includes summary and evidence.",
+            "Use only authorized steps. expect matches the entire output (exact string or specific RegExp including line endings). By default a nonzero exit, mismatch, cancellation or uncertainty stops the sequence. Use text(load(evidence_key)[i]) to inspect step i (zero-based) in this session. Without store/load the sequence returns summary and evidence.",
+            "For independent checks only, collect known counterexamples for one revision. Declare each precise nonempty diagnostic and its positive exit code. Never use catch-all patterns.",
+            r"text(await run(tools, checks.map(cmd => ({cmd,expect:'OK\n',exception:{exit_code:1,expect:/FAIL [a-z]+\n/}})), {independent:true}));",
+            "matched counts normal outputs only. exceptions gives each index, exit_code and output (head and tail over 512 chars). Inspect evidence_key or inline evidence. Any undeclared result, cancellation or uncertainty stops at stopped_at. No result grants acceptance.",
             "const observeOwnedCommand = new Function(packet.source + '; return observeOwnedCommand;')();",
             "text(await observeOwnedCommand(tools, authorizedExecArgs, {expectedLong:true, finite:true, noninteractive:true}));",
             "If the Host yields a running cell, functions.wait only that exact cell; explicitly request a supported long yield. No automatic Desktop continuation is claimed.",
             "For durable output use execution-wait run|github|inspect|cancel with --identity and --receipt. For a selected GitHub Actions attempt, prefer execution-wait github over gh run watch. It retries transient reads without rerunning CI. Wrap the foreground command with this helper.",
         ],
         "limits": {
-            "output": "Single command keeps a bounded tail. Checks retain the original tool returns and surface the first exception. Stop on clipping or buffer overflow (default 16384 chars). Use durable receipts for large output or sharing.",
+            "output": "Single command keeps a bounded tail. Checks retain the original tool returns and stop on the first surprise, clipping or buffer overflow (default 16384 chars). Use durable receipts for large output or sharing.",
             "cancellation": "stopping the JS cell does not prove external termination; use original native session or exact durable cancel and verify outcome",
             "native_children": "wait_agent only for necessary unfinished direct native dependencies; not wrapped here",
             "host_activation": "UNKNOWN; source retrieval proves no profile reload",

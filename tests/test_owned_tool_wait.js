@@ -1,6 +1,81 @@
 const assert = require("node:assert/strict");
 const {waitOwnedCommand, observeOwnedCommand, runOwnedChecks} = require("../tools/owned_tool_wait.js");
 
+async function testIndependentChecks() {
+  const options = {independent: true};
+  const exception = {exit_code: 1, expect: /(?:OK|missing [a-z]+)\r?\n/m};
+  const checks = ["one", "two", "three", "four"].map(cmd => ({cmd, expect: /OK\r?\n/, exception}));
+  const first = {exit_code: 1, output: "missing name\n"};
+  const ok = {exit_code: 0, output: "OK\n"};
+  const start = {session_id: 17, output: "missing "};
+  const end = {exit_code: 1, output: "date\r\n"};
+  const launches = [];
+  const queue = [first, ok, start, ok];
+  const tools = {
+    exec_command: async args => { launches.push(args); return queue.shift(); },
+    write_stdin: async () => end,
+  };
+  // Invalid or implicit exceptions cannot authorize a partial launch.
+  await assert.rejects(runOwnedChecks(tools, checks));
+  for (const invalid of [null, {exit_code: 1}, {expect: "missing"}, {...exception, exit_code: 0},
+    {...exception, exit_code: -1}, {...exception, exit_code: "1"}, {...exception, expect: /.*/}])
+    await assert.rejects(runOwnedChecks(tools, [checks[0], {...checks[1], exception: invalid}], options));
+  assert.deepEqual(launches, []);
+  const result = await runOwnedChecks(tools, checks, options);
+  assert.deepEqual(launches, checks.map(({cmd}) => ({cmd})));
+  assert.deepEqual(result, {matched: 2, planned: 4, semantic_done: false,
+    exceptions: [{index: 0, ...first}, {index: 2, exit_code: 1, output: "missing date\r\n"}],
+    evidence: [[first], [ok], [start, end], [ok]]});
+
+  // A plausible diagnosis alone cannot excuse an unknown or inconsistent observation.
+  for (const surprise of [
+    {...first, exit_code: 2}, {...first, exit_code: 0}, {...first, output: "OK\n"},
+    {...first, output: "warning\nmissing name\n"}, {...first, output: "missing name\nwarning"},
+    {...first, status: "UNKNOWN"}, {...first, cancelled: true}, {...first, aborted: true},
+    {...first, timed_out: true}, {...first, truncated: true}, {...first, isError: true},
+    {...first, error: "lost session"}, {exit_code: 1}, {output: first.output},
+  ]) {
+    queue.push(first, surprise);
+    const stopped = await runOwnedChecks(tools, checks, options);
+    assert.equal(stopped.stopped_at, 1);
+    assert.equal(stopped.matched, 0);
+    assert.equal(stopped.semantic_done, false);
+    assert.ok(stopped.observation.reason);
+    assert.deepEqual(stopped.exceptions, [{index: 0, ...first}]);
+    assert.deepEqual(stopped.evidence, [[first], [surprise]]);
+  }
+  const signal = {aborted: false};
+  const cancelled = await runOwnedChecks({...tools, exec_command: async () => {
+    signal.aborted = true;
+    return first;
+  }}, checks, {...options, signal});
+  assert.equal(cancelled.stopped_at, 0);
+  assert.deepEqual(cancelled.exceptions, []);
+  assert.match(cancelled.observation.reason, /Cancellation/);
+
+  const long = {exit_code: 1, output: "missing " + "x".repeat(600) + "\n"};
+  const kept = new Map();
+  global.store = (k, v) => kept.set(k, v);
+  global.load = k => kept.get(k);
+  try {
+    queue.push(long, ok, ok, ok);
+    const compact = await runOwnedChecks(tools, checks, options);
+    assert.equal(compact.matched, 3);
+    assert.equal(compact.exceptions[0].head, long.output.slice(0, 256));
+    assert.equal(compact.exceptions[0].tail, long.output.slice(-256));
+    assert.equal(compact.exceptions[0].chars, long.output.length);
+    assert.deepEqual(load(compact.evidence_key), [[long], [ok], [ok], [ok]]);
+    global.store = () => {throw Error("full");};
+    queue.push(ok, ok, ok, ok);
+    const fallback = await runOwnedChecks(tools, checks, options);
+    assert.deepEqual(fallback, {matched: 4, planned: 4, semantic_done: false,
+      exceptions: [], evidence: [[ok], [ok], [ok], [ok]]});
+  } finally {
+    delete global.store;
+    delete global.load;
+  }
+}
+
 async function testChecks() {
   const first = {cmd: "check", workdir: "dir with spaces", sandbox_permissions: "use_default",
     max_output_tokens: 42};
@@ -186,5 +261,6 @@ async function testChecks() {
   assert.equal(unknown.status, "UNKNOWN");
   assert.equal(failedLaunches, 1);
   await testChecks();
+  await testIndependentChecks();
   process.stdout.write("owned tool wait: PASS\n");
 })().catch(error => {process.stderr.write(error.stack); process.exitCode = 1;});

@@ -172,7 +172,7 @@ def test_bound_abandoned_relay_ends_unlaunched_run(task, terminal):
                                           task_authority.digest(path), "abandon the bound relay")
     else:
         lifecycle._record_native_terminal(state, child, terminal, "list_agents")
-        staged, projected = lifecycle._record_child_results(root, task_id, state, [(child, None, False, None)], "list_agents")
+        staged, projected = lifecycle._record_child_results(root, task_id, state, [(child, ())], "list_agents")
         lifecycle._write_child_result(root, staged, path, state, child, projected=projected)
     assert xhost.handoff_in(core._load_state(root), foreign)["run_state"] == "cancelled"
     assert not xhost.live_handoffs(core._load_state(root))

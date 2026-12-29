@@ -83,22 +83,35 @@ async function observeOwnedCommand(tools, args, options = {}) {
   }
   return {mode: "OWNED_WAIT", ...await waitOwnedCommand(tools, args, options)};
 }
-// Each step is a pre-authorized finite noninteractive command, with an explicit
-// whole-output expectation. No shell composition, retries or task decisions.
-async function runOwnedChecks(tools, checks, {signal, maxBufferedChars} = {}) {
+function wholeOutput(expect) {
+  if (typeof expect === "string") return value => value === expect;
+  if (!(expect instanceof RegExp)) throw Error("Need an exact string or RegExp expect");
+  const pattern = new RegExp("^(?:" + expect.source + ")(?![\\s\\S])", expect.flags);
+  return value => pattern.exec(value)?.index === 0;
+}
+// Each step is a pre-authorized finite noninteractive command. Dependencies
+// stop on the first failure. Only independent checks may report known defects.
+async function runOwnedChecks(tools, checks, {signal, maxBufferedChars, independent = false} = {}) {
   if (!Array.isArray(checks) || !checks.length || typeof tools.exec_command !== "function" ||
       typeof tools.write_stdin !== "function") throw Error("Need checks and native wait tools");
-  const plan = Array.from(checks, ({expect, ...args}) => {
-    if (typeof args.cmd !== "string" || !args.cmd.trim() || args.tty ||
-        !(typeof expect === "string" || expect instanceof RegExp))
-      throw Error("Need a noninteractive cmd and exact string or RegExp expect");
-    const pattern = typeof expect === "string" ? null :
-      new RegExp("^(?:" + expect.source + ")(?![\\s\\S])", expect.flags);
-    return {args, matches: value => pattern ? pattern.exec(value)?.index === 0 : value === expect};
+  const plan = Array.from(checks, ({expect, exception, ...args}) => {
+    if (typeof args.cmd !== "string" || !args.cmd.trim() || args.tty)
+      throw Error("Need a noninteractive cmd");
+    const step = {args, matches: wholeOutput(expect)};
+    if (exception !== undefined) {
+      const code = exception?.exit_code;
+      if (independent !== true || !Number.isSafeInteger(code) || code <= 0)
+        throw Error("Only independent checks may declare a specific positive exception exit_code");
+      const matches = wholeOutput(exception.expect);
+      if (matches("")) throw Error("Need a specific, nonempty exception output");
+      step.isException = (exit, value) => exit === code && value.trim() && matches(value);
+    }
+    return step;
   });
   const summary = {steps: [], semantic_done: false};
   const evidence = [];
-  for (const {args, matches} of plan) {
+  const exceptions = [];
+  for (const {args, matches, isException} of plan) {
     const trace = [];
     evidence.push(trace);
     const {status, exit_code, observations, output = "", reason, session_id, recovery} =
@@ -107,26 +120,39 @@ async function runOwnedChecks(tools, checks, {signal, maxBufferedChars} = {}) {
     summary.steps.push(row);
     if (output.length <= 256) row.output = output;
     else Object.assign(row, {chars: output.length, tail: output.slice(-256)});
-    if (status !== "TERMINAL" || exit_code !== 0 || signal?.aborted || !matches(output)) {
-      row.reason ??= exit_code !== 0 ? "Nonzero exit" :
-        signal?.aborted ? "Cancellation requested" : "Unexpected output; review evidence";
-      summary.stopped_at = evidence.length - 1;
-      break;
+    const index = evidence.length - 1;
+    if (status === "TERMINAL" && !signal?.aborted) {
+      if (exit_code === 0 && matches(output)) {
+        row.matched = true;
+        continue;
+      }
+      if (isException?.(exit_code, output) && !matches(output)) {
+        // Keep early diagnostics visible even when a tool ends with boilerplate.
+        const preview = output.length <= 512 ? {output} :
+          {chars: output.length, head: output.slice(0, 256), tail: row.tail};
+        exceptions.push({index, exit_code, ...preview});
+        continue;
+      }
     }
-    row.matched = true;
+    row.reason ??= exit_code !== 0 && !(independent && signal?.aborted) ? "Nonzero exit" :
+      signal?.aborted ? "Cancellation requested" : "Unexpected output; review evidence";
+    summary.stopped_at = index;
+    break;
   }
+  const stopped = summary.stopped_at;
+  const report = {matched: (stopped ?? evidence.length) - exceptions.length, planned: plan.length,
+    ...(independent === true ? {exceptions} : {}),
+    ...(stopped === undefined ? {} : {stopped_at: stopped, observation: summary.steps[stopped]}),
+    semantic_done: false};
   // The native isolate can keep the original tool returns across calls.
   // No store (or a full one)? Give the caller the evidence directly.
   if (typeof store === "function" && typeof load === "function") {
     const key = "checks-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     try {
       store(key, evidence);
-      const stopped = summary.stopped_at;
-      return {matched: stopped ?? evidence.length, planned: plan.length, evidence_key: key,
-        ...(stopped === undefined ? {} : {stopped_at: stopped, observation: summary.steps[stopped]}),
-        semantic_done: false};
+      return {...report, evidence_key: key};
     } catch { /* preserve all observations without retrying any command */ }
   }
-  return {summary, evidence};
+  return independent === true ? {...report, evidence} : {summary, evidence};
 }
 if (typeof module !== "undefined") module.exports = {waitOwnedCommand, observeOwnedCommand, runOwnedChecks};
