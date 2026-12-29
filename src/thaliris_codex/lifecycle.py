@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import cache
 import hashlib
 import base64
@@ -3275,6 +3276,10 @@ def record_task_start_owner(root: Path, task_id: str, session_hash: str) -> None
         existing = lifecycle_state.get("owner_session_id_hash")
         if existing is not None and existing != session_hash:
             raise ValueError("managed task Controller owner changed")
+        # Core has no task timestamp. Never reset the window or date a legacy
+        # ledger from a repeated owner binding.
+        if not path.exists():
+            lifecycle_state["usage_started_at"] = datetime.now(timezone.utc).isoformat()
         lifecycle_state["owner_session_id_hash"] = session_hash
         _write_capture(path, lifecycle_state)
         _write_session_association(root, task_id, session_hash)

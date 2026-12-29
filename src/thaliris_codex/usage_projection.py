@@ -114,10 +114,13 @@ def task_usage(home: Path, state: dict, ledger: dict, *, detail: bool = False) -
         session = os.environ.get("CODEX_THREAD_ID")
         if not session or sha256(session.encode()).hexdigest() != ledger.get("owner_session_id_hash"):
             return unknown
+        start = ledger.get("usage_started_at", state.get("created_at"))
+        if not isinstance(start, str) or datetime.fromisoformat(start).tzinfo is None:
+            return unknown
         children = {row["agent_id_hash"]: row for row in ledger.get("children", [])
                     if row.get("managed") and row.get("handoff_bound") and row.get("agent_id_hash")}
         files = _files(home, session, set(children))
-        return _summarize(home.resolve(), files, state["created_at"], datetime.now(timezone.utc).isoformat(),
+        return _summarize(home.resolve(), files, start, datetime.now(timezone.utc).isoformat(),
                           children=children, detail=detail)
     except (OSError, sqlite3.Error, LookupError, ValueError, TypeError, RuntimeError, OverflowError, AttributeError):
         return unknown

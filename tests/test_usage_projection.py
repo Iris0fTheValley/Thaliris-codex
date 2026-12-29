@@ -1,4 +1,5 @@
 """Native receipts change visibility, never task state or routing."""
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -8,9 +9,12 @@ import uuid
 import pytest
 
 from thaliris import core
-from thaliris_codex import cli, lifecycle, usage_projection as usage
+from thaliris_codex import cli, codex_adapter, lifecycle, usage_projection as usage
 from thaliris_codex.response_usage import read_usage
-from tests.test_evidence_continuity_adapter import _event, evidence_task
+from tests.test_evidence_continuity_adapter import (
+    _event, _protected_evidence_bytes, _register_requirement, _selected_message, evidence_task,
+)
+from tests.test_task_authority import _model_selection, workspace
 
 SESSION, CHILD, UNRELATED = (str(uuid.uuid4()) for _ in range(3))
 MODEL = "gpt-6.3-astra"
@@ -156,6 +160,65 @@ def test_missing_or_unpriced_history_never_means_zero_spend(indexed, tmp_path):
     assert usage.context_hint(home, SESSION) == ""
     assert not list(home.iterdir())
     assert usage.task_usage(home, {"created_at": START}, indexed) == {"coverage": "unknown"}
+
+
+def test_admission_window_survives_rebinding_recovery_and_close(workspace, indexed, tmp_path, capsys, monkeypatch):
+    contract = workspace / "authority.json"
+    contract.write_text(json.dumps(dict(human_instruction="Check usage", boundary="Test project",
+                                       invariants="Keep ownership", acceptance="Read native receipts")))
+    task = codex_adapter.task_start(workspace, "Check usage", None, None,
+                                    authority_contract=str(contract), session_id=SESSION)["task_id"]
+    assert "created_at" not in core._load_state(workspace)
+    owner = indexed["owner_session_id_hash"]
+    start = lifecycle._load_lifecycle(lifecycle._lifecycle_path(workspace, task), task)["usage_started_at"]
+    stamp = datetime.fromisoformat(start)
+    assert stamp.tzinfo == timezone.utc
+    _register_requirement(workspace)
+    spawn = _event(session_id=SESSION, tool_name="spawn_agent", tool_input=dict(
+        agent_type="thaliris-investigator", fork_turns="none", message=_selected_message(),
+        **_model_selection("investigator")))
+    assert not lifecycle.handle_hook(workspace, "PreToolUse", spawn)
+    lifecycle.handle_hook(workspace, "PostToolUse", {**spawn, "tool_response": {"agent_id": CHILD, "nickname": None}})
+    assert lifecycle._record_subagent_start(workspace, _event(
+        session_id=SESSION, agent_id=CHILD, agent_type="thaliris-investigator", turn_id="child-turn"))
+    lifecycle.handle_hook(workspace, "PostToolUse", _event(session_id=SESSION, tool_name="list_agents",
+                          tool_response={"agents": [{"agent_name": CHILD, "agent_status": {"completed": "Done"}}]}))
+    lifecycle.record_task_start_owner(workspace, task, owner)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    for thread in (SESSION, CHILD, UNRELATED):
+        write(tmp_path / "sessions" / f"rollout-1-{thread}.jsonl",
+              receipt(thread, 0, (stamp - timedelta(microseconds=1)).isoformat()),
+              receipt(thread, 1, start),
+              receipt(thread, 2, (stamp + timedelta(days=1)).isoformat()))
+    args = ["--root", str(workspace), "--task-id", task]
+    before = _protected_evidence_bytes(workspace, task)
+    assert cli.main([*args, "task-recovery", "--controller-session-id-hash", owner, "--usage"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    detail = result["usage"]
+    assert detail["coverage"] == "observed" and detail["start"] == start
+    assert detail["controller"]["responses"] == detail["children"]["responses"] == 1
+    assert _protected_evidence_bytes(workspace, task) == before
+    assert cli.main([*args, "task-close", "--base-revision", str(result["revision"])]) == 0
+    closed = json.loads(capsys.readouterr().out)
+    assert closed["status"] == "DONE" and closed["native_usage"]["responses"] == detail["responses"] == 2
+
+
+def test_legacy_owner_rebinding_cannot_invent_a_window(evidence_task, monkeypatch):
+    root, task = evidence_task
+    path = lifecycle._lifecycle_path(root, task)
+    ledger = lifecycle._load_lifecycle(path, task)
+    ledger.pop("usage_started_at")
+    lifecycle._write_capture(path, ledger)
+    owner = ledger["owner_session_id_hash"]
+    lifecycle.record_task_start_owner(root, task, owner)
+    assert "usage_started_at" not in lifecycle._load_lifecycle(path, task)
+    monkeypatch.setenv("CODEX_THREAD_ID", _event()["session_id"])
+    monkeypatch.setattr(usage, "_files", lambda *args: pytest.fail("unbounded lookup"))
+    result = codex_adapter.task_recovery(root, owner, usage=True)
+    assert result["usage"] == {"coverage": "unknown"}
+    for invalid in (None, "2025-01-01", "invalid"):
+        assert usage.task_usage(root, core._load_state(root), {**ledger, "usage_started_at": invalid}) == {"coverage": "unknown"}
+    assert codex_adapter.task_close(root, result["revision"])["native_usage"] == {"coverage": "unknown"}
 
 
 def test_only_owner_can_read_detail_and_only_on_request(evidence_task, capsys, monkeypatch):
