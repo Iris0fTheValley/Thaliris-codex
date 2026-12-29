@@ -213,6 +213,108 @@ def _native_lifecycle_client(codex_home: Path) -> CodexAppServer:
     return CodexAppServer(codex_home, executable=executable)
 
 
+def _started_child(item: dict[str, Any], thread: str) -> str | None:
+    child = item.get("agentThreadId")
+    if (item.get("type") != "subAgentActivity" or item.get("kind") != "started"
+            or not isinstance(child, str) or uuid.UUID(child) == uuid.UUID(thread)
+            or not isinstance(item.get("agentPath"), str) or not item["agentPath"]):
+        return None
+    return child
+
+
+def _spawn_item(client: CodexAppServer, thread: str, turn: str, call: str, *,
+                child: str | None = None, deadline: float | None = None) -> dict | None:
+    """Require one call across the complete selected turn, never older turns."""
+    seen_cursors: set[str] = set()
+    params = {"threadId": thread, "turnId": turn, "limit": 64, "sortDirection": "desc"}
+    match = None
+    while True:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            client.timeout_seconds = remaining
+        page = _request(client, "thread/items/list", params)
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        entries = page.get("data")
+        if not isinstance(entries, list):
+            return None
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("turnId") != turn:
+                return None
+            item = entry.get("item")
+            if not isinstance(item, dict):
+                return None
+            if item.get("id") == call:
+                if match is not None:
+                    return None
+                match = item
+            elif child and item.get("agentThreadId") == child and _started_child(item, thread) == child:
+                return None
+        cursor = page.get("nextCursor")
+        if cursor is None:
+            return match
+        if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+            return None
+        seen_cursors.add(cursor)
+        params = {**params, "cursor": cursor}
+
+
+def native_start_activity(codex_home: Path, thread: str, child: str) -> tuple[str, dict] | None:
+    """Locate a started item on the first page, then prove uniqueness in its turn."""
+    try:
+        uuid.UUID(thread)
+        uuid.UUID(child)
+        reader = _native_lifecycle_client(codex_home)
+        reader.timeout_seconds = 2
+        with reader as client:
+            if client.connection_facts().get("daemon_home_matches_requested") != "YES":
+                return None
+            page = _request(client, "thread/items/list",
+                            {"threadId": thread, "limit": 64, "sortDirection": "desc"})
+            entries = page.get("data")
+            if not isinstance(entries, list) or not entries or len(entries) > 64:
+                return None
+            # Only the leading turn can be complete on this page.
+            turn = entries[0].get("turnId")
+            uuid.UUID(turn)
+            items = []
+            earlier = False
+            for entry in entries:
+                if not isinstance(entry, dict) or not isinstance(entry.get("item"), dict):
+                    return None
+                if entry.get("turnId") != turn:
+                    uuid.UUID(entry.get("turnId"))
+                    earlier = True
+                elif earlier:
+                    return None
+                else:
+                    items.append(entry["item"])
+            cursor = page.get("nextCursor")
+            if cursor is not None and (not isinstance(cursor, str) or not cursor):
+                return None
+            matches = [item for item in items if item.get("agentThreadId") == child
+                       and _started_child(item, thread) == child]
+            if len(matches) != 1:
+                return None
+            call = matches[0].get("id")
+            if not isinstance(call, str) or not call or sum(i.get("id") == call for i in items) != 1:
+                return None
+            item = matches[0]
+            if cursor and not earlier:
+                # A cross-turn cursor is not a turn-scoped cursor. Re-read
+                # only this turn on the same connection, within a shared budget.
+                confirmed = _spawn_item(client, thread, turn, call, child=child, deadline=time.monotonic() + 2)
+                if (confirmed is None or _started_child(confirmed, thread) != child
+                        or confirmed["agentPath"] != item["agentPath"]):
+                    return None
+                item = confirmed
+            return turn, item
+    except (OSError, ValueError, TypeError, AttributeError, CodexAppServerError, subprocess.SubprocessError):
+        return None
+
+
 def native_spawn_identity(codex_home: Path, payload: dict[str, Any], task_name: str,
                           *, routing_observation: dict[str, Any] | None = None,
                           expected_route: dict[str, str | None] | None = None) -> str | None:
@@ -237,41 +339,12 @@ def native_spawn_identity(codex_home: Path, payload: dict[str, Any], task_name: 
             facts = client.connection_facts()
             if facts.get("daemon_home_matches_requested") != "YES":
                 return None
-            cursor = None
-            seen_cursors: set[str] = set()
-            matches = []
-            while True:
-                params = {"threadId": thread, "turnId": turn,
-                          "limit": 64, "sortDirection": "desc"}
-                if cursor is not None:
-                    params["cursor"] = cursor
-                page = _request(client, "thread/items/list", params)
-                entries = page.get("data")
-                if not isinstance(entries, list):
-                    return None
-                for entry in entries:
-                    if not isinstance(entry, dict) or entry.get("turnId") != turn:
-                        return None
-                    item = entry.get("item")
-                    if not isinstance(item, dict):
-                        return None
-                    if item.get("id") == call:
-                        matches.append(item)
-                cursor = page.get("nextCursor")
-                if cursor is None:
-                    break
-                if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
-                    return None
-                seen_cursors.add(cursor)
-            if len(matches) != 1:
+            item = _spawn_item(client, thread, turn, call)
+            if item is None:
                 return None
-            item = matches[0]
-            child = item.get("agentThreadId")
-            if (item.get("type") != "subAgentActivity" or item.get("kind") != "started"
-                    or item.get("agentPath") != task_name or not isinstance(child, str)
-                    or child == thread):
+            child = _started_child(item, thread)
+            if child is None or item["agentPath"] != task_name:
                 return None
-            uuid.UUID(child)
             if routing_observation is not None:
                 # Optional fields never establish identity or authorization.
                 # Preserve absent/null old-host fields as UNKNOWN, and flag
@@ -289,17 +362,22 @@ def native_spawn_identity(codex_home: Path, payload: dict[str, Any], task_name: 
                     defaults[1] if selected.get("model") is None else None)
                 if expected_route is not None:
                     expected_model, expected_effort = expected_route["model"], expected_route["reasoning_effort"]
-                for field, expected in (("model", expected_model), ("reasoningEffort", expected_effort)):
-                    actual = item.get(field)
-                    status = ("UNKNOWN" if actual is None else "INVALID"
-                              if not isinstance(actual, str) or not actual.strip() else "UNKNOWN"
-                              if expected is None else "MATCH" if actual == expected else "MISMATCH")
-                    routing_observation[field] = {"status": status,
-                        "observed": actual if isinstance(actual, str) else None,
-                        "expected": expected}
+                routing_observation.update(activity_routing(item, expected_model, expected_effort))
             return child
     except (OSError, ValueError, TypeError, CodexAppServerError, subprocess.SubprocessError):
         return None
+
+
+def activity_routing(item: dict, model: str | None, effort: str | None) -> dict:
+    observation = {}
+    for field, expected in (("model", model), ("reasoningEffort", effort)):
+        actual = item.get(field)
+        status = ("UNKNOWN" if actual is None else "INVALID"
+                  if not isinstance(actual, str) or not actual.strip() else "UNKNOWN"
+                  if expected is None else "MATCH" if actual == expected else "MISMATCH")
+        observation[field] = {"status": status, "observed": actual if isinstance(actual, str) else None,
+                              "expected": expected}
+    return observation
 
 
 def _request(client: Any, method: str, params: dict[str, Any]) -> dict[str, Any]:

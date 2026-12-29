@@ -3202,7 +3202,7 @@ _RESERVATION_FIELDS = frozenset({
     "role", "expected_agent_type", "session_id_hash", "authorized_sequence", "task_name_hash", "handoff_id",
     "task_revision", "producer", "payload_hash", "created_at_ns", "parent_agent_id_hash", "parent_role",
     "parent_turn_id_hash", "depth", "root_handoff_id", "spawn_tool_use_id_hash"})
-_RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "workstream_id", "parallel_readonly",
+_RESERVATION_OPTIONAL_FIELDS = frozenset({"spawn_turn_id_hash", "requested_path_hash", "workstream_id", "parallel_readonly",
     "role_resolution", "work", "custom_role", "custom_role_id", "external", "expected_route", "preselected", "fulfillment", "package_id"})
 _BOUND_DISPATCH_FIELDS = (
     "parent_agent_id_hash", "parent_role", "parent_turn_id_hash", "depth", "root_handoff_id",
@@ -3283,6 +3283,9 @@ def _valid_pending_reservation(pending: object) -> bool:
             "legacy_spawn_response", "app_server_subagent_activity"})
         or ("spawn_turn_id_hash" in pending and pending["spawn_turn_id_hash"] is not None
             and (not isinstance(pending["spawn_turn_id_hash"], str) or re.fullmatch(r"[0-9a-f]{64}", pending["spawn_turn_id_hash"]) is None))
+        or ("requested_path_hash" in pending and (pending.get("depth") != 1
+            or not isinstance(pending["requested_path_hash"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", pending["requested_path_hash"])))
         or ("workstream_id" in pending and (not isinstance(pending["workstream_id"], str)
             or not pending["workstream_id"].strip() or len(pending["workstream_id"]) > 256))
         or (pending.get("work") == "screen" and pending.get("parallel_readonly") is not True)
@@ -4347,6 +4350,11 @@ def _reserve_managed_spawn(
                 if "custom_role" in selection:
                     new_pending.update(custom_role=selection["custom_role"], custom_role_id=selection["custom_role_id"])
                 new_pending["expected_route"] = {key: route.get(key) for key in ("model", "reasoning_effort")}
+                # A requested name is only a consistency check on an official
+                # activity. Never publish it as returned native navigation.
+                if (_bounded_name(name) and re.fullmatch(r"[a-z0-9_]+", name)
+                        and new_pending["spawn_tool_use_id_hash"] and new_pending["spawn_turn_id_hash"]):
+                    new_pending["requested_path_hash"] = _identity_hash("/root/" + name)
             if parallel_policy is not None and isinstance(workstream_id, str):
                 new_pending["workstream_id"] = workstream_id
             if parallel_readonly:
@@ -4767,25 +4775,49 @@ def task_state_recovery_blocker(root: Path, task_id: str) -> str | None:
     return None
 
 
-def _start_reservation(state: dict[str, Any], child_hash: str, role: str, native_agent_type: str,
-                       session_id_hash: str) -> dict[str, Any] | None:
-    """Select the one reservation a SubagentStart may concern, never a guess.
+def _activity_reservation(state: dict, turn_hash: str, call_hash: str) -> dict | None:
+    matches = [item for item in _pending_reservations(state)
+               if item.get("spawn_turn_id_hash") == turn_hash and item.get("spawn_tool_use_id_hash") == call_hash]
+    return matches[0] if len(matches) == 1 else None
 
-    An exact native-id match wins. Otherwise only a single unidentified
-    reservation of the same role, profile and session is a candidate; it still
-    cannot authorize binding without its exact native id. Any ambiguity
-    selects nothing, so the child stays unbound (fail closed).
-    """
-    reservations = _pending_reservations(state)
-    exact = [item for item in reservations if item.get("native_agent_id_hash") == child_hash]
-    if exact:
-        return exact[0] if len(exact) == 1 else None
-    unidentified = [item for item in reservations
-                    if item.get("native_agent_id_hash") is None
-                    and item.get("role") == role
-                    and item.get("expected_agent_type") == native_agent_type
-                    and item.get("session_id_hash") == session_id_hash]
-    return unidentified[0] if len(unidentified) == 1 else None
+
+def _start_activity(root: Path, task_id: str, payload: dict, profile: str) -> tuple[dict, dict] | None:
+    """Snapshot an exact unresolved dispatch without holding a task lock for RPC."""
+    from . import codex_app_server
+    session = _session_id_hash(payload)
+    child = _identity_hash(payload["agent_id"])
+    with task_authority._lock(root):
+        state = _load_lifecycle(_lifecycle_path(root, task_id), task_id)
+        if (state.get("owner_session_id_hash") != session or _session_fenced(root, session)
+                or any(item.get("agent_id_hash") == child for item in state["children"])):
+            return None
+        reservations = _pending_reservations(state)
+        if any(item.get("native_agent_id_hash") == child for item in reservations):
+            return None
+        if not any(item.get("requested_path_hash") and item.get("expected_agent_type") == profile
+                   and item.get("session_id_hash") == session and item.get("task_name_hash") is None
+                   and "native_agent_id_hash" not in item for item in reservations):
+            return None
+    edge = codex_app_server.native_start_activity(_host_home_path(), payload["session_id"], payload["agent_id"])
+    if edge is None:
+        return None
+    turn, activity = edge
+    pending = _activity_reservation(state, _identity_hash(turn), _identity_hash(activity["id"]))
+    if (pending is None or pending.get("requested_path_hash") != _identity_hash(activity["agentPath"])
+            or pending.get("task_name_hash") is not None or "native_agent_id_hash" in pending
+            or pending.get("depth") != 1 or "expected_route" not in pending):
+        return None
+    route = pending["expected_route"]
+    return pending, codex_app_server.activity_routing(activity, route["model"], route["reasoning_effort"])
+
+
+def _record_activity_routing(state: dict, pending: dict, agent_id: str, routing: dict) -> None:
+    if routing:
+        observations = state.setdefault("native_routing_observations", [])
+        observations.append({"spawn_tool_use_id_hash": pending["spawn_tool_use_id_hash"],
+            "agent_id_hash": _identity_hash(agent_id), "source": "app_server_subagent_activity",
+            "routing": routing})
+        del observations[:-16]
 
 
 def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
@@ -4797,8 +4829,10 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
     role = _native_agent_roles().get(native_agent_type) if native_agent_type is not None else None
     session_id_hash = _session_id_hash(payload)
     turn_id_hash = _turn_id_hash(payload)
-    if task_id is None or not isinstance(agent_id, str) or not agent_id or role is None or session_id_hash is None or turn_id_hash is None:
+    if (task_id is None or not isinstance(agent_id, str) or not agent_id or role is None
+            or session_id_hash is None or turn_id_hash is None or payload.get("fenced")):
         return False
+    edge = _start_activity(root, task_id, payload, native_agent_type)
     with task_authority._lock(root):
         if _active_task_id(root) != task_id or _session_fenced(root, session_id_hash):
             return False
@@ -4810,7 +4844,20 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
         state["sequence"] = int(state.get("sequence", 0)) + 1
         child_hash = _identity_hash(agent_id)
         children = state["children"]
-        pending = _start_reservation(state, child_hash, role, native_agent_type, session_id_hash)
+        exact = [item for item in _pending_reservations(state) if item.get("native_agent_id_hash") == child_hash]
+        pending = exact[0] if len(exact) == 1 else None
+        routing = {}
+        # A concurrent Post may already have resolved this call. Require the
+        # unchanged reservation and owner again before using the earlier read.
+        if (edge and not exact and authority is not None and state.get("owner_session_id_hash") == session_id_hash
+                and child_hash not in authority["fenced_agents"] and session_id_hash not in authority["fenced_sessions"]
+                and not _abandoned_child_fenced(root, payload) and not _undisposed_identity_conflicts(state)
+                and not any(item.get("agent_id_hash") == child_hash for item in children)
+                and _activity_reservation(state, edge[0]["spawn_turn_id_hash"], edge[0]["spawn_tool_use_id_hash"]) == edge[0]):
+            reservation, routing = edge
+            pending = {**reservation, "native_agent_id_hash": child_hash,
+                       "native_identity_source": "app_server_subagent_activity",
+                       "task_name_hash": reservation["requested_path_hash"]}
         constrained_model_status = None
         observed_model = payload.get("model")
         if authority is not None and authority["contract"].get("execution_constraint") == "luna-only":
@@ -4868,6 +4915,7 @@ def _record_subagent_start(root: Path, payload: dict[str, Any]) -> bool:
                 child_record["execution_constraint_model"] = observed_model if isinstance(observed_model, str) else None
             children.append(child_record)
             if bound:
+                _record_activity_routing(state, pending, agent_id, routing)
                 _remove_pending_reservation(state, pending.get("handoff_id"))
         elif bound:
             prior.update({"managed": True, "handoff_bound": True,
@@ -5579,12 +5627,7 @@ def _reconcile_lifecycle_post_tool(root: Path, payload: dict[str, Any], tool: st
                             routing_observation=routing,
                             **({"expected_route": pending["expected_route"]} if "expected_route" in pending else {}))
                         if agent_id is not None:
-                            if routing:
-                                observations = state.setdefault("native_routing_observations", [])
-                                observations.append({"spawn_tool_use_id_hash": _identity_hash(payload.get("tool_use_id")),
-                                    "agent_id_hash": _identity_hash(agent_id), "source": "app_server_subagent_activity",
-                                    "routing": routing})
-                                del observations[:-16]
+                            _record_activity_routing(state, pending, agent_id, routing)
                             _corroborate_dispatch_identity(root, task_id, state, pending,
                                 agent_id, "app_server_subagent_activity")
                     changed = True
