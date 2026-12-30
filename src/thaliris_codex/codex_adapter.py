@@ -2050,12 +2050,8 @@ def task_evidence_register(root: Path, role: str, base_revision: int, input_file
         lifecycle._write_evidence_reservation(root, state, path, ledger)
         registered = [str(item["id"]) for field in ("requirements", "handoffs") for item in payload.get(field, []) if isinstance(item, dict) and "id" in item]
         response = core.task_write_response(state, ["evidence_continuity"], appended=registered)
-        if ("external" not in selection and selection["role"] in {"implementer", "focused-implementer"}
-                and selection.get("work") in {None, "implement", "design", "creative"}
-                and selection["candidate"] != "UNKNOWN"):
-            from . import repair_feedback
-            if feedback := repair_feedback.prior_feedback(state, selection, response["evidence"]):
-                hint["prior_feedback"] = feedback
+        if feedback := dispatch.prior_feedback(state, selection, response["evidence"]):
+            hint["prior_feedback"] = feedback
         return {**response, "next_dispatch": dispatch.receipt(selection), "dispatch_hint": hint}
 
 

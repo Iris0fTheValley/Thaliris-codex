@@ -72,8 +72,8 @@ and Implementer (`4dc3a750…`). The Hook hashed opaque text; automatic extracti
 model's intended plaintext marker was not established. These are historical observations,
 not proof of current Host behavior or new candidate acceptance.
 
-In the new Native run preselect each top-level managed dispatch through the existing
-Controller registration command before spawning. An input file can contain:
+Register requirements with the Controller command. It can also select the first
+handoff in the same operation. For example:
 
 ```json
 {"requirements":[{"id":"R1","workchain_ref":"opaque-workchain"}],"next_dispatch":{"role":"implementer","expected_agent_type":"thaliris-implementer","candidate":"C4","requirement_refs":["R1"]}}
@@ -81,8 +81,7 @@ Controller registration command before spawning. An input file can contain:
 
 Invoke the installed pinned runner with `--root REPO --task-id TASK_ID
 task-evidence-register --role controller --base-revision REVISION --input FILE`.
-The Hook supplies existing Controller session association; no identity lookup or extra
-authorization operation is needed for this command.
+The Hook supplies the existing Controller session association.
 For later dispatches reuse registered requirement refs and omit `requirements`.
 Only the owning Controller's matching top-level spawn uses this selection.
 Each attempt registers a fresh handoff before Native execution. Binding consumes
@@ -90,8 +89,32 @@ the selection. See [unbound retries](thaliris-runtime-recovery.md#retrying-a-fai
 `next_dispatch` does not select model/effort; normal defaults and explicit permitted
 overrides still apply. Curator alone may include selected `durable_paths`.
 Optionally include an identical own-line `thaliris-evidence` marker; conflicting readable
-metadata must refuse. Observe actual Hook-delivered shape and stored association;
-a marker requested in prose is insufficient. Opaque messages require no decryption.
+metadata must refuse. Observe actual Hook-delivered shape and stored association.
+Opaque messages require no decryption.
+
+### Selecting a fresh handoff in one native call
+
+When the **running Hook** offers `th__work__candidate__ref[__ref...]`, a Controller
+with registered requirements can skip a separate selection command for ordinary
+work. For example, use the native `thaliris-verifier` role, `fork_turns="none"`
+and `task_name="th__verify__release__r1"`. Send the usual handoff with
+`work=verify`, candidate `release`, the exact registered ID `R1`, scope, evidence,
+uncertainty and acceptance. Add `__r2` to select a second registered requirement.
+Older Hooks may see an ordinary name. Installed source alone cannot establish support.
+
+The live Hook selects and reserves under the same task lock. It resolves each
+lowercase ref to one original ID, preserves the lowercase candidate exactly, and
+uses the current role policy. The name grants no authority. Native confirmation
+and the original acceptance criteria still apply.
+
+Use a unique name. Finish pending selections normally and use the issued retry
+name for a failed launch. Use the registration command for another attempt with
+the same candidate and a fresh ordinary name, custom roles, other profiles,
+selected durable paths, named fulfillments, original casing, or a request to read
+prior feedback. A rejected inline selection leaves earlier selections intact.
+
+### Associating earlier handoffs
+
 For legacy unselected messages, use ordinary Controller result delivery's exact
 `unassociated_handoffs` identity to register the Controller-selected association through
 the existing pinned `task-evidence-register` command and revision CAS. Preserve

@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
 
 
 _ALIASES = ("sonnet", "opus", "haiku", "fable")
@@ -62,11 +61,11 @@ def encode_prompt(prompt: str) -> bytes:
 
 def _invoke(argv: list[str], data: bytes, timeout: int) -> bytes:
     # Reuse process-tree cleanup, including embedded language servers on timeout.
-    from .xhost_runner import _owned_process
+    from .xhost_runner import _owned_process, _text_workspace
 
     name = Path(argv[0]).name
     try:
-        with tempfile.TemporaryDirectory(prefix="thaliris-text-") as cwd:
+        with _text_workspace(prefix="thaliris-text-") as cwd:
             with _owned_process(argv, cwd, environment()) as process:
                 output, _ = process.communicate(data, timeout=timeout)
                 if process.returncode:

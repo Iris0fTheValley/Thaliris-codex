@@ -443,8 +443,8 @@ def _capture_text(process, events, stop):
 
 
 @contextmanager
-def _text_workspace():
-    directory = tempfile.TemporaryDirectory(prefix="thaliris-xhost-")
+def _text_workspace(*, prefix="thaliris-xhost-"):
+    directory = tempfile.TemporaryDirectory(prefix=prefix)
     try:
         yield directory.name
     finally:

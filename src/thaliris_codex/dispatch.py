@@ -54,6 +54,66 @@ _WORK_BOUNDARIES = {
 # The native tool exposes task_name even when its message is opaque. Never
 # store a user-chosen name or use this routing key as native identity proof.
 RETRY_PREFIX = "th_retry_"
+DIRECT_PREFIX = "th__"
+DIRECT_OFFER = (
+    "Keep pending selections and retries. For later plain spawns, one call via "
+    "task_name=th__work__candidate__ref[__ref...] (lowercase, unique, registered refs, matching role)."
+)
+
+
+def direct_requested(name: object) -> bool:
+    return isinstance(name, str) and name.startswith(DIRECT_PREFIX)
+
+
+def _cold_candidates(state: dict) -> bool:
+    # A cold ID index lacks the original candidate spellings.
+    return any({"handoffs", "observations", "judgments"}.intersection(entry.get("ids", {}))
+               for entry in state.get("archive", []))
+
+
+def _direct_refs(state: dict) -> dict[str, str | None]:
+    known: dict[str, str | None] = {}
+    for item in state.get("evidence_continuity", {}).get("requirements", []):
+        key = item["id"].lower()
+        if re.fullmatch("[a-z0-9]+(?:_[a-z0-9]+)*", key):
+            known[key] = item["id"] if key not in known and item["id"].isascii() else None
+    return known
+
+
+def direct_available(state: dict) -> bool:
+    return not _cold_candidates(state) and any(_direct_refs(state).values())
+
+
+def direct_selection(name: str, state: dict) -> dict:
+    """Decode an explicit fresh selection against this locked task only."""
+    parts = name.removeprefix(DIRECT_PREFIX).split("__")
+    if (len(parts) < 3 or not direct_requested(name)
+            or not all(re.fullmatch("[a-z0-9]+(?:_[a-z0-9]+)*", part) for part in parts)):
+        raise ValueError("Use th__work__candidate__ref[__ref...] in lowercase or task-evidence-register.")
+    work, candidate, *refs = parts
+    data = state.get("evidence_continuity", {})
+    known = _direct_refs(state)
+    if len(set(refs)) != len(refs) or not all(known.get(ref) for ref in refs):
+        raise ValueError("Use distinct, uniquely matched registered refs or task-evidence-register with exact IDs.")
+    # Candidate labels are case-sensitive, including for repair feedback.
+    history = {"handoffs", "observations", "judgments"}
+    if _cold_candidates(state):
+        raise ValueError("Candidate history is archived. Use task-evidence-register with the exact candidate.")
+    candidates = (item["candidate"] for kind in history for item in data.get(kind, []))
+    if any(old != candidate and old.lower() == candidate for old in candidates):
+        raise ValueError("Candidate differs only by case. Use task-evidence-register with the exact candidate.")
+    return resolve({"work": work, "candidate": candidate, "requirement_refs": [known[ref] for ref in refs]})
+
+
+def prior_feedback(state: dict, selection: dict, evidence: dict | None = None) -> dict | None:
+    """Both ways of selecting fresh work must surface the same repair feedback."""
+    if ("external" not in selection and selection["role"] in {"implementer", "focused-implementer"}
+            and selection.get("work") in {None, "implement", "design", "creative"}
+            and selection["candidate"] != "UNKNOWN"):
+        from thaliris import core
+        from . import repair_feedback
+        return repair_feedback.prior_feedback(state, selection, evidence if evidence is not None else core.evidence_summary(state))
+    return None
 
 
 def retry_name(identity: str) -> str:

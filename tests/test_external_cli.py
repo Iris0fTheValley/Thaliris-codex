@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -57,6 +58,51 @@ def test_discovery(monkeypatch):
     with pytest.raises(RuntimeError, match="agy models") as exc:
         cli.discover("antigravity")
     assert "secret-url" not in str(exc.value)
+
+
+@pytest.mark.parametrize("script,diagnostic,locked", [
+    ("print('gemini-local')", None, False),
+    ("print('gemini-local')", None, True),
+    ("print('gemini-local'); sys.exit(7)", "code 7", True),
+    ("sys.stdout.buffer.write(bytes([255]))", "UTF-8", True),
+    ("print('invalid')", "No supported individual model IDs", True),
+])
+def test_discovery_cleanup_preserves_result_or_error(monkeypatch, tmp_path, caplog, script, diagnostic, locked):
+    from thaliris_codex import xhost_runner
+
+    receipt = tmp_path / "queries"
+    launch = xhost_runner._owned_process
+    cleanup = tempfile.TemporaryDirectory.cleanup
+    attempts = []
+
+    def synthetic(argv, cwd, environment):
+        assert argv[1:] == ["models"]
+        program = f"import sys; open({str(receipt)!r}, 'a').write('run\\n'); {script}"
+        return launch([sys.executable, "-I", "-c", program], cwd, environment)
+
+    def busy(directory):
+        if not Path(directory.name).name.startswith("thaliris-text-"):
+            return cleanup(directory)
+        attempts.append(directory.name)
+        if len(attempts) == 2:
+            cleanup(directory)
+            if not locked:
+                return
+        error = PermissionError("private path")
+        error.winerror = 32
+        raise error
+
+    monkeypatch.setattr(xhost_runner, "_owned_process", synthetic)
+    monkeypatch.setattr(tempfile.TemporaryDirectory, "cleanup", busy)
+    if diagnostic:
+        with pytest.raises(RuntimeError, match=diagnostic):
+            cli.discover("antigravity")
+    else:
+        assert cli.discover("antigravity") == ["gemini-local"]
+    assert receipt.read_text().splitlines() == ["run"]
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert ("External CLI temporary directory cleanup failed." in caplog.text) == locked
+    assert "private path" not in caplog.text
 
 
 def test_absent_or_workspace_binary(monkeypatch, tmp_path):

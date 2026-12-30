@@ -2388,6 +2388,12 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         packet["inbox_pending"] = {"status": "UNKNOWN"}
     routing = _installed_routing(anchor) if compact else ""
+    # Announce only from the running hook. An older Host may see an ordinary
+    # agent name. No bootstrap text or child needs this shortcut.
+    if ((compact or (operation == "task-evidence-register" and not handoffs))
+            and anchor and anchor["status"] == "ACTIVE" and anchor["contract"]["execution_mode"] != "single-agent"
+            and dispatch.direct_available(state) and _reentry_allowed(root, payload, session_hash)):
+        owner_hint = "\n".join(filter(None, (owner_hint, dispatch.DIRECT_OFFER)))
     first_screen = recovery_context.recovery_first_screen(
         root, state, anchor["contract"]["execution_mode"] if anchor is not None else None,
         routing=routing) if compact else ""
@@ -4142,7 +4148,9 @@ def _reserve_managed_spawn(
                 return _permission_deny("THALIRIS_ABANDONED_SESSION: this native session belongs to an abandoned managed task.")
             path = _lifecycle_path(root, task_id)
             state = _load_lifecycle(path, task_id)
-            if not nested and task_authority.check(root) is None and active_controller_owner(root, task_id) != session_id_hash:
+            if not nested:
+                authority = task_authority.check(root)
+            if not nested and authority is None and active_controller_owner(root, task_id) != session_id_hash:
                 return _permission_deny("THALIRIS_ACTIVE_OWNER_REQUIRED: ACTIVE spawn requires the owning Hook session.")
             parent = _bound_child_record(state, payload) if nested else None
             if nested and (parent is None or parent.get("depth") != 1 or not roles.delegation_allowed(parent["role"], role)):
@@ -4163,7 +4171,33 @@ def _reserve_managed_spawn(
             retries = state.get("dispatch_retries", {})
             stream_id = workstream_id if parallel_policy is not None else None
             retry = isinstance(name, str) and name.startswith(dispatch.RETRY_PREFIX)
-            if retry:
+            direct = dispatch.direct_requested(name)
+            task_state = core._load_state(root, active=True)
+            if task_state.get("task_id") != task_id:
+                return _permission_deny("THALIRIS_MANAGED_SPAWN_UNAVAILABLE: the active task changed before authorization.")
+            if direct:
+                if nested or authority is None or active_controller_owner(root, task_id) != session_id_hash:
+                    return _permission_deny("THALIRIS_DIRECT_DISPATCH: use the owning Controller of an ACTIVE task.")
+                if selection is not None or _pending_reservations(state):
+                    return _permission_deny("THALIRIS_EVIDENCE_DISPATCH_PENDING: resolve the pending dispatch first. See task-recovery.")
+                if not _bounded_name("/root/" + name):
+                    return _permission_deny("THALIRIS_DIRECT_DISPATCH: shorten task_name or use task-evidence-register.")
+                requested = _identity_hash("/root/" + name)
+                if any((child.get("task_name_hash") or child.get("agent_id_hash")) == requested
+                       for child in state["children"]):
+                    return _permission_deny("THALIRIS_DIRECT_DISPATCH: name already used. Keep the candidate and refs "
+                                            "in task-evidence-register and spawn with a fresh ordinary name.")
+                try:
+                    selection = dispatch.direct_selection(name, task_state)
+                except ValueError as exc:
+                    return _permission_deny(f"THALIRIS_DIRECT_DISPATCH: {exc}")
+                if selection["expected_agent_type"] != expected_agent_type:
+                    return _permission_deny("THALIRIS_DIRECT_DISPATCH: use " + selection["expected_agent_type"]
+                                            + " for this work or select an explicit profile via task-evidence-register.")
+                if dispatch.prior_feedback(task_state, selection):
+                    return _permission_deny("THALIRIS_DIRECT_DISPATCH: use task-evidence-register and read prior_feedback before handing off.")
+                selection.update(owner_session_id_hash=session_id_hash, package_id=secrets.token_hex(12))
+            elif retry:
                 selection = retries.get(name)
                 if nested or not selection or selection["retry_workstream"] != stream_id:
                     return _permission_deny(
@@ -4279,9 +4313,6 @@ def _reserve_managed_spawn(
                     if conflict:
                         return _permission_deny(conflict)
             state["sequence"] = int(state.get("sequence", 0)) + 1
-            task_state = core._load_state(root, active=True)
-            if task_state.get("task_id") != task_id:
-                return _permission_deny("THALIRIS_MANAGED_SPAWN_UNAVAILABLE: the active task changed before authorization.")
             handoff_text = _delegation_text(_delegation_input(payload))
             if not isinstance(handoff_text, str) or not handoff_text.strip():
                 return _permission_deny("THALIRIS_HANDOFF_REQUIRED: managed spawn requires an explicit Controller handoff message.")
@@ -4301,12 +4332,12 @@ def _reserve_managed_spawn(
             payload_hash = hashlib.sha256(handoff_text.encode("utf-8")).hexdigest()
             handoff_material = f"{task_id}\0{task_state['revision']}\0{session_id_hash}\0{state['sequence']}\0{payload_hash}"
             handoff_id = f"handoff-{hashlib.sha256(handoff_material.encode('utf-8')).hexdigest()[:32]}"
-            inbox_ref = recovery.inbox_append(root, task_id, "handoff", handoff_id,
-                {"message": handoff_text, "role": role, "selected_evidence": selection,
-                 "parent_handoff_id": parent["handoff_id"] if parent else None})
             evidence_registered = _register_spawn_evidence(task_state, handoff_id, role, handoff_text, parent,
                 {key: selection[key] for key in ("candidate", "requirement_refs", "durable_paths") if key in selection}
                 if selection is not None else None)
+            inbox_ref = recovery.inbox_append(root, task_id, "handoff", handoff_id,
+                {"message": handoff_text, "role": role, "selected_evidence": selection,
+                 "parent_handoff_id": parent["handoff_id"] if parent else None})
             # The workstream binding stays in the adapter's own reservation and
             # child records; Core's continuity handoff schema has no such field.
             if evidence_registered:
@@ -4334,7 +4365,7 @@ def _reserve_managed_spawn(
             if selection is not None:
                 if retry:
                     del retries[name]
-                else:
+                elif not direct:
                     del state["next_evidence_dispatch"]
                 new_pending["package_id"] = selection["package_id"]
                 new_pending["preselected"] = True
@@ -8466,6 +8497,12 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
             return _permission_deny("THALIRIS_TASK_AUTHORITY_CONFLICT: selected task evidence changed; preserve it and resolve before managed control")
         return ""
     explicit_start = operation == "task-start" and _direct_context_option(payload, _START_CONTRACT_OPTIONS, digest_only=False) is not None
+    if normalized == "spawn_agent" and dispatch.direct_requested(_delegation_input(payload).get("task_name")):
+        role = _managed_spawn_role(payload)
+        if state_status == "ACTIVE" and (role is None or not _controller_context_recipient(payload)):
+            return _permission_deny("THALIRIS_DIRECT_DISPATCH: only the owning Controller can select work on an exact Thaliris profile.")
+        if role is not None and (anchor is None or state_status != "ACTIVE"):
+            return _permission_deny("THALIRIS_DIRECT_DISPATCH: use the owning Controller of an ACTIVE task.")
     write_target = _control_state_write_target(payload, root)
     if (anchor is not None or _controller_actor_assurance(payload) == "CONTROLLER") and write_target is not None:
         return _permission_deny("THALIRIS_CONTROL_STATE_DIRECT_WRITE: use explicit checked Thaliris operations.")
