@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -441,6 +442,25 @@ def _capture_text(process, events, stop):
     _publish(events, stop, event)
 
 
+@contextmanager
+def _text_workspace():
+    directory = tempfile.TemporaryDirectory(prefix="thaliris-xhost-")
+    try:
+        yield directory.name
+    finally:
+        # Windows may briefly retain a descendant's cwd after job close. Only
+        # directory removal is best-effort, never process shutdown or capture.
+        for attempt in range(2):
+            try:
+                directory.cleanup()
+            except OSError as exc:
+                if attempt == 0 and getattr(exc, "winerror", None) == 32:
+                    time.sleep(0.05)
+                    continue
+                logging.getLogger(__name__).warning("External CLI temporary directory cleanup failed.")
+            break
+
+
 def _text_exchange(root, handoff_id, events, stop, provider, model, prompt, timeout):
     try:
         argv = external_cli.command(provider, model, math.ceil(timeout))
@@ -451,7 +471,7 @@ def _text_exchange(root, handoff_id, events, stop, provider, model, prompt, time
         return "untrusted executable. Install the native CLI outside the project.", None
     argv[0] = str(executable)
     data = external_cli.encode_prompt(prompt)
-    with tempfile.TemporaryDirectory(prefix="thaliris-xhost-") as cwd, ExitStack() as child:
+    with _text_workspace() as cwd, ExitStack() as child:
         process = _start_if_live(child, root, handoff_id, argv, external_cli.environment(), data, cwd=cwd)
         if process is None:
             return "cancelled", None

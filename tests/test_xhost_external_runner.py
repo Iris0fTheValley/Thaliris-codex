@@ -1,4 +1,5 @@
 """Exercise the foreign runner with real pipes and synthetic provider protocols."""
+from pathlib import Path
 import sys
 
 import pytest
@@ -36,8 +37,45 @@ def _simulate(monkeypatch, script):
     return calls
 
 
+@pytest.fixture(params=["ordinary", "locked"])
+def workspace_cleanup(request, monkeypatch, caplog):
+    if request.param == "locked":
+        cleanup = xhost_runner.tempfile.TemporaryDirectory.cleanup
+
+        def locked(directory):
+            cleanup(directory)  # Don't actually leave a test directory behind.
+            if Path(directory.name).name.startswith("thaliris-xhost-"):
+                raise PermissionError("private path")
+
+        monkeypatch.setattr(xhost_runner.tempfile.TemporaryDirectory, "cleanup", locked)
+    yield
+    messages = [item.getMessage() for item in caplog.get_records("call")]
+    assert ("External CLI temporary directory cleanup failed." in messages) == (request.param == "locked")
+    assert "private path" not in str(messages)
+
+
+def test_text_workspace_retries_only_removal_after_sharing_violation(monkeypatch, caplog):
+    cleanup = xhost_runner.tempfile.TemporaryDirectory.cleanup
+    attempts = []
+
+    def busy_once(directory):
+        attempts.append(directory.name)
+        if len(attempts) == 1:
+            error = PermissionError()
+            error.winerror = 32
+            raise error
+        cleanup(directory)
+
+    monkeypatch.setattr(xhost_runner.tempfile.TemporaryDirectory, "cleanup", busy_once)
+    with pytest.raises(OSError, match="process shutdown"):
+        with xhost_runner._text_workspace() as cwd:
+            raise OSError("process shutdown")
+    assert attempts == [cwd, cwd] and not Path(cwd).exists()
+    assert "cleanup failed" not in caplog.text
+
+
 @pytest.mark.parametrize("provider,model,observed", [("antigravity", GEMINI, GEMINI), ("claude", "sonnet", CLAUDE)])
-def test_text_only_result_and_one_shot_transport(task, monkeypatch, provider, model, observed):
+def test_text_only_result_and_one_shot_transport(task, monkeypatch, provider, model, observed, workspace_cleanup):
     root, task_id = task
     handoff, ticket = _reservation(root, provider, model)
     text = " 答复\r\n" + RESULT + "\n"
@@ -78,7 +116,7 @@ sys.stdout.buffer.write({raw!r})
     ("print('secret' * 1000)", "output limit"),
     ("import time; time.sleep(30)", "timeout"),
 ])
-def test_text_failure_never_publishes_unverified_output(task, monkeypatch, script, diagnostic):
+def test_text_failure_never_publishes_unverified_output(task, monkeypatch, script, diagnostic, workspace_cleanup):
     root, _ = task
     handoff, ticket = _reservation(root)
     calls = _simulate(monkeypatch, "import sys; sys.stdin.buffer.read(); " + script)
@@ -112,7 +150,7 @@ def test_text_rejects_project_binary(task, monkeypatch):
 
 
 @pytest.mark.parametrize("provider,model", [("claude", "sonnet"), ("antigravity", GEMINI)])
-def test_text_disposal_before_commit_suppresses_late_reply(task, monkeypatch, provider, model):
+def test_text_disposal_before_commit_suppresses_late_reply(task, monkeypatch, provider, model, workspace_cleanup):
     root, task_id = task
     handoff, ticket = _reservation(root, provider, model)
     raw = stream(agy_events()) if provider == "antigravity" else claude_result()

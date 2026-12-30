@@ -37,6 +37,16 @@ def standard_credits(model: str, input_tokens: int, cached_input_tokens: int, ou
     return round(sum(_credits(model, input_tokens, cached_input_tokens, output_tokens)), 8)
 
 
+class _MissingDecoder(OSError):
+    pass
+
+
+def _unreadable(report, error):
+    report["unreadable_files"] += 1
+    if isinstance(error, _MissingDecoder):
+        report["missing_decoder"] = True
+
+
 @contextmanager
 def _open(path):
     with path.open("rb") as stream:
@@ -59,7 +69,11 @@ def _open(path):
         try:
             import zstandard
         except ImportError as exc:
-            raise OSError("Optional zstandard unavailable") from exc
+            # A mislabeled file or a truncated header needs no decoder to reject.
+            magic = int.from_bytes(stream.read(4), "little")
+            if magic != 0xFD2FB528 and not 0x184D2A50 <= magic <= 0x184D2A5F:
+                raise OSError("Invalid compressed history") from exc
+            raise _MissingDecoder("Zstandard decoder unavailable") from exc
         try:
             with zstandard.ZstdDecompressor().stream_reader(stream, read_across_frames=True) as reader:
                 stream_reader = io.BufferedReader(reader)
@@ -120,8 +134,8 @@ def _segments(paths, thread_id, budget, report):
             segments.append((path, tail, stop))
             if end is not None:
                 stop = end if stop is None else min(stop, end)
-        except OSError:
-            report["unreadable_files"] += 1
+        except OSError as exc:
+            _unreadable(report, exc)
     return reversed(segments)
 
 
@@ -179,8 +193,8 @@ def _records(paths, thread_id, tail_bytes, report):
                         yield kind, payload, row.get("timestamp")
                     except (ValueError, RecursionError):
                         report["invalid_records"] += 1
-        except OSError:
-            report["unreadable_files"] += 1
+        except OSError as exc:
+            _unreadable(report, exc)
 
 
 def _timestamp(value):

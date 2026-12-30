@@ -1205,7 +1205,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
         if args.annotations:
             raise ValueError("Use the regular audit for annotations. Usage reads native receipts only.")
         try:
-            from thaliris_codex.usage_projection import indexed_usage
+            from thaliris_codex.usage_projection import indexed_usage, usage_view
         except ImportError as exc:
             raise ValueError("Use the matching adapter environment or set PYTHONPATH to its src directory.") from exc
         directory = Path(args.sessions_dir).resolve()
@@ -1215,7 +1215,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             identity = session or str(UUID(root_meta.get("id", "")))
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("Select a native root thread ID or its rollout JSONL.") from exc
-        return indexed_usage(directory.parent, identity, isoformat(start) if args.from_time else None, isoformat(end))
+        report = indexed_usage(directory.parent, identity, isoformat(start) if args.from_time else None, isoformat(end))
+        return usage_view(report, roles=usage_only == "roles")
     sessions, tree_counts = discover_tree(root_path, Path(args.sessions_dir), start, end)
     explicit_start = bool(args.from_time)
     summaries = [session_summary(session, start, end, explicit_start=explicit_start) for session in sessions]
@@ -1361,7 +1362,8 @@ def print_table(report: dict[str, Any]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, help="Root session JSONL file or, with --usage, a native thread ID")
-    parser.add_argument("--usage", action="store_true", help="Stream indexed per-response totals as JSON, including descendants")
+    parser.add_argument("--usage", nargs="?", const=True, default=False, choices=("roles",), metavar="roles",
+                        help="stream indexed totals including descendants as JSON, or use --usage roles for a compact breakdown")
     parser.add_argument("--sessions-dir", required=True, help="Directory containing candidate session JSONL files")
     parser.add_argument("--from", dest="from_time", help="Inclusive ISO-8601 start time; defaults to root session start")
     parser.add_argument("--until", help="Exclusive ISO-8601 end time")

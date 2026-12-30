@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import sys
 import uuid
 
 import pytest
@@ -62,6 +63,7 @@ def test_scoped_receipts_and_trigger_only_on_relevant_reads(indexed, tmp_path, m
     detail = usage.task_usage(tmp_path, state, indexed, detail=True)
     assert detail["coverage"] == "observed" and detail["responses"] == 4
     assert detail["controller"]["responses"] == detail["failed_children"]["responses"] == 2
+    assert detail["by_role"]["controller"]["responses"] == detail["by_role"]["unknown"]["responses"] == 2
     assert detail["by_model"][MODEL]["responses"] == 4
     assert detail["by_model"][MODEL]["standard_credits"] == pytest.approx(detail["standard_credits"])
     assert detail["standard_credits"] == pytest.approx(4 * (0.01 + 0.9995 + 0.05))
@@ -87,6 +89,8 @@ def test_older_segment_and_bad_index_are_isolated(indexed, tmp_path):
     target = tmp_path / "sessions" / f"rollout-2-{SESSION}_{uuid.uuid4()}.jsonl"
     write(target, dict(type="session_meta", payload=dict(id=SESSION, history_base={
         "thread_id": SESSION, "end_ordinal_exclusive": 2})), receipt(SESSION, 3))
+    previous = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
+    assert usage._predecessors(tmp_path, [(SESSION, None, target)]) == {SESSION: [previous]}
     outside = tmp_path / f"rollout-1-{CHILD}.jsonl"
     write(outside, receipt(CHILD, 3))
     db = sqlite3.connect(tmp_path / "state_5.sqlite")
@@ -103,6 +107,31 @@ def test_older_segment_and_bad_index_are_isolated(indexed, tmp_path):
     assert result["responses"] == 1 and not result["missing_threads"]
 
 
+def test_missing_decoder_only_surfaces_in_detailed_usage(indexed, tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "compression", None)
+    monkeypatch.setitem(sys.modules, "zstandard", None)
+    owner = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
+    compressed = owner.with_suffix(".jsonl.zst")
+    owner.unlink()
+    compressed.write_bytes(bytes.fromhex("28b52ffd20031900007b7d0a"))  # Zstandard frame for b"{}\n"
+    state = {"created_at": START}
+    detail = usage.task_usage(tmp_path, state, indexed, detail=True)
+    assert detail["coverage"] == "partial" and detail["responses"] == 2
+    assert detail["totals"]["unreadable_files"] == 1
+    assert "compression.zstd" in detail["diagnostic"] and "zstandard" in detail["diagnostic"]
+    assert usage.usage_view(detail, roles=False)["diagnostic"] == detail["diagnostic"]
+    view = usage.usage_view(detail, roles=True)
+    assert view["coverage"] == "partial" and view["diagnostic"] == detail["diagnostic"]
+    assert view["unreadable_files"] == view["missing_threads"] == 1
+    assert "diagnostic" not in usage.task_usage(tmp_path, state, indexed)
+    assert usage.context_hint(tmp_path, SESSION) == ""
+    unknown = usage.task_usage(tmp_path, state, {**indexed, "children": []}, detail=True)
+    assert unknown == {"coverage": "unknown", "diagnostic": detail["diagnostic"]}
+    assert usage.usage_view(unknown, roles=True) == unknown
+    compressed.write_bytes(b"broken")
+    assert usage.task_usage(tmp_path, state, {**indexed, "children": []}, detail=True) == {"coverage": "unknown"}
+
+
 def test_closing_uses_shared_io_and_does_not_discover_more_files(indexed, tmp_path, monkeypatch):
     path = tmp_path / "sessions" / f"rollout-1-{SESSION}.jsonl"
     monkeypatch.setattr(usage, "_CLOSE_BYTES", 2 * len(path.read_bytes().splitlines(keepends=True)[-1]))
@@ -111,6 +140,7 @@ def test_closing_uses_shared_io_and_does_not_discover_more_files(indexed, tmp_pa
         partial = usage.task_usage(tmp_path, {"created_at": START}, indexed)
     assert partial["coverage"] == "partial" and partial["sampled_threads"] == 2
     assert partial["responses"] == 2
+    assert "by_role" not in partial
     full = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
     assert full["coverage"] == "observed" and full["responses"] == 4
     assert full["children"]["responses"] == 2
@@ -122,7 +152,7 @@ def test_small_children_return_unused_budget_to_the_owner(indexed, tmp_path, mon
     write(child, receipt(CHILD, 1))
     budget = owner.stat().st_size + child.stat().st_size
     monkeypatch.setattr(usage, "_CLOSE_BYTES", budget)
-    files = [(SESSION, None, owner), (CHILD, "key", child), ("missing", None, None)]
+    files = [(SESSION, None, owner, None), (CHILD, "key", child, None), ("missing", None, None, None)]
     assert usage._closing_limits(files) == usage._closing_limits(files[::-1])
     assert sum(usage._closing_limits(files).values()) == budget
     summary = usage.task_usage(tmp_path, {"created_at": START}, indexed)
@@ -153,7 +183,11 @@ def test_missing_or_unpriced_history_never_means_zero_spend(indexed, tmp_path):
     out = usage.task_usage(tmp_path, {"created_at": START}, indexed)
     assert out["coverage"] == "partial" and out["standard_credits"] is None
     detail = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
-    for section in (detail["by_model"]["unknown"], detail["totals"], detail["controller"]):
+    view = usage.usage_view(detail, roles=True)
+    assert view["standard_credits"] is view["cached_credits"] is None
+    assert view["unpriced_responses"] == 1
+    for section in (detail["by_model"]["unknown"], detail["totals"], detail["controller"],
+                    view["by_role"]["controller"]):
         assert section["standard_credits"] is None and section["unpriced_responses"] == 1
     home = tmp_path / "empty"
     home.mkdir()
@@ -197,10 +231,19 @@ def test_admission_window_survives_rebinding_recovery_and_close(workspace, index
     detail = result["usage"]
     assert detail["coverage"] == "observed" and detail["start"] == start
     assert detail["controller"]["responses"] == detail["children"]["responses"] == 1
+    assert "by_role" not in detail
+    assert cli.main([*args, "task-recovery", "--usage", "roles", "--controller-session-id-hash", owner]) == 0
+    view = json.loads(capsys.readouterr().out)["usage"]
+    assert set(view["by_role"]) == {"controller", "investigator"}
+    assert not {"controller", "children", "by_model", "failed_children", "totals"} & view.keys()
+    for key in ("coverage", "start", "scope", "responses", "standard_credits", "cached_credits"):
+        assert view[key] == detail[key]
+    assert view["end"] >= detail["end"]
     assert _protected_evidence_bytes(workspace, task) == before
     assert cli.main([*args, "task-close", "--base-revision", str(result["revision"])]) == 0
     closed = json.loads(capsys.readouterr().out)
     assert closed["status"] == "DONE" and closed["native_usage"]["responses"] == detail["responses"] == 2
+    assert "by_role" not in closed["native_usage"]
 
 
 def test_legacy_owner_rebinding_cannot_invent_a_window(evidence_task, monkeypatch):
@@ -229,6 +272,12 @@ def test_only_owner_can_read_detail_and_only_on_request(evidence_task, capsys, m
     owner = lifecycle._identity_hash(_event()["session_id"])
     assert cli.main([*args, hashlib.sha256(b"other").hexdigest(), "--usage"]) != 0
     capsys.readouterr()
+    assert cli.main([*args, hashlib.sha256(b"other").hexdigest(), "--usage", "roles"]) != 0
+    capsys.readouterr()
+    assert cli.main([*args, owner, "--usage", "roles", "--predecessor"]) != 0
+    capsys.readouterr()
+    assert cli.main([*args, owner, "--usage", "bad"]) != 0
+    capsys.readouterr()
     assert cli.main([*args, owner]) == 0
     capsys.readouterr()
     assert reads == []
@@ -240,6 +289,16 @@ def test_only_owner_can_read_detail_and_only_on_request(evidence_task, capsys, m
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "DONE" and result["native_usage"]["coverage"] == "unknown"
     assert reads == [True, False]
+
+
+def test_usage_help_names_the_role_view(capsys):
+    from tools import agent_tree_audit
+
+    for main, args in ((cli.main, ["task-recovery"]), (agent_tree_audit.main, [])):
+        with pytest.raises(SystemExit, match="0"):
+            main([*args, "--help"])
+        help_text = capsys.readouterr().out
+        assert "--usage [roles]" in help_text and "--usage roles" in help_text
 
 
 def test_entry_advice_does_not_repeat_after_compaction_or_go_to_child(evidence_task, monkeypatch):
@@ -264,9 +323,95 @@ def test_explicit_offline_audit_has_distinct_tree_scope(indexed, tmp_path, capsy
     data = json.loads(raw)
     assert data["scope"] == "indexed native tree"
     assert data["responses"] == 6 and data["children"]["responses"] == 4
+    assert "by_role" not in data
+    assert agent_tree_audit.main([*args, "roles"]) == 0
+    view = json.loads(capsys.readouterr().out)
+    assert view["by_role"]["unknown"]["responses"] == 4
+    assert not {"controller", "children", "by_model", "failed_children", "totals"} & view.keys()
+    for key in ("scope", "start", "end", "coverage", "responses", "standard_credits", "cached_credits",
+                "missing_threads", "sampled_threads"):
+        assert view[key] == data[key]
+    for key in ("invalid_records", "unreadable_files", "unpriced_responses", "inferred_models", "duplicate_responses"):
+        assert view[key] == data["totals"][key]
+    with pytest.raises(SystemExit, match="2"):
+        agent_tree_audit.main([*args, "bad"])
+    capsys.readouterr()
+    subtree = usage.indexed_usage(tmp_path, CHILD, START, None)
+    assert set(subtree["by_role"]) == {"unknown"}
+    assert subtree["controller"]["responses"] == 2
     assert data["failed_children"] is None
     assert not any(k in raw for k in (SESSION, CHILD, UNRELATED, str(tmp_path)))
     assert agent_tree_audit.main([*args, "--annotations", "unused"]) == 2
     assert "regular audit" in capsys.readouterr().err
     assert agent_tree_audit.main([*args, "--until", START]) == 2
     assert "later than" in capsys.readouterr().err
+
+
+def test_role_view_reports_omissions_without_zero_pricing(indexed, tmp_path, capsys):
+    from tools import agent_tree_audit
+
+    sessions = tmp_path / "sessions"
+    write(sessions / f"rollout-1-{SESSION}.jsonl", receipt(SESSION, 1),
+          receipt(SESSION, 2, model=None), receipt(SESSION, 2), receipt(SESSION, 3, model="unknown"))
+    write(sessions / f"rollout-1-{CHILD}.jsonl", dict(type="token_usage_record", payload=None),
+          dict(type="response_item", timestamp=START, payload=dict(type="function_call", call_id="c")))
+    (sessions / f"rollout-1-{UNRELATED}.jsonl").unlink()
+    args = ["--root", SESSION, "--sessions-dir", str(sessions), "--from", START, "--usage=roles"]
+    assert agent_tree_audit.main(args) == 0
+    view = json.loads(capsys.readouterr().out)
+    assert view["coverage"] == "partial" and view["missing_threads"] == 2
+    assert view["invalid_records"] == view["unreadable_files"] == view["duplicate_responses"] == 1
+    assert view["inferred_models"] == view["unpriced_responses"] == 1
+    assert view["standard_credits"] == pytest.approx(2 * 1.0595)
+    assert view["by_role"]["unknown"]["tool_calls"] == 1
+    assert all(view["by_role"]["unknown"][key] is None for key in usage._CREDIT_FIELDS)
+
+
+def test_role_totals_use_bound_roles_or_exact_native_profiles_once(indexed, tmp_path, monkeypatch):
+    with sqlite3.connect(tmp_path / "state_5.sqlite") as db:
+        db.execute("ALTER TABLE threads ADD COLUMN agent_role TEXT")
+        db.executemany("UPDATE threads SET agent_role=? WHERE id=?", [
+            (None, SESSION),
+            ("thaliris-focused-implementer-xhigh", CHILD),
+            ("thaliris-focused-implementer-astra-medium", UNRELATED),
+        ])
+    write(tmp_path / "sessions" / f"rollout-1-{CHILD}.jsonl", receipt(CHILD, 1),
+          dict(type="response_item", timestamp=START, payload=dict(type="function_call", call_id="c")),
+          receipt(CHILD, 2, model="unknown"))
+    indexed["children"][0]["role"] = "implementer"
+    reads = []
+
+    def read_once(paths, **kwargs):
+        reads.append(kwargs["thread_id"])
+        return read_usage(paths, **kwargs)
+
+    monkeypatch.setattr(usage, "read_usage", read_once)
+    managed = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
+    assert sorted(reads) == sorted([SESSION, CHILD])
+    assert set(managed["by_role"]) == {"controller", "implementer"}
+    assert managed["by_role"]["implementer"] == dict(
+        responses=2, tool_calls=1, unpriced_responses=1, uncached_credits=0.01,
+        cached_credits=0.9995, output_credits=0.05, standard_credits=1.0595)
+    reads.clear()
+    offline = usage.indexed_usage(tmp_path, SESSION, START, None)
+    assert sorted(reads) == sorted([SESSION, CHILD, UNRELATED])
+    assert set(offline["by_role"]) == {"controller", "focused-implementer"}
+    assert offline["by_role"]["focused-implementer"]["responses"] == 4
+    subtree = usage.indexed_usage(tmp_path, CHILD, START, None)
+    assert set(subtree["by_role"]) == {"focused-implementer"}
+    assert subtree["controller"]["responses"] == 2
+    for field, total in offline["by_role"]["controller"].items():
+        assert sum(row[field] for row in offline["by_role"].values()) == pytest.approx(offline["totals"][field])
+
+    with sqlite3.connect(tmp_path / "state_5.sqlite") as db:
+        db.executemany("UPDATE threads SET agent_role=? WHERE id=?", [
+            (CHILD, CHILD), ("controller", UNRELATED), ("thaliris-reviewer", SESSION)
+        ])
+    indexed["children"][0]["role"] = CHILD
+    managed = usage.task_usage(tmp_path, {"created_at": START}, indexed, detail=True)
+    offline = usage.indexed_usage(tmp_path, SESSION, START, None)
+    assert set(managed["by_role"]) == {"controller", "unknown"}
+    assert set(offline["by_role"]) == {"reviewer", "unknown"}
+    for report in (managed, offline):
+        assert report["controller"]["responses"] == 2
+        assert CHILD not in json.dumps(report)

@@ -134,3 +134,7 @@ def test_optional_compressed_history(tmp_path):
     assert read_usage([compressed], tail_bytes=100)["unreadable_files"] == 1
     compressed.write_bytes(b"bad input")
     assert read_usage([compressed])["unreadable_files"] == 1
+    compressed.write_bytes(compress(plain.read_bytes())[:-1])
+    damaged = read_usage([compressed])
+    assert damaged["unreadable_files"] == 1
+    assert "missing_decoder" not in damaged
