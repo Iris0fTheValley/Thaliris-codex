@@ -230,6 +230,9 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
         except OSError:
             packet["cursor_status"] = "UNKNOWN"
     packet["on_demand"] = "task-status --view full --evidence-offset 0; task-get <id>; task-recovery"
+    if state["status"] == "ACTIVE" and (
+            selected["unincorporated"] or selected["unresolved_judgments"] or (reset and (groups or unresolved))):
+        packet["on_demand"] = f"--task-id {state['task_id']} task-status --view judge or " + packet["on_demand"]
     if omitted:
         packet["changed_items_available_on_demand"] = omitted
     return changed

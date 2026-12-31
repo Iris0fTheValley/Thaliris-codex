@@ -208,8 +208,11 @@ _ROLE_MISSIONS = {
     "curator": (
         "Reconcile only selected records and INDEX from supplied evidence. Preserve provenance "
         "and applicability. Report gaps or no change.",
-        "Use document-maintain with exact digests and task revision CAS for existing files. "
-        "Use task-promote only for new .agent-memory/ non-INDEX Markdown with id, path and text.",
+        "Use document-maintain with exact digests and task revision CAS for selected existing records and INDEX.",
+        "Only Controller runs task-promote. For new selected non-INDEX Markdown under .agent-memory/, "
+        "prepare one JSON input with a records array. Each record needs id, path and text (body only, without the title). "
+        "If given an authorized writable destination, save it there as a private working file and return "
+        "only its path for review. Otherwise return the proposed content once in FINAL.",
     ),
     "reasoning-specialist": (
         "Read only. Plan from supplied facts or independently challenge the proposed direction. "

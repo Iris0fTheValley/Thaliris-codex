@@ -336,6 +336,7 @@ def test_controller_context_keeps_unresolved_judgment_visible(evidence_task) -> 
     assert packet["unresolved_judgments"] == [{
         "id": "J-unresolved", "candidate": "C1", "requirement_ref": "R1", "outcome": "unknown",
     }]
+    assert "--view judge" in packet["on_demand"]
 
 
 def test_curator_maintenance_is_limited_to_exact_selected_paths(evidence_task, capsys) -> None:
@@ -458,7 +459,8 @@ def test_ordinary_positive_result_reenters_evidence_before_completion_decision(e
     observation, = packet["unincorporated"]
     assert observation["observation_id"] == handoff + ".O-decision-changing"
     assert observation["requirement_refs"] == ["R1"]
-    assert packet["on_demand"] == "task-status --view full --evidence-offset 0; task-get <id>; task-recovery"
+    assert f"--task-id {evidence_task[1]} task-status --view judge" in packet["on_demand"]
+    assert all(name in packet["on_demand"] for name in ("--view full --evidence-offset", "task-get", "task-recovery"))
     assert "task-get" not in intro and "task-recovery" not in intro
     assert core.task_show(root)["state"]["status"] == "ACTIVE"
     assert lifecycle.handle_hook(root.parent, "PostToolUse", {**child, "cwd": str(root.parent), "tool_name": tool, "tool_response": result}) == ""

@@ -169,9 +169,45 @@ def test_stopped_child_denies_communication_aliases(evidence_task, tool_name, in
     assert decision["permissionDecision"] == "deny"
     reason = decision["permissionDecisionReason"]
     assert "THALIRIS_CHILD_STOP_OBSERVED: SubagentStop observed" in reason
+    if tool_name == "collaboration.followup_task":
+        assert "Native completion is unconfirmed" in reason and "list_agents once" in reason
+        assert "send_message" not in reason and "close_agent" not in reason and "spawn_agent" not in reason
+        return
     assert "send_message cannot wake an idle V2 child" in reason
     assert "list_agents once" in reason and "close_agent if idle or completed" in reason
     assert 'fork_turns="none"' in reason
+
+
+@pytest.mark.parametrize(("statuses", "expected", "can_redispatch"), [
+    ([{"completed": "final evidence"}], "Use any evidence already received", True),
+    (["running"], "wait_agent", False),
+    (["running", "not_found"], "list_agents once", False),
+    (["interrupted"], "Review the terminal outcome", False),
+    ([{"completed": "final evidence"}, "running"], "native identity conflict", False),
+])
+def test_stopped_followup_uses_native_status(evidence_task, statuses, expected, can_redispatch):
+    root, task_id = evidence_task
+    child, _ = _spawn(root, "investigator", "river")
+    assert lifecycle.handle_hook(root, "SubagentStop", {**child, "last_assistant_message": "final evidence"}) == ""
+    for index, status in enumerate(statuses):
+        observe_native(root, [{"agent_name": "/root/river", "agent_status": status}], call_id=f"status-{index}")
+    request = _event(tool_name="collaboration.followup_task", tool_input={"target": "river", "message": "more work"})
+    decision = json.loads(lifecycle.handle_hook(root, "PreToolUse", request))["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    reason = decision["permissionDecisionReason"]
+    assert reason.startswith("THALIRIS_CHILD_STOP_OBSERVED:")
+    assert "followup_task cannot start another turn under this handoff" in reason
+    assert expected in reason
+    assert "send_message" not in reason and "close_agent" not in reason
+    assert ("list_agents" in reason) == (expected == "list_agents once")
+    assert ("wait_agent" in reason) == (expected == "wait_agent")
+    if can_redispatch:
+        row = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)["children"][0]
+        assert row["native_return_ref"] == row["stop_receipt"]
+        assert "new handoff for only that work" in reason
+        assert "spawn_agent" in reason and "fresh task_name" in reason and 'fork_turns="none"' in reason
+    else:
+        assert "spawn_agent" not in reason
 
 
 def test_stopped_direct_dependency_is_not_waitable_or_native_terminal(evidence_task):

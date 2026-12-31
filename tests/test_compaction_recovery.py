@@ -275,6 +275,7 @@ def test_hook_cursor_groups_and_only_delivers_new_or_changed_evidence(evidence_t
     assert json.loads(raw)["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "ACTIVE goal" in context and observation_id not in context and packet["unincorporated_total"] == 3
     assert packet["unincorporated"] == []
+    assert f"--task-id {task_id} task-status --view judge" in packet["on_demand"]
     assert not emit()
 
 

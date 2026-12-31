@@ -2120,6 +2120,8 @@ def _handle_hook_selected(root: Path, event: str, payload: object, managed_hook_
         if event == "PreToolUse" and normalized in _FRESH_CHILD_REUSE_TOOL_NAMES:
             target = _managed_handoff_target(root, payload)
             if target is not None and target.get("stop_observed") is not None:
+                if normalized == "followup_task":
+                    return _permission_deny(_stopped_followup_reason(target))
                 return _permission_deny(
                     "THALIRIS_CHILD_STOP_OBSERVED: SubagentStop observed for this child. "
                     "send_message cannot wake an idle V2 child. Use list_agents once to check native status, "
@@ -8389,6 +8391,27 @@ def _managed_handoff_target(root: Path, payload: dict[str, Any], *, verify_autho
     if len(matches) == 1 and matches[0].get("managed") is True and matches[0].get("handoff_bound") is True:
         return matches[0]
     return None
+
+
+def _stopped_followup_reason(child: dict[str, Any]) -> str:
+    reason = ("THALIRIS_CHILD_STOP_OBSERVED: SubagentStop observed for this child. "
+              "followup_task cannot start another turn under this handoff. ")
+    if child.get("management_disposition") == _DISPOSED:
+        return reason + "This dependency was disposed. Review the disposal decision before routing further work."
+    if child.get("native_status_conflict") or child.get("native_turn_identity_unknown"):
+        return reason + "Resolve the native identity conflict before dispatching further work."
+    if not _native_execution_terminal(child):
+        if child.get("stop_waitable") and child.get("native_terminal_status") != "not_found":
+            return reason + "The child is still waitable. Use wait_agent for its result."
+        return reason + (
+            "Native completion is unconfirmed. Use list_agents once to check this child's exact native status.")
+    if child.get("external"):
+        return reason + "Check the external handoff result before routing further work."
+    if child["native_terminal_status"] != "completed":
+        return reason + "Review the terminal outcome and any available evidence before routing unfinished work."
+    return reason + (
+        "Use any evidence already received. If work remains, create a new handoff for only that work "
+        'with spawn_agent, a fresh task_name, a named role and fork_turns="none".')
 
 
 def _active_child_communication(root: Path, payload: dict[str, Any]) -> bool:

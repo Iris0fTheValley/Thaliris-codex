@@ -23,6 +23,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "53cf71c6bed9fccb6592a8bb645f06a34786c982c766dd39a64b85e47f192b82",  # 9b50ed6ac8
         "08e47360c546fa39ea46cc2eb6d263edde1413b6a1308aff7ea6c190a7f9daf5",  # 0110fb9f6c
         "362fa9eedcaca45b7ad7d054ed319dee1bd5b2da96784bc7de2b2f5d8b8b26b5",  # 035adb6da4
+        "56728262ac27df4be864dea31808f9d1f42abd57d617ecf0ebac2e3ed3db9267",  # grouped judgments
         "b12304aca2aeb55ef3d8a59ec9cbcb6666490cbcf47855b0b9e2b7d267e3c97b",  # 978cc6764c
         "f7389f747c20676144ee00de14cf250f74c53779f0f450ccb0b7afd64d92bcc0",  # 7eccecaed4
         "67b74001bebb44d4466a21f15ed26a65488b3f27338242997011df45b333b2a6",  # eb7f022c43
@@ -101,6 +102,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "4f6f4a41baedc5bc0b01fa8a37b86d3bdee2384846e260bf8f896cff12b650f4",  # e4b6975 committed generated role pack
         "7009fc69d97ca403404c57d739e354cc3ebf7656fdca690c0fd60b2cfa9f6267",  # 9b5bcf2
         "0a51833bf936b14053c08a6502a6a1d27ecd1518263e7eea5c4e43f53fa1c5f1",  # 5e655419
+        "0e54e548a71972d230e9ec0562694c68be1b34d33088a6a6964580f61bd7b9cf",  # Curator promotion drafts
         "b6dba8d5d5e855face02667993601f84c4a54e77d7c33012d542a6b91483ec6c",  # 62e583e
         "c019c41505c8bc000a5d00151fe837d4d1e9000f242bdb9f98bb7add905104bc",  # 62e583e
         "844a2278b311c253c2da3a06133b503edb822a2929eeb082b50ecd2925e4cd30",  # 62e583e

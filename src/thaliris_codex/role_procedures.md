@@ -38,4 +38,6 @@ For managed commands, including `--help` when needed, use the literal pinned run
 
 ### Durable records
 
-A Curator reconciles the selected records and INDEX entries using supplied evidence. Preserve current and historical applicability. Merge or supersede entries when justified. Use `document-maintain` for existing records with expected file digests and task revision CAS. Use `task-promote` for new non-INDEX Markdown under `.agent-memory/` with id, path and text. Promotion refuses existing targets and `.milestones/`.
+A Curator reconciles selected records and INDEX entries using supplied evidence. Preserve current and historical applicability. Merge or supersede entries when justified. Use `document-maintain` for selected existing records and INDEX with expected file digests and task revision CAS.
+
+Only Controller runs `task-promote`. For new selected non-INDEX Markdown under `.agent-memory/`, prepare one JSON input with a `records` array. Each record needs `id`, `path` and `text`. Core adds the heading from `title` or `id`, so put only the body in `text`. For a linked INDEX change, include an optional `index_update` with `path`, `base_sha256` and complete `content`. Write the private working file only to a supplied authorized writable destination and return its path without repeating the content. Otherwise return the proposed content once in FINAL.

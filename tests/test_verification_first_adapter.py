@@ -730,6 +730,7 @@ def test_a_withheld_check_is_shown_with_no_open_observation_and_stays_bounded(ty
     assert _declare(root, task_id, capsys, _check())[0] == 0
     context, packet = _packet(lifecycle.handle_hook(root, "PostToolUse", _event(tool_name="Bash", tool_response="ok")))
     assert set(packet) == {"task_revision", "on_demand", "Verification"}
+    assert "--view judge" not in packet["on_demand"]
     assert packet["Verification"] == {"checks_total": 1, "green": 0, "red": 0, "stale": 0, "unrun": 1,
                                       "not_green": [{"id": "C1", "status": "unrun"}], "withheld_requirements": ["R1"]}
     assert "Verification: 1 unrun of 1 declared checks" in context and "--override-reason" in context

@@ -43,8 +43,17 @@ def _task_status(root: Path, *, suppress_protocol_notice: bool, evidence_offset:
             return {"ok": False, "status": "TASK_AUTHORITY_CONFLICT", "task_id": anchor["task_id"],
                     "authority_sha256": task_authority.digest(task_authority.path(root)),
                     "recovery_action": "task-recover-authority --expected-authority-sha256 <authority_sha256> --reason <reason>"}
-    out = task_status(root, evidence_offset=evidence_offset, view=view, since_revision=since_revision,
-                      contract=anchor["contract"] if anchor is not None else None)
+    contract = anchor["contract"] if anchor is not None else None
+    if view == "judge":
+        from . import judgment_groups
+        state = core._load_state(root)
+        packet = core.task_status_packet(state, view="compact", root=root, since_revision=since_revision,
+                                         contract=contract)
+        out = {k: packet[k] for k in ("ok", "Task", "Verification", "Claims", "Changes Since") if k in packet}
+        out.update(view=view, **judgment_groups.page(root, state, evidence_offset))
+    else:
+        out = task_status(root, evidence_offset=evidence_offset, view=view, since_revision=since_revision,
+                          contract=contract)
     identity_summary = project_identity.summary(root)
     if identity_summary is not None:
         out["Project Identity"] = identity_summary
@@ -160,10 +169,16 @@ def _ledger_write(root: Path, args: argparse.Namespace) -> dict:
     actor = codex_adapter.controller_actor(args.role)
     revision = args.base_revision
     source = _ledger_input(args)
+    grouped = args.command == "task-judge" and "groups" in source
+    if grouped and not args.selected_task_id:
+        raise ValueError("use the same explicit --task-id as task-status --view judge")
     with task_authority.checked_transaction(root):
         if args.command == "task-update":
             out = task_update(root, actor, revision, source)
         elif args.command == "task-judge":
+            if grouped:
+                from . import judgment_groups
+                source = judgment_groups.expand(root, revision, source)
             out = core.task_judge(root, actor, revision, source, compact_evidence=True,
                                   override_reason=args.override_reason)
         elif args.command == "task-check":
@@ -187,7 +202,7 @@ def _write_utf8(text: str, *, newline: bool = True) -> None:
     """Write text as UTF-8 bytes, independent of the process console code page.
 
     Output that keeps non-ASCII characters (bootstrap, controller guidance and
-    hook context) must not be re-encoded by a locale code page such as cp1252
+    hook context and grouped judgments) must not be re-encoded by a locale code page such as cp1252
     or cp936. Other commands stay ASCII-escaped JSON.
     """
     text = text + "\n" if newline else text
@@ -221,7 +236,7 @@ def _add_global_arguments(parser: argparse.ArgumentParser) -> None:
 _INPUT_HELP = {
     "task-update": "append mechanical ledger records with strict revision CAS",
     "task-evidence-register": "register requirements and handoffs with strict revision CAS",
-    "task-judge": 'record one judgment object, or an atomic ordered batch {"judgments":[...]} in one revision',
+    "task-judge": 'record one judgment, an atomic {"judgments":[...]} batch or groups from task-status --view judge',
     "task-check": ('Controller-only: declare one check {"id","requirement_refs","command":[argv],"cwd","timeout_s","files":[...]} '
                    'or an atomic batch {"checks":[...]}; Core runs the argv without a shell'),
 }
@@ -394,6 +409,9 @@ def _add_cli_commands(sub) -> None:
             q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
         if name == "task-judge":
             q.description = (
+                'With the same explicit --task-id as task-status --view judge, use {"groups":[["key","outcome","reasoning"]]} '
+                'and optionally a fourth field [1,2] for prior judgments you address. Otherwise use one '
+                'judgment object or an atomic ordered batch {"judgments":[...]}. '
                 "Use registered observation_refs for this candidate and requirement. "
                 "A supports count is not an observation ID. If none exist, verify the finding "
                 "and record your own task-observe before judging with the returned revision."
@@ -458,8 +476,8 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
     sub.add_parser("task-show")
     q = sub.add_parser("task-status", help="bounded Controller routing packet (compact by default)")
-    q.add_argument("--view", choices=("compact", "full"), default="compact",
-                   help="compact: counts plus open evidence summary; full: Evidence Continuity page")
+    q.add_argument("--view", choices=("compact", "full", "judge"), default="compact",
+                   help="compact: counts and summary, full: Evidence Continuity page, judge: open groups for task-judge (requires --task-id)")
     q.add_argument("--since-revision", type=int, help="add a bounded review hint for changes after this revision")
     q.add_argument("--evidence-offset", type=int, default=0)
     q.add_argument("--suppress-protocol-notice", action="store_true", help=argparse.SUPPRESS)
@@ -591,6 +609,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.selected_task_id and command_task_id and args.selected_task_id != command_task_id:
             raise ValueError("conflicting selected task IDs")
         selected = args.selected_task_id or command_task_id
+        if args.command == "task-status" and args.view == "judge" and not args.selected_task_id:
+            raise ValueError("pass --task-id <task> before task-status --view judge")
         if selected is None and args.session_id:
             selected = lifecycle._associated_task(root, {"session_id": args.session_id})
         core.select_task(root, selected)
@@ -843,6 +863,7 @@ def main(argv: list[str] | None = None) -> int:
         out = _controller_evidence_output(root, args, out)
         if args.command == "codex-bootstrap":
             out = codex_bootstrap.ordered_response(out)
+        if args.command == "codex-bootstrap" or (args.command == "task-status" and args.view == "judge"):
             _write_utf8_line(json.dumps(out, ensure_ascii=False, indent=2 if args.pretty else None,
                                         separators=None if args.pretty else (",", ":")))
         else:

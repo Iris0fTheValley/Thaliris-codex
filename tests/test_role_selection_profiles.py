@@ -68,6 +68,17 @@ def test_external_relays_only_forward_the_bound_command(role, provider):
     assert "task-verify" not in prompt and "thaliris-claims" not in prompt
 
 
+def test_curator_prepares_one_promotion_input_for_controller_review():
+    assert not roles.control_state_modification_allowed("curator")
+    for instructions in (roles.get_role("curator").instructions, roles.demand_role_procedures()):
+        prompt = instructions.replace("`", "")
+        assert "document-maintain" in prompt
+        assert "Only Controller runs task-promote" in prompt
+        assert "one JSON input" in prompt
+        assert "authorized writable destination" in prompt
+        assert "return the proposed content once in FINAL" in prompt
+
+
 def test_research_does_not_expand_an_execution_handoff_into_creative_production():
     ordinary = roles.get_role("implementer").instructions
     focused = roles.get_role("focused-implementer").instructions

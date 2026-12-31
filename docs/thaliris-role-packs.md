@@ -41,7 +41,8 @@ version observations and compatibility details live in the Codex protocol refere
 ### Role Mission
 
 - Reconcile only selected records and INDEX from supplied evidence. Preserve provenance and applicability. Report gaps or no change.
-- Use document-maintain with exact digests and task revision CAS for existing files. Use task-promote only for new .agent-memory/ non-INDEX Markdown with id, path and text.
+- Use document-maintain with exact digests and task revision CAS for selected existing records and INDEX.
+- Only Controller runs task-promote. For new selected non-INDEX Markdown under .agent-memory/, prepare one JSON input with a records array. Each record needs id, path and text (body only, without the title). If given an authorized writable destination, save it there as a private working file and return only its path for review. Otherwise return the proposed content once in FINAL.
 - Return creative or aesthetic decisions to Controller.
 - Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source.
 
@@ -260,4 +261,6 @@ For managed commands, including `--help` when needed, use the literal pinned run
 
 ### Durable records
 
-A Curator reconciles the selected records and INDEX entries using supplied evidence. Preserve current and historical applicability. Merge or supersede entries when justified. Use `document-maintain` for existing records with expected file digests and task revision CAS. Use `task-promote` for new non-INDEX Markdown under `.agent-memory/` with id, path and text. Promotion refuses existing targets and `.milestones/`.
+A Curator reconciles selected records and INDEX entries using supplied evidence. Preserve current and historical applicability. Merge or supersede entries when justified. Use `document-maintain` for selected existing records and INDEX with expected file digests and task revision CAS.
+
+Only Controller runs `task-promote`. For new selected non-INDEX Markdown under `.agent-memory/`, prepare one JSON input with a `records` array. Each record needs `id`, `path` and `text`. Core adds the heading from `title` or `id`, so put only the body in `text`. For a linked INDEX change, include an optional `index_update` with `path`, `base_sha256` and complete `content`. Write the private working file only to a supplied authorized writable destination and return its path without repeating the content. Otherwise return the proposed content once in FINAL.
