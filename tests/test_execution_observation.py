@@ -10,17 +10,20 @@ def test_packaged_source_retrieval_is_readonly_without_task_or_home(tmp_path, mo
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "absent-home"))
     assert cli.main(["--root", str(tmp_path), "execution-wait", "--tool-source"]) == 0
     result = json.loads(capsys.readouterr().out)
+    assert result == execution_observation.guide(include_source=True)
     assert result["source"] == execution_observation.TOOL_SOURCE
     assert Path("tools/owned_tool_wait.js").read_text(encoding="utf-8") == result["source"]
     assert "async function observeOwnedCommand" in result["source"]
     assert "async function runOwnedChecks" in result["source"]
+    assert "async function runOwnedSteps" in result["source"]
     assert result["source_sha256"] == sha256(result["source"].encode()).hexdigest()
     assert result["limits"]["semantic_done"] is False
     guide = execution_observation.guide()
     assert "source" not in guide
     assert guide["usage"] == result["usage"]
     for term in ("runOwnedChecks", "expect", "load(evidence_key)[i]", "summary and evidence",
-                 "independent:true", "exception:{exit_code:", "stopped_at", "inline evidence"):
+                 "independent:true", "exception:{exit_code:", "stopped_at", "inline evidence",
+                 "runOwnedSteps", "yield cmd", "STOPPED.failure"):
         assert term in " ".join(guide["usage"])
     assert not list(tmp_path.iterdir())
 

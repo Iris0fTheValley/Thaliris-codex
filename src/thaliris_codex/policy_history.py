@@ -82,6 +82,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "45664fbdccd5aa9b71ef2a210e8ff423531056be5124265b87fe908efefdccfe",  # project knowledge navigation
         "f261dbf58c6a686df9592d21e0b0600bded876967c49a04551b967529831da0f",  # separate startup and first impressions
         "90d53746283bde3a16076ed36000f3581cf7d0d8dfa4c0dbc8dfd3d34c86b162",  # inline admission and outcome checks
+        "b38ee333faec770aee85847c524c58167aac9390924369e76621d4c9851bbbe0",  # branching on validated output
     }),
     "registry": frozenset({
         "3915f2383f401063a13e1405213413a19fb865d789e0be4beef3fea2c79c2f5e",  # external model roles
@@ -151,6 +152,7 @@ HISTORY: dict[str, frozenset[str]] = {
         "b12dfe46abb6712efdd6f3603a019d31ae71afa605326036a62c905d1d1753c1",  # native evidence delivery
         "6c81b3dbf9296001ede10af07c254c4e02bf6d5756442ea5d18fed30577e7cf3",  # creative ownership and first impressions
         "47a2cbebd041ab28e77fb1045b2a0425d4f92485b55ad999fc1691fa5a48732d",  # open methods and tool discovery
+        "dc1fe3e3cd530f3007cb354d7a1bb3050ead4d0ad3dd96ba66a42c66dd8bd9ea",  # branching on validated output
     }),
     "agents": frozenset({
         "90c383ae48e7a0c0bac9e6f9cff5191bef01ecd901a58d8cb475570b5b42984c",  # immutable 4a754d2 renderer; not its user-edited AGENTS block

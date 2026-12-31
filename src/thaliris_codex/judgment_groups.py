@@ -144,6 +144,7 @@ def page(root: Path, state: dict, offset: int) -> dict:
                    f"--task-id {state['task_id']} task-judge --role controller --base-revision {state['revision']} "
                    f"--json '{_ROWS}' {', '.join(core._JUDGMENT_OUTCOMES)}. "
                    "Optional fourth field [1,2] addresses only those prior numbers. "
+                   "If closure is decided, add --close [--usage [roles]]. Judgment persists if close fails. "
                    "Manual IDs: task-status --view full --evidence-offset <full_offset>.",
             "groups": items}
 

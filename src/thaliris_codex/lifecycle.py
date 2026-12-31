@@ -2431,6 +2431,8 @@ def _controller_evidence_delta(root: Path, payload: dict[str, Any], *, compact: 
         intro += " (next --base-revision)."
         if packet["unincorporated"] or packet["unresolved_judgments"]:
             intro += " Judge applicability before acceptance. PASS, READY and Completed do not dispose evidence."
+        if packet["unincorporated"] and recovery_context.omit_repeated_handoffs(packet["unincorporated"]):
+            intro += " On full rows, omitted handoff_id is observation_id before the dot."
         # Project only the receipt, after cursor comparison. A nonzero total
         # with an empty delta denotes unchanged carry. UNKNOWN is never zero.
         for field in ("unassociated_handoffs", "unincorporated", "unresolved_judgments", "latest_judgments"):
@@ -6461,9 +6463,10 @@ _STDIN_LITERAL = re.compile(r"""(?is)(?:(echo|write-output|printf)\s+)?('(?:[^']
 # Operations whose identity the Hook injects; a compound form that hides one
 # is refused by name instead of reaching the CLI without the identity.
 IDENTITY_INJECTED_OPERATIONS = frozenset({"task-evidence-register", "task-observe", "task-verify", "work-prompts-update", *RECOVERY_CONTROLLER_OPERATIONS})
+_OWNER_CLOSE_FLAGS = {"task-judge": "--close", "task-close": "--usage"}
 _HIDDEN_IDENTITY_OPERATION = re.compile(
     r"(?i)(?<![\w.-])thaliris[\w.-]*['\"\u2018-\u201f]*[ \t]+(?:[^|;&\r\n]*?[ \t])?"
-    r"['\"\u2018-\u201f]*(" + "|".join(sorted(IDENTITY_INJECTED_OPERATIONS | {"task-start"})) + r")(?![\w-])")
+    r"['\"\u2018-\u201f]*(" + "|".join(sorted(IDENTITY_INJECTED_OPERATIONS | {"task-start", *_OWNER_CLOSE_FLAGS})) + r")(?![\w-])")
 STANDALONE_RUNNER_FORM = ("one standalone runner command, optionally fed by a single literal on stdin: "
                           "'<json>' | & '<thaliris-run.cmd>' <operation> ... --input -")
 
@@ -6514,6 +6517,30 @@ def _effective_runner_command(payload: dict[str, Any], command: str) -> str:
     return _piped_runner_command(payload, command) or command
 
 
+def _owner_close(operation: str | None, tokens: list[str]) -> bool:
+    flag = _OWNER_CLOSE_FLAGS.get(operation)
+    # A supplied hidden identity must also pass the Hook actor check. Match
+    # whole option names, including quoted fragments and --usage=roles.
+    return flag is not None and any(
+        token.partition("=")[0].replace('"', "").replace("'", "") in {flag, "--controller-session-id-hash"}
+        for token in tokens)
+
+
+def _hidden_identity_operation(segment: str) -> str | None:
+    match = _HIDDEN_IDENTITY_OPERATION.search(segment)
+    if not match:
+        return None
+    operation = match.group(1).lower()
+    if operation in _OWNER_CLOSE_FLAGS:
+        try:
+            tokens = _context_cli_tokens(segment)
+        except ValueError:
+            tokens = segment.split()  # Deny-only fallback for ambiguous syntax.
+        if not _owner_close(operation, tokens):
+            return None
+    return operation
+
+
 def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
     """Name an identity-injected operation hidden in an unsupported compound command."""
     material = _command_material(payload)
@@ -6539,15 +6566,14 @@ def _compound_identity_operation(payload: dict[str, Any]) -> str | None:
             if words and write_detection.read_command_may_write(
                     _unquoted_cli_value(words[0]), list(map(_unquoted_cli_value, words[1:]))) is False:
                 continue
-        match = _HIDDEN_IDENTITY_OPERATION.search(segment)
-        if match:
-            return match.group(1).lower()
+        hidden = _hidden_identity_operation(segment)
+        if hidden:
+            return hidden
     if segments is not None:
         return None
     # Redirection or expansion makes segments unparseable: a deny-only scan
     # still names a visible runner call so it is refused, never injected.
-    match = _HIDDEN_IDENTITY_OPERATION.search(command)
-    return match.group(1).lower() if match else None
+    return _hidden_identity_operation(command)
 
 
 def _single_runner_segment(payload: dict[str, Any], command: str) -> bool:
@@ -8631,7 +8657,11 @@ def _pre_tool_output(payload: dict[str, Any], root: Path | None = None, managed_
                     f"THALIRIS_CONTROLLER_IDENTITY_NOT_INJECTED: the Thaliris PreToolUse hook cannot attach the Controller"
                     f" identity to {hidden} inside this compound command. Use {STANDALONE_RUNNER_FORM}; no other"
                     " separator, redirection or second command.")
-        if operation in IDENTITY_INJECTED_OPERATIONS:
+        # Only the new close paths need the same owner binding as recovery.
+        owner_close = operation in _OWNER_CLOSE_FLAGS and _owner_close(operation, _context_invocation(payload)[1])
+        if operation in IDENTITY_INJECTED_OPERATIONS or owner_close:
+            if owner_close and (owner is None or owner != _session_id_hash(payload)):
+                return _permission_deny("THALIRIS_CONTROLLER_NOT_OWNER: this close request requires the owning Controller.")
             if operation in RECOVERY_CONTROLLER_OPERATIONS and (owner is None or owner != _session_id_hash(payload)):
                 return _permission_deny("THALIRIS_CONTROLLER_NOT_OWNER: recovery evidence requires the owning Controller.")
             if operation == "task-observe" and payload.get("readonly") is True:

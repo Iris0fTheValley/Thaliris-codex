@@ -2518,13 +2518,41 @@ def task_verify(root: Path, role: str | None, check_id: str, handoff_id: str | N
     return response
 
 
-def task_close(root: Path, base_revision: int, *, override_reason: str | None = None) -> dict[str, object]:
+class _CheckpointFailed(core.ThalirisError):
+    """The Core receipt is valid even if authority publication failed."""
+
+    def __init__(self, cause: Exception, receipt: dict):
+        super().__init__("TASK_AUTHORITY_CHECKPOINT_FAILED", str(cause), recovery=(
+            "Core recorded the write. Do not replay it. Inspect task-status for this task and reconcile "
+            "authority before proceeding. Authority recovery can restore an earlier snapshot."))
+        # The outer command failed even if the Core receipt reports success.
+        self.receipt = {k: v for k, v in receipt.items() if k != "ok"}
+
+    def to_dict(self) -> dict:
+        return {**self.receipt, **super().to_dict()}
+
+
+def checkpoint_committed(root: Path, receipt: dict) -> None:
+    try:
+        task_authority.checkpoint(root)
+    except Exception as exc:
+        raise _CheckpointFailed(exc, receipt) from exc
+
+
+def task_close(root: Path, base_revision: int, *, override_reason: str | None = None,
+               expected_task_id: str | None = None, controller_session_id_hash: str | None = None,
+               usage: bool | str = False) -> dict[str, object]:
     root = core._repo_root(root)
     # Closing dispatches nothing, so an unsatisfied frozen execution
     # constraint does not block it; every integrity check still runs.
     with task_authority.checked_transaction(root, enforce_execution_constraint=False):
+        if expected_task_id is not None and core.selected_task(root) != expected_task_id:
+            raise core.ThalirisError("TASK_IDENTITY_CONFLICT", "close task differs from the selected task",
+                                     details={"expected_task_id": expected_task_id, "task_id": core.selected_task(root)})
         state = core.task_state(root)
         task_id = str(state["task_id"])
+        if expected_task_id is not None or usage:
+            require_controller_owner(root, task_id, controller_session_id_hash, "task-close")
         diagnostic = lifecycle.native_execution_diagnostic(root)
         if not diagnostic["closed"]:
             raise core.ThalirisError(
@@ -2532,18 +2560,23 @@ def task_close(root: Path, base_revision: int, *, override_reason: str | None = 
                 recovery="inspect the listed exact blockers; observe supported native terminal evidence, or explicitly decide a dependency disposition using its selector and current CAS values; disposal leaves native execution UNKNOWN",
                 details={**diagnostic, "base_revision": state["revision"],
                          "product_acceptance": "CONTROLLER_DECISION"})
+        # Snapshot reporting inputs under the same lock, before committing DONE.
+        ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)
         # Only the Controller's recorded reason lifts a withheld verification gate.
         result = core.task_close(root, base_revision, expected_task_id=task_id, override_reason=override_reason,
                                  actor="controller")
-        task_authority.checkpoint(root)
-        ledger = lifecycle._load_lifecycle(lifecycle._lifecycle_path(root, task_id), task_id)
-    if ledger.get("dependency_dispositions"):
-        result = {**result, "task_disposition": "CLOSED_BY_CONTROLLER",
-            "native_execution": "UNKNOWN", "death_proof": "UNKNOWN", "writing_risk": "UNKNOWN",
-            "closure_basis": "DEPENDENCY_DISPOSITION_WITHOUT_NATIVE_TERMINATION"}
-    if ledger.get("owner_session_id_hash"):
-        from .usage_projection import task_usage
-        result["native_usage"] = task_usage(lifecycle._host_home_path(), state, ledger)
+        if ledger.get("dependency_dispositions"):
+            result.update(task_disposition="CLOSED_BY_CONTROLLER", native_execution="UNKNOWN",
+                          death_proof="UNKNOWN", writing_risk="UNKNOWN",
+                          closure_basis="DEPENDENCY_DISPOSITION_WITHOUT_NATIVE_TERMINATION")
+        checkpoint_committed(root, result)
+    if usage or ledger.get("owner_session_id_hash"):
+        try:
+            from .usage_projection import task_usage, usage_view
+            report = task_usage(lifecycle._host_home_path(), state, ledger, detail=bool(usage))
+            result["native_usage"] = usage_view(report, roles=usage == "roles") if usage else report
+        except Exception:  # Reporting cannot invalidate a committed close.
+            result["native_usage"] = {"coverage": "unknown"}
     return result
 
 

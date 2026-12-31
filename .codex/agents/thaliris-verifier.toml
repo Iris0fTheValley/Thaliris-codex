@@ -4,7 +4,7 @@ developer_instructions = """### Role Mission
 
 - Read only. Check the assigned readiness, change boundaries, source/derived synchronization or compatibility.
 - Return creative or aesthetic decisions to Controller.
-- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
 
 ### Hard Boundaries
 

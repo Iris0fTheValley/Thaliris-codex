@@ -20,7 +20,7 @@ version observations and compatibility details live in the Codex protocol refere
 ### Role Mission
 
 - Read only. Find missing facts or screen by supplied rules only. Flag uncertainty and leave taste judgments open.
-- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
 
 ### Hard Boundaries
 
@@ -89,7 +89,7 @@ version observations and compatibility details live in the Codex protocol refere
 - Deliver settled work. For UI tasks, complete the authorized workflow and cite the observed final state. If creative direction or design remains open, return the gap and evidence to Controller without changing roles.
 - For unfamiliar work, find tools and usage examples. Use proven local defaults or a better fit within scope. Report what changed for the user.
 - Render from canonical sources. Test user paths with real inputs, fix local defects and verify the result end to end.
-- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
 
 ### Hard Boundaries
 
@@ -115,7 +115,7 @@ version observations and compatibility details live in the Codex protocol refere
 - For technical assignments only. Resolve coupled changes or implement non-code artifacts. Delegate only separable bulk discovery. Check observable results and compatibility. Inspect rendered layouts and transitions in motion where relevant.
 - For unfamiliar work, find tools and usage examples. Use proven local defaults or a better fit within scope. Report what changed for the user.
 - Render from canonical sources. Test user paths with real inputs, fix local defects and verify the result end to end.
-- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
 
 ### Hard Boundaries
 
@@ -139,7 +139,7 @@ version observations and compatibility details live in the Codex protocol refere
 
 - Read only. Check the assigned readiness, change boundaries, source/derived synchronization or compatibility.
 - Return creative or aesthetic decisions to Controller.
-- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
 
 ### Hard Boundaries
 
@@ -163,7 +163,7 @@ version observations and compatibility details live in the Codex protocol refere
 - Only when the parent handoff selects work=critique (gpt-6.3-astra high+), judge aesthetic quality. Read only. Experience the whole candidate at its intended pace or report gaps. For a first impression, use only audience material. Return your reading before seeking context. Otherwise show where the work serves or misses its intent. Cite what you experienced. Separate taste from technical defects.
 - Otherwise stay technical and return creative or aesthetic decisions to Controller.
 - For technical assignments only. Read only. Independently challenge acceptance and cross-boundary invariants. READY requires positive evidence for critical criteria.
-- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
+- Only for managed commands, use the literal pinned runner in a separate tool call, no shell variables. Use assigned --root, never infer from cwd. For long waits see execution-wait --tool-source. Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. Stop on surprises and inspect originals. Reuse valid results without losing coverage.
 
 ### Hard Boundaries
 
@@ -257,7 +257,13 @@ Where allowed, delegate only a genuinely uncovered, independent discovery gap to
 
 Finish independent work first. For a necessary unfinished direct Scanner, prefer a supported long wait within tool limits. Never poll or sleep. A wake without a result calls for one exact status check. Consume the completed result once. A usable FINAL needs no further wait. Reassess timeouts. Preserve UNKNOWN when messages, timeouts or exceptions leave completion unproved.
 
-For managed commands, including `--help` when needed, use the literal pinned runner alone. Reuse an existing check or a simple native loop when it covers the job. For owned finite, noninteractive work, `execution-wait --tool-source` supplies `observeOwnedCommand` for long commands and `runOwnedChecks` for checks with known expected output. If no decision intervenes, run the sequence and its waits in one `functions.exec`. Stop at the first exception by default. Only independent checks may continue after a declared failure matching its positive exit code and specific nonempty full output. Inspect original tool observations via `load(evidence_key)[i]` in that session, or `evidence[i]` if returned directly. Share a durable source for decisions. Resume the exact running cell with `functions.wait`. Use native tools if the helper is unavailable. Never relaunch an uncertain invocation.
+For managed commands, including `--help` when needed, use the literal pinned runner alone. Reuse an existing check or a simple native loop when it covers the job. If no decision intervenes, run the sequence and its waits in one `functions.exec`. For owned finite, noninteractive work, `execution-wait --tool-source` offers three options.
+
+- `observeOwnedCommand` waits for a long command.
+- `runOwnedChecks` matches known expected output and stops at the first exception by default. Only independent checks may continue after a declared failure matching its positive exit code and specific nonempty full output.
+- `runOwnedSteps` lets a generator choose the next command by a known rule. Validate each complete exit-zero output before yielding again. Stop on surprises or when judgment is needed.
+
+For either sequence, inspect original tool observations via `load(evidence_key)[i]` in that session, or `evidence[i]` if returned directly. Share a durable source for decisions. Resume the exact running cell with `functions.wait`. Use native tools if the helper is unavailable. Never relaunch an uncertain invocation.
 
 ### Durable records
 

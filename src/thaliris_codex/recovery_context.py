@@ -238,6 +238,19 @@ def delivery_delta(root: Path, state: dict, session_hash: str, packet: dict, lin
     return changed
 
 
+def omit_repeated_handoffs(observations: list[dict]) -> bool:
+    """Project only selected PostToolUse rows, after sizing and fingerprinting."""
+    from .xhost import HANDOFF
+
+    omitted = False
+    for index, row in enumerate(observations):
+        match = re.fullmatch(rf"({HANDOFF})\.[A-Za-z0-9_:-]+", row["observation_id"])
+        if match and match[1] == row.get("handoff_id"):
+            observations[index] = {key: value for key, value in row.items() if key != "handoff_id"}
+            omitted = True
+    return omitted
+
+
 def routing_digest(routing: str) -> str:
     """Detect policy-only upgrades without injecting the full package into the prompt."""
     rendered = controller_instructions.render()

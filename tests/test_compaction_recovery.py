@@ -226,6 +226,25 @@ def test_one_time_dispatch_uses_exact_case_and_opaque_preselection(evidence_task
     assert "THALIRIS_FULFILLMENT" not in _dispatch(root, "opaque native message")
 
 
+def test_only_exact_native_handoff_prefixes_are_omitted():
+    handoff = "handoff-" + "a" * 32
+    other = "handoff-" + "b" * 32
+    unchanged = [
+        {"observation_id": handoff + ".c1", "handoff_id": other},
+        {"observation_id": "legacy.c2", "handoff_id": "legacy"},
+        {"observation_id": handoff + ".nested.c3", "handoff_id": handoff},
+        {"observation_id": handoff + ".", "handoff_id": handoff},
+        {"observation_id": handoff + ".c4", "summary_truncated": True, "on_demand": f"task-get {handoff}.c4"},
+    ]
+    assert not recovery_context.omit_repeated_handoffs(unchanged.copy())
+    full = [{"observation_id": handoff + suffix, "handoff_id": handoff, "candidate": "audit"}
+            for suffix in (".c5", ".O0123456789abcdef0123")]
+    rows = full + unchanged
+    assert recovery_context.omit_repeated_handoffs(rows)
+    assert rows == [{"observation_id": row["observation_id"], "candidate": "audit"} for row in full] + unchanged
+    assert all(row["handoff_id"] == handoff for row in full)
+
+
 def test_hook_cursor_groups_and_only_delivers_new_or_changed_evidence(evidence_task):
     root, task_id = evidence_task
     spec = write(root, "requirements.json", {"requirements": [{"id": ref, "workchain_ref": ref} for ref in ("R1", "R2")]})
@@ -249,7 +268,10 @@ def test_hook_cursor_groups_and_only_delivers_new_or_changed_evidence(evidence_t
     context, packet = _packet(emit())
     assert packet["unincorporated_total"] == 1
     assert packet["unincorporated"][0]["requirement_refs"] == ["R1", "R2"]
-    assert context.count(observation_id) == 1
+    assert context.count(observation_id) == context.count(handoff) == 1
+    assert "handoff_id" not in packet["unincorporated"][0]
+    assert "omitted handoff_id is observation_id before the dot" in context
+    assert core.task_get(root, observation_id)["object"]["handoff_id"] == handoff
     assert all(emit() == "" for _ in range(15))
 
     codex_adapter.task_observe(root, None, handoff, writer, observation_json=json.dumps(_observation("new-result")))
@@ -267,8 +289,10 @@ def test_hook_cursor_groups_and_only_delivers_new_or_changed_evidence(evidence_t
     assert finding["classification"] == "unclassified"
     assert finding["classification_reason"] == "candidate_used_as_requirement"
     assert finding["submitted_requirement"] == "C_AUDIT" and finding["requirement_refs"] == []
+    assert "handoff_id" not in finding and finding["observation_id"].startswith(handoff + ".c")
     on_demand = core.task_status(root, view="full")["Evidence Continuity"]["unincorporated"]
-    assert any(item.get("classification_reason") == "candidate_used_as_requirement" for item in on_demand)
+    assert any(item.get("classification_reason") == "candidate_used_as_requirement"
+               and item["handoff_id"] == handoff for item in on_demand)
 
     raw = lifecycle.handle_hook(root, "SessionStart", _event(source="compact"))
     context, packet = _packet(raw)
@@ -327,6 +351,7 @@ def test_delivery_cursor_keeps_new_contradiction_visible_after_carry_overflow(ev
     context, packet = _packet(raw)
     visible = [item for item in packet["unincorporated"] if item["observation_id"] == contrary["id"]]
     assert len(visible) == 1
+    assert visible[0]["handoff_id"] == handoff and "Full rows omit" not in context
     assert visible[0]["claim"]["polarity"] == "contradicts"
     assert visible[0]["excerpt"] == claim_text
     assert contrary["id"] in context and not packet.get("changed_items_available_on_demand", {}).get("unincorporated")

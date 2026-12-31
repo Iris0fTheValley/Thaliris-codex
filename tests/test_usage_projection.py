@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
+import shlex
 import sqlite3
 import sys
 import uuid
@@ -12,6 +13,7 @@ import pytest
 from thaliris import core
 from thaliris_codex import cli, codex_adapter, lifecycle, usage_projection as usage
 from thaliris_codex.response_usage import read_usage
+from tests.test_codex_ledger_transaction import lock_events
 from tests.test_evidence_continuity_adapter import (
     _event, _protected_evidence_bytes, _register_requirement, _selected_message, evidence_task,
 )
@@ -196,7 +198,9 @@ def test_missing_or_unpriced_history_never_means_zero_spend(indexed, tmp_path):
     assert usage.task_usage(home, {"created_at": START}, indexed) == {"coverage": "unknown"}
 
 
-def test_admission_window_survives_rebinding_recovery_and_close(workspace, indexed, tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("mode", ["summary", "detail", "judge-roles"])
+def test_admission_window_survives_rebinding_recovery_and_close(workspace, indexed, tmp_path, capsys, monkeypatch,
+                                                               mode, lock_events):
     contract = workspace / "authority.json"
     contract.write_text(json.dumps(dict(human_instruction="Check usage", boundary="Test project",
                                        invariants="Keep ownership", acceptance="Read native receipts")))
@@ -240,10 +244,52 @@ def test_admission_window_survives_rebinding_recovery_and_close(workspace, index
         assert view[key] == detail[key]
     assert view["end"] >= detail["end"]
     assert _protected_evidence_bytes(workspace, task) == before
-    assert cli.main([*args, "task-close", "--base-revision", str(result["revision"])]) == 0
+    revision = result["revision"]
+    if mode == "summary":
+        close_args = [*args, "task-close", "--base-revision", str(revision)]
+    else:
+        # Put the receipts outside the default closing budget.
+        monkeypatch.setattr(usage, "_CLOSE_BYTES", 1)
+        command = f"thaliris --root '{workspace}' --task-id {task} "
+        if mode == "detail":
+            command += f"task-close --base-revision {revision} --usage"
+        else:
+            from tests.test_judgment_groups import _observe, _page
+            _observe(workspace, "observed")
+            page = _page((workspace, task), capsys)
+            assert "--close" in page["use"]
+            revision = page["Task"]["revision"]
+            decision = json.dumps({"groups": [[page["groups"][0]["key"], "unknown", "仍有缺口"]]}, ensure_ascii=False)
+            command += f"task-judge --role controller --base-revision {revision} --json '{decision}' --close --usage roles"
+        raw = lifecycle.handle_hook(workspace, "PreToolUse", _event(
+            session_id=SESSION, tool_name="Bash", tool_input={"command": command, "shell": "powershell"}))
+        updated = json.loads(raw)["hookSpecificOutput"]["updatedInput"]["command"]
+        assert "--controller-session-id-hash " + owner in updated
+        close_args = [token.strip("\"'") for token in shlex.split(updated, posix=False)][1:]
+
+    reads, task_usage = [], usage.task_usage
+
+    def traced(*args, detail=False):
+        assert lock_events[-1] == "released"
+        reads.append(detail)
+        return task_usage(*args, detail=detail)
+
+    monkeypatch.setattr(usage, "task_usage", traced)
+    assert cli.main(close_args) == 0
     closed = json.loads(capsys.readouterr().out)
-    assert closed["status"] == "DONE" and closed["native_usage"]["responses"] == detail["responses"] == 2
-    assert "by_role" not in closed["native_usage"]
+    assert reads == [mode != "summary"]
+    report = closed["native_usage"]
+    assert closed["status"] == "DONE" and report["responses"] == detail["responses"] == 2
+    assert report["standard_credits"] == detail["standard_credits"] and report["coverage"] == "observed"
+    assert ("totals" in report) == (mode == "detail")
+    if mode == "judge-roles":
+        assert report["by_role"] == view["by_role"]
+        assert closed["revision"] == revision + 2 and closed["judgment"]["revision"] == revision + 1
+        judgment, = closed["judgment"]["appended"]
+        assert core.task_get(workspace, judgment)["object"]["outcome"] == "unknown"
+        assert closed["evidence"]["unresolved_judgments_total"] == 1
+    else:
+        assert "by_role" not in report and "judgment" not in closed
 
 
 def test_legacy_owner_rebinding_cannot_invent_a_window(evidence_task, monkeypatch):
@@ -294,7 +340,8 @@ def test_only_owner_can_read_detail_and_only_on_request(evidence_task, capsys, m
 def test_usage_help_names_the_role_view(capsys):
     from tools import agent_tree_audit
 
-    for main, args in ((cli.main, ["task-recovery"]), (agent_tree_audit.main, [])):
+    for main, args in ((cli.main, ["task-recovery"]), (cli.main, ["task-close"]),
+                       (cli.main, ["task-judge"]), (agent_tree_audit.main, [])):
         with pytest.raises(SystemExit, match="0"):
             main([*args, "--help"])
         help_text = capsys.readouterr().out

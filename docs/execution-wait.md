@@ -175,8 +175,8 @@ const loaded = await tools.exec_command({cmd: selectedPinnedRunnerSourceCommand,
 if (loaded.exit_code !== 0) throw Error("Helper unavailable; use native tool before launch");
 const packet = JSON.parse(loaded.output);
 if (!packet.ok) throw Error("Helper retrieval failed before launch");
-const observeOwnedCommand = new Function(packet.source + "; return observeOwnedCommand;")();
-text(await observeOwnedCommand(tools, selectedAuthorizedExecArgs,
+const api = new Function("module", packet.source + "; return module.exports")({});
+text(await api.observeOwnedCommand(tools, selectedAuthorizedExecArgs,
   {expectedLong: true, finite: true, noninteractive: true}));
 ```
 
@@ -201,6 +201,66 @@ that same JS execution, and returns terminal/error/intervention evidence. It
 checks session consistency, bounds in-memory output and preserves a manual
 recovery entry on `UNKNOWN`. The foreground Python helper supplies complete
 durable output; the JS buffer alone is not a complete output archive.
+
+### Fixed checks and raw observations
+
+Choose one example per operation. The following examples reuse `api` from
+the successful retrieval above. For fixed checks, declare the expected
+whole output, including line endings, as a string or specific RegExp.
+
+```javascript
+const report = await api.runOwnedChecks(tools, [
+  {cmd: "git diff --check", expect: ""},
+  {cmd: "git diff --cached --check", expect: ""},
+]);
+text(report);
+```
+
+By default a nonzero exit or mismatch stops the sequence. Only independent
+checks may collect known failures for a single revision. Pass
+`{independent: true}` as the third argument and specify each exception with
+a positive exit code and a precise nonempty diagnostic, for example
+`exception: {exit_code: 1, expect: /FAIL missing name\r?\n/}`. Avoid catch-all
+patterns. `matched` counts only normal outputs. `exceptions` includes each index,
+exit code and output, keeping the head and tail above 512 characters. Check
+`stopped_at` for surprises, cancellation or incomplete evidence.
+
+Both sequence helpers return an `evidence_key` only after reading back
+the same raw observations from the session store. Inspect command
+`i` with `text(load(report.evidence_key)[i])` (zero-based). If storage is
+unavailable, unreadable or different, inspect `report.evidence[i]` directly.
+Storage failures never rerun commands. A verified key does not guarantee later
+availability outside this session.
+
+### Branching on a command result
+
+When a known decision depends on output, use a trusted, finite synchronous
+generator with `runOwnedSteps`. Yield one authorized command string or native
+argument object at a time. Keep commands in the caller and treat output as data.
+
+```javascript
+const report = await api.runOwnedSteps(tools, function* () {
+  const state = JSON.parse(yield authorizedProbe);
+  if (state.ready !== true) return {review: state};
+  return JSON.parse(yield {cmd: authorizedCheck, workdir: selectedWorktree});
+});
+text(report);
+```
+
+Only complete exit-zero output resumes the generator. Validate it before
+choosing another step. `RETURNED` carries the caller's JSON-serializable
+`result`. A nonzero exit, uncertain observation, clipping, cancellation or an
+uncaught generator error produces `STOPPED` with `failure`. For a failed command,
+`failure.stopped_at` indexes the same raw evidence described above. Reconcile
+any uncertain session using its original handle. Both outcomes keep
+`semantic_done: false`.
+
+The runner leaves the generator suspended on native failure or interruption.
+Do not rely on generator cleanup. JavaScript runs caller-written catch and
+finally blocks during a local error before the runner can see the exception.
+Let parse errors propagate and never yield commands in cleanup.
+
+### Outer waits
 
 Set the outer `functions.exec` pragma to a supported long yield, for example:
 

@@ -1,5 +1,106 @@
 const assert = require("node:assert/strict");
-const {waitOwnedCommand, observeOwnedCommand, runOwnedChecks} = require("../tools/owned_tool_wait.js");
+const {waitOwnedCommand, observeOwnedCommand, runOwnedChecks, runOwnedSteps} = require("../tools/owned_tool_wait.js");
+
+async function testSteps() {
+  const probe = {cmd: "probe", workdir: "with spaces", max_output_tokens: 20};
+  const start = {session_id: 27, output: '{"ready":'};
+  const end = {exit_code: 0, output: "true}"};
+  const ok = {exit_code: 0, output: "42\r\n"};
+  const script = (...queue) => {
+    const launches = [], waits = [];
+    function read() {
+      const value = queue.shift();
+      if (value instanceof Error) throw value;
+      return value;
+    }
+    return {launches, waits, exec_command(args) { launches.push(args); return read(); },
+      write_stdin(args) { waits.push(args); return read(); }};
+  };
+  function* branch() {
+    if (JSON.parse(yield probe).ready !== true) return "inspect";
+    return Number(yield "next");
+  }
+  const t = script(start, end, ok);
+  const result = await runOwnedSteps(t, branch);
+  assert.deepEqual(t.launches, [probe, {cmd: "next"}]);
+  assert.deepEqual(t.waits, [{session_id: 27, chars: "", yield_time_ms: 300000, max_output_tokens: 20}]);
+  assert.deepEqual(result, {steps: 2, status: "RETURNED", result: 42, semantic_done: false,
+    evidence: [[start, end], [ok]]});
+  const changed = script({...ok, output: '{"ready":false}'});
+  assert.equal((await runOwnedSteps(changed, branch)).result, "inspect");
+  assert.deepEqual(changed.launches, [probe]);
+  const kept = new Map();
+  global.store = (key, value) => kept.set(key, value);
+  global.load = key => kept.get(key);
+  try {
+    const compact = await runOwnedSteps(script(start, end, ok), branch);
+    assert.deepEqual(load(compact.evidence_key), result.evidence);
+    global.load = () => undefined;
+    const lost = script(start, end, start, new Error("lost wait"));
+    const r = await runOwnedSteps(lost, branch);
+    stopped(r);
+    assert.equal(r.failure.stopped_at, 1);
+    assert.equal(r.failure.session_id, 27);
+    assert.deepEqual(r.evidence, [[start, end], [start]]);
+    assert.deepEqual(lost.launches, [probe, {cmd: "next"}]);
+  } finally {
+    delete global.store;
+    delete global.load;
+  }
+
+  function* guarded() {
+    try { yield probe; yield "after"; }
+    catch { yield "caught"; }
+    finally { yield "cleanup"; }
+  }
+  function stopped(r) {
+    assert.equal(r.status, "STOPPED");
+    assert.ok(r.failure.reason);
+    assert.equal(r.semantic_done, false);
+    assert.ok(!("result" in r));
+  }
+  for (const queue of [
+    [{...ok, exit_code: 7}], [{...ok, status: "RUNNING"}], [{...ok, signal: "SIGTERM"}],
+    [{...ok, original_token_count: 21}], [{...ok, truncated: true}], [{...ok, timed_out: true}],
+    [{exit_code: 0}], [null], [new Error("unknown launch")], [start, new Error("lost wait")],
+    [start, {...start, session_id: 28}], [start, {status: "NOT_FOUND", output: ""}],
+    [start, {...end, exit_code: 1}], [start, {...end, output: "…12 tokens truncated…"}],
+  ]) {
+    const native = script(...queue);
+    const r = await runOwnedSteps(native, guarded);
+    stopped(r);
+    assert.equal(r.failure.stopped_at, 0);
+    assert.deepEqual(native.launches, [probe]);
+    assert.equal(native.waits.length, queue.length - 1);
+    assert.deepEqual(r.evidence, [queue.filter(v => !(v instanceof Error))]);
+    if (queue.length === 2 && r.failure.status === "UNKNOWN") assert.equal(r.failure.session_id, 27);
+  }
+  const clipped = await runOwnedSteps(script(start, end), guarded, {maxBufferedChars: 10});
+  stopped(clipped);
+  assert.deepEqual(clipped.evidence, [[start, end]]);
+  const invalid = {...ok, output: "bad JSON"};
+  const parse = await runOwnedSteps(script(invalid), branch);
+  stopped(parse);
+  assert.match(parse.failure.reason, /SyntaxError/);
+  assert.deepEqual(parse.evidence, [[invalid]]);
+  const thrown = await runOwnedSteps(script(ok), function* () { yield probe; throw Object.create(null); });
+  stopped(thrown);
+  assert.deepEqual(thrown.evidence, [[ok]]);
+  const never = script(ok);
+  for (const program of [async function* () {yield probe;}, function* () {yield " ";},
+    function* () {yield {...probe, tty: true};}]) stopped(await runOwnedSteps(never, program));
+  stopped(await runOwnedSteps(never, guarded, {signal: {aborted: true}}));
+  assert.deepEqual(never.launches, []);
+  for (const response of [start, ok]) {
+    const signal = {aborted: false};
+    const cancelled = await runOwnedSteps({
+      exec_command() {signal.aborted = true; return response;}, write_stdin: assert.fail
+    }, guarded, {signal});
+    stopped(cancelled);
+    assert.deepEqual(cancelled.evidence, [[response]]);
+    if (response === start) assert.equal(cancelled.failure.session_id, 27);
+  }
+}
 
 async function testIndependentChecks() {
   const options = {independent: true};
@@ -123,6 +224,47 @@ async function testChecks() {
     assert.equal(stopped.observation.output, "warning");
     assert.deepEqual(load(ready.evidence_key), [[added], [added]]);
     assert.deepEqual(load(stopped.evidence_key), [[added], [observed]]);
+    const nested = {...added, metadata: {labels: ["A", "B"], count: 2}};
+    queue.push(nested);
+    const saved = await runOwnedChecks(withStorage, [steps[1]]);
+    assert.deepEqual(load(saved.evidence_key), [[nested]]);
+    // An abnormal value in an otherwise successful result must survive inline.
+    for (const value of [undefined, -0, NaN, 4n, new Date(0), () => "ignored"]) {
+      const raw = {...added, metadata: {value}};
+      queue.push(raw);
+      const inline = await runOwnedChecks(withStorage, [steps[1]]);
+      assert.equal(inline.evidence_key, undefined);
+      assert.deepEqual(inline.evidence, [[raw]]);
+      assert.equal(inline.summary.steps[0].matched, true);
+    }
+    for (const incomplete of [{exit_code: 0, output: undefined}, {...added, original_token_count: NaN}]) {
+      const r = await runOwnedChecks({...native, exec_command: async () => incomplete}, [steps[1]]);
+      assert.equal(r.evidence_key, undefined);
+      assert.deepEqual(r.evidence, [[incomplete]]);
+      assert.equal(r.summary.stopped_at, 0);
+    }
+    for (const read of [() => undefined, () => [[silent]], () => {throw Error("unavailable");}]) {
+      global.load = read;
+      for (const independent of [false, true]) {
+        queue.push(added, observed);
+        const inline = await runOwnedChecks(withStorage, [steps[1]], {independent});
+        assert.equal(inline.evidence_key, undefined);
+        assert.deepEqual(inline.evidence, [[added]]);
+        if (independent) assert.equal(inline.matched, 1);
+        else assert.equal(inline.summary.steps[0].matched, true);
+        assert.deepEqual(queue.splice(0), [observed]); // no replay
+      }
+    }
+    // A store may mutate its input or silently drop a nested field.
+    global.load = k => kept.get(k);
+    global.store = (k, v) => {
+      delete v[0][0].metadata.count;
+      kept.set(k, v);
+    };
+    queue.push(nested);
+    const mutated = await runOwnedChecks(withStorage, [steps[1]]);
+    assert.equal(mutated.evidence_key, undefined);
+    assert.equal(mutated.evidence[0][0].metadata.count, 2);
     global.store = () => {throw new Error("full");};
     const fallback = await runOwnedChecks({...native, exec_command: async () => silent}, [steps[1]]);
     assert.deepEqual(fallback.evidence, [[silent]]);
@@ -262,5 +404,6 @@ async function testChecks() {
   assert.equal(failedLaunches, 1);
   await testChecks();
   await testIndependentChecks();
+  await testSteps();
   process.stdout.write("owned tool wait: PASS\n");
 })().catch(error => {process.stderr.write(error.stack); process.exitCode = 1;});

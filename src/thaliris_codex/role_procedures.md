@@ -34,7 +34,13 @@ Where allowed, delegate only a genuinely uncovered, independent discovery gap to
 
 Finish independent work first. For a necessary unfinished direct Scanner, prefer a supported long wait within tool limits. Never poll or sleep. A wake without a result calls for one exact status check. Consume the completed result once. A usable FINAL needs no further wait. Reassess timeouts. Preserve UNKNOWN when messages, timeouts or exceptions leave completion unproved.
 
-For managed commands, including `--help` when needed, use the literal pinned runner alone. Reuse an existing check or a simple native loop when it covers the job. For owned finite, noninteractive work, `execution-wait --tool-source` supplies `observeOwnedCommand` for long commands and `runOwnedChecks` for checks with known expected output. If no decision intervenes, run the sequence and its waits in one `functions.exec`. Stop at the first exception by default. Only independent checks may continue after a declared failure matching its positive exit code and specific nonempty full output. Inspect original tool observations via `load(evidence_key)[i]` in that session, or `evidence[i]` if returned directly. Share a durable source for decisions. Resume the exact running cell with `functions.wait`. Use native tools if the helper is unavailable. Never relaunch an uncertain invocation.
+For managed commands, including `--help` when needed, use the literal pinned runner alone. Reuse an existing check or a simple native loop when it covers the job. If no decision intervenes, run the sequence and its waits in one `functions.exec`. For owned finite, noninteractive work, `execution-wait --tool-source` offers three options.
+
+- `observeOwnedCommand` waits for a long command.
+- `runOwnedChecks` matches known expected output and stops at the first exception by default. Only independent checks may continue after a declared failure matching its positive exit code and specific nonempty full output.
+- `runOwnedSteps` lets a generator choose the next command by a known rule. Validate each complete exit-zero output before yielding again. Stop on surprises or when judgment is needed.
+
+For either sequence, inspect original tool observations via `load(evidence_key)[i]` in that session, or `evidence[i]` if returned directly. Share a durable source for decisions. Resume the exact running cell with `functions.wait`. Use native tools if the helper is unavailable. Never relaunch an uncertain invocation.
 
 ### Durable records
 

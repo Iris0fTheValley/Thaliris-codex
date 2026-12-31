@@ -7,7 +7,7 @@ import pytest
 
 from tests.support.history import historical_profile_modes, historical_profiles
 from thaliris_codex import codex_adapter as adapter
-from thaliris_codex import dispatch, roles
+from thaliris_codex import controller_instructions, dispatch, roles
 
 
 def _assert_technical(profile):
@@ -27,17 +27,18 @@ def test_delivery_and_critique_stay_with_their_assigned_roles(constraint):
         text = profile["developer_instructions"]
         if role in roles.EXTERNAL_RELAYS:
             assert "verbatim in FINAL" in text and "work=" not in text
-            assert "runOwnedChecks" not in text and "Message the parent" not in text
+            assert "runOwnedChecks" not in text and "runOwnedSteps" not in text and "Message the parent" not in text
             continue
         mission, output = text.split("### Output Contract")
         assert "execution-wait --tool-source" in mission
         if role in {"implementer", "focused-implementer", "investigator", "reviewer", "verifier"}:
             assert mission.index("execution-wait --tool-source") < mission.index("runOwnedChecks")
-            assert "finite noninteractive checks and waits" in mission
+            assert "finite noninteractive work" in mission and "native loops" in mission
+            assert "runOwnedSteps for branches" in mission
             assert "Stop on surprises" in mission and "inspect originals" in mission
             assert "Reuse valid results without losing coverage" in mission
         else:
-            assert "runOwnedChecks" not in text
+            assert "runOwnedChecks" not in text and "runOwnedSteps" not in text
         assert "Keep raw material local and retrievable" in output
         assert "early only if a pending decision could change" in output
         assert "better option, conflict, blocker" in output
@@ -91,6 +92,11 @@ def test_detailed_procedures_preserve_failure_evidence_and_native_fallback():
                 "original tool observations", "expected output", "no decision intervenes",
                 "helper is unavailable", "Never relaunch", "source the parent can reopen"):
         assert cue in procedures
+    for detail in (procedures, controller_instructions.render(section="completion")):
+        for cue in ("native loop", "runOwnedChecks", "runOwnedSteps", "complete exit-zero output",
+                    "Stop on surprises", "load(evidence_key)[i]", "evidence[i]"):
+            assert cue in detail
+    assert "runOwnedSteps" not in controller_instructions.resident("runner")
 
 
 @pytest.mark.parametrize("work", ["ideate", "creative", "critique"])

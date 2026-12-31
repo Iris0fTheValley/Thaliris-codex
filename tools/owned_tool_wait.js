@@ -1,158 +1,193 @@
-/* Tool-layer adapter, not a model/agent runtime. No timers, detached promises or
- * collaboration tools. Embed this function in functions.exec's JS isolate. */
-async function waitOwnedCommand(tools, args, options = {}, trace) {
-  const {onProgress, maxBufferedChars = 16384, signal} = options;
-  let session;
-  let output = "";
-  let truncated = false;
-  let observations = 0;
-  let progressError;
-  const append = (chunk = "") => {
-    output += chunk;
-    if (output.length > maxBufferedChars) {
-      output = output.slice(-maxBufferedChars);
-      truncated = true;
-    }
-  };
+async function waitOwnedCommand(tools, args, {onProgress, maxBufferedChars = 16384, signal} = {}, trace) {
+  let session, progressError;
+  let output = "", truncated = false, observations = 0;
+  const invalidCount = n => n !== undefined && (!Number.isSafeInteger(n) || n < 0);
+  const state = () => ({output, truncated, observations, semantic_done: false});
   try {
     if (!Number.isSafeInteger(maxBufferedChars) || maxBufferedChars < 1)
-      throw new Error("Positive bounded output size required");
+      throw Error("Positive bounded output size required");
     if (signal?.aborted)
       return {status: "INTERVENTION_REQUIRED", reason: "cancelled before launch",
-        observations: 0, semantic_done: false};
+        observations, semantic_done: false};
     let limit = args.max_output_tokens;
     let result = await tools.exec_command(args);
     while (true) {
       observations++;
       trace?.push(result);
-      if (session === undefined && Number.isInteger(result.session_id)) session = result.session_id;
-      if (session !== undefined && result.session_id !== undefined && result.session_id !== session)
-        throw new Error("Owned session changed");
-      if (trace && typeof result.output !== "string") throw new Error("Missing tool output");
-      append(result.output);
-      if (result.isError || result.error || ["UNKNOWN", "ERROR", "NOT_FOUND"].includes(result.status))
-        throw new Error("Tool observation error: " + String(result.error ?? result.status));
+      const {session_id, exit_code, status, output: chunk = "", original_token_count: tokens} = result;
+      if (Number.isInteger(session_id)) session ??= session_id;
+      if (session !== undefined && session_id !== undefined && session_id !== session)
+        throw Error("Owned session changed");
+      if (trace && typeof result.output !== "string") throw Error("Missing tool output");
+      output += chunk;
+      if (output.length > maxBufferedChars) {
+        output = output.slice(-maxBufferedChars);
+        truncated = true;
+      }
+      if (result.isError || result.error || ["UNKNOWN", "ERROR", "NOT_FOUND"].includes(status))
+        throw Error("Tool observation error: " + String(result.error ?? status));
       if (trace) {
-        // New metadata does not invalidate an otherwise usable observation.
-        if (result.truncated || result.cancelled || result.timed_out || result.aborted ||
-          (result.status != null && result.status !== (result.exit_code == null ? "RUNNING" : "TERMINAL")) ||
-          (session !== undefined && (!Number.isSafeInteger(session) || session < 0)) ||
-          (result.original_token_count !== undefined &&
-            (!Number.isSafeInteger(result.original_token_count) || result.original_token_count < 0)) ||
-          (result.session_id != null && result.exit_code != null))
-          throw new Error("Unexpected tool observation");
-        if (truncated || result.original_token_count > limit ||
-            /Warning: truncated output|\u2026\d+ tokens truncated\u2026/.test(result.output))
-          throw new Error("Incomplete output; inspect original evidence");
+        if (result.truncated || result.cancelled || result.timed_out || result.aborted || result.signal ||
+            (status != null && status !== (exit_code == null ? "RUNNING" : "TERMINAL")) ||
+            invalidCount(session) || invalidCount(tokens) ||
+            (session_id != null && exit_code != null))
+          throw Error("Unexpected tool observation");
+        if (truncated || tokens > limit || /Warning: truncated output|\u2026\d+ tokens truncated\u2026/.test(chunk))
+          throw Error("Incomplete output; inspect original evidence");
       }
-      if (onProgress && result.output) {
-        try { await onProgress(result.output); }
-        catch (error) { progressError = String(error); }
+      if (onProgress && chunk) {
+        try { await onProgress(chunk); }
+        catch (error) { progressError = errorText(error); }
       }
-      if (result.exit_code !== undefined && result.exit_code !== null) {
-        if (!Number.isInteger(result.exit_code)) throw new Error("Invalid terminal exit code");
-        return {status: "TERMINAL", exit_code: result.exit_code, output,
-          truncated, observations, progress_error: progressError, semantic_done: false};
+      if (exit_code != null) {
+        if (!Number.isInteger(exit_code)) throw Error("Invalid terminal exit code");
+        return {...state(), status: "TERMINAL", exit_code, progress_error: progressError};
       }
-      if (!Number.isInteger(result.session_id)) throw new Error("Missing owned session; liveness UNKNOWN");
-      if (signal?.aborted || progressError) {
-        // No guessed PID, thread resume, new command or process-wide kill.
-        return {status: "INTERVENTION_REQUIRED", reason: progressError ?? "cancellation requested",
-          session_id: session, output, truncated, observations, semantic_done: false,
-          recovery: "use the operation's exact durable cancellation request; reconcile original tool session"};
-      }
+      if (!Number.isInteger(session_id)) throw Error("Missing owned session; liveness UNKNOWN");
+      if (signal?.aborted || progressError)
+        return {...state(), status: "INTERVENTION_REQUIRED", reason: progressError ?? "cancellation requested",
+          session_id, recovery: "use exact durable cancel; reconcile original session"};
       limit = args.max_output_tokens ?? 1000;
-      result = await tools.write_stdin({session_id: session, chars: "",
-        yield_time_ms: 300000, max_output_tokens: limit});
+      result = await tools.write_stdin({session_id, chars: "", yield_time_ms: 300000, max_output_tokens: limit});
     }
   } catch (error) {
-    return {status: "UNKNOWN", reason: String(error), session_id: session,
-      output, truncated, observations, semantic_done: false,
-      recovery: "inspect durable receipt; reconcile original tool session manually"};
+    return {...state(), status: "UNKNOWN", reason: errorText(error), session_id: session,
+      recovery: "inspect durable receipt; reconcile original session"};
   }
 }
-// Selection is operational metadata, never task/actor authority. Only a fresh
-// exec result establishes this helper's session; there is no attach-by-ID API.
+
+function errorText(error) {
+  try { return String(error) || "Unknown error"; } catch { return "Unknown error"; }
+}
+
 async function observeOwnedCommand(tools, args, options = {}) {
-  const selected = options.expectedLong === true && options.finite === true &&
-    options.noninteractive === true && args.tty !== true &&
-    typeof tools.write_stdin === "function";
-  if (!selected) {
-    // Preserve native interaction and permissions. Never retry an uncertain start.
-    return {mode: "NATIVE", observation: await tools.exec_command(args), semantic_done: false};
-  }
-  return {mode: "OWNED_WAIT", ...await waitOwnedCommand(tools, args, options)};
+  if (options.expectedLong === true && options.finite === true &&
+      options.noninteractive === true && args.tty !== true && typeof tools.write_stdin === "function")
+    return {mode: "OWNED_WAIT", ...await waitOwnedCommand(tools, args, options)};
+  return {mode: "NATIVE", observation: await tools.exec_command(args), semantic_done: false};
 }
+
 function wholeOutput(expect) {
   if (typeof expect === "string") return value => value === expect;
-  if (!(expect instanceof RegExp)) throw Error("Need an exact string or RegExp expect");
+  if (!(expect instanceof RegExp)) throw Error("Expected string or RegExp");
   const pattern = new RegExp("^(?:" + expect.source + ")(?![\\s\\S])", expect.flags);
   return value => pattern.exec(value)?.index === 0;
 }
-// Each step is a pre-authorized finite noninteractive command. Dependencies
-// stop on the first failure. Only independent checks may report known defects.
-async function runOwnedChecks(tools, checks, {signal, maxBufferedChars, independent = false} = {}) {
-  if (!Array.isArray(checks) || !checks.length || typeof tools.exec_command !== "function" ||
-      typeof tools.write_stdin !== "function") throw Error("Need checks and native wait tools");
+
+function requireTools(tools) {
+  if (typeof tools.exec_command !== "function" || typeof tools.write_stdin !== "function")
+    throw Error("Need native wait tools");
+}
+
+function command(args) {
+  if (typeof args.cmd !== "string" || !args.cmd.trim() || args.tty)
+    throw Error("Need a noninteractive cmd");
+  return args;
+}
+
+async function runStep(tools, args, {signal, maxBufferedChars}, evidence) {
+  const trace = [];
+  evidence.push(trace);
+  const {status, exit_code, observations, output = "", reason, session_id, recovery} =
+    await waitOwnedCommand(tools, args, {signal, maxBufferedChars}, trace);
+  const row = {status, exit_code, observations, session_id, reason, recovery};
+  if (signal?.aborted) row.reason ??= "Cancellation requested";
+  return {output, row};
+}
+
+async function runOwnedChecks(tools, checks, options = {}) {
+  const independent = options.independent === true;
+  requireTools(tools);
+  if (!Array.isArray(checks) || !checks.length) throw Error("Need checks");
   const plan = Array.from(checks, ({expect, exception, ...args}) => {
-    if (typeof args.cmd !== "string" || !args.cmd.trim() || args.tty)
-      throw Error("Need a noninteractive cmd");
-    const step = {args, matches: wholeOutput(expect)};
-    if (exception !== undefined) {
-      const code = exception?.exit_code;
-      if (independent !== true || !Number.isSafeInteger(code) || code <= 0)
-        throw Error("Only independent checks may declare a specific positive exception exit_code");
-      const matches = wholeOutput(exception.expect);
-      if (matches("")) throw Error("Need a specific, nonempty exception output");
-      step.isException = (exit, value) => exit === code && value.trim() && matches(value);
-    }
+    const step = {args: command(args), matches: wholeOutput(expect)};
+    if (exception === undefined) return step;
+    const code = exception?.exit_code;
+    if (!independent || !Number.isSafeInteger(code) || code <= 0)
+      throw Error("Exception requires independent checks and positive exit_code");
+    const matches = wholeOutput(exception.expect);
+    if (matches("")) throw Error("Need nonempty exception output");
+    step.isException = (exit, value) => exit === code && value.trim() && matches(value);
     return step;
   });
   const summary = {steps: [], semantic_done: false};
   const evidence = [];
-  const exceptions = [];
-  for (const {args, matches, isException} of plan) {
-    const trace = [];
-    evidence.push(trace);
-    const {status, exit_code, observations, output = "", reason, session_id, recovery} =
-      await waitOwnedCommand(tools, args, {signal, maxBufferedChars}, trace);
-    const row = {status, exit_code, observations, session_id, reason, recovery};
+  const report = {matched: 0, planned: plan.length, semantic_done: false};
+  if (independent) report.exceptions = [];
+  for (const [index, {args, matches, isException}] of plan.entries()) {
+    const {output, row} = await runStep(tools, args, options, evidence);
+    const {exit_code} = row;
+    const chars = output.length;
     summary.steps.push(row);
-    if (output.length <= 256) row.output = output;
-    else Object.assign(row, {chars: output.length, tail: output.slice(-256)});
-    const index = evidence.length - 1;
-    if (status === "TERMINAL" && !signal?.aborted) {
+    if (chars <= 256) row.output = output;
+    else Object.assign(row, {chars, tail: output.slice(-256)});
+    if (row.status === "TERMINAL" && !row.reason) {
       if (exit_code === 0 && matches(output)) {
         row.matched = true;
+        report.matched++;
         continue;
       }
       if (isException?.(exit_code, output) && !matches(output)) {
-        // Keep early diagnostics visible even when a tool ends with boilerplate.
-        const preview = output.length <= 512 ? {output} :
-          {chars: output.length, head: output.slice(0, 256), tail: row.tail};
-        exceptions.push({index, exit_code, ...preview});
+        const preview = chars <= 512 ? {output} :
+          {chars, head: output.slice(0, 256), tail: row.tail};
+        report.exceptions.push({index, exit_code, ...preview});
         continue;
       }
     }
-    row.reason ??= exit_code !== 0 && !(independent && signal?.aborted) ? "Nonzero exit" :
-      signal?.aborted ? "Cancellation requested" : "Unexpected output; review evidence";
-    summary.stopped_at = index;
+    row.reason ??= exit_code ? "Nonzero exit" : "Unexpected output; review evidence";
+    summary.stopped_at = report.stopped_at = index;
+    report.observation = row;
     break;
   }
-  const stopped = summary.stopped_at;
-  const report = {matched: (stopped ?? evidence.length) - exceptions.length, planned: plan.length,
-    ...(independent === true ? {exceptions} : {}),
-    ...(stopped === undefined ? {} : {stopped_at: stopped, observation: summary.steps[stopped]}),
-    semantic_done: false};
-  // The native isolate can keep the original tool returns across calls.
-  // No store (or a full one)? Give the caller the evidence directly.
-  if (typeof store === "function" && typeof load === "function") {
-    const key = "checks-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-    try {
-      store(key, evidence);
-      return {...report, evidence_key: key};
-    } catch { /* preserve all observations without retrying any command */ }
-  }
-  return independent === true ? {...report, evidence} : {summary, evidence};
+  return withEvidence(report, evidence, independent ? report : {summary});
 }
-if (typeof module !== "undefined") module.exports = {waitOwnedCommand, observeOwnedCommand, runOwnedChecks};
+
+function sameData(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+      Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  const keys = Reflect.ownKeys(a);
+  return keys.length === Reflect.ownKeys(b).length &&
+    keys.every(k => Object.hasOwn(b, k) && sameData(a[k], b[k]));
+}
+
+function withEvidence(report, evidence, inline = report) {
+  try {
+    if (typeof store === "function" && typeof load === "function") {
+      const key = "checks-" + Date.now() + "-" + Math.random();
+      store(key, JSON.parse(JSON.stringify(evidence)));
+      if (sameData(evidence, load(key))) return {...report, evidence_key: key};
+    }
+  } catch { /* return originals inline */ }
+  return {...inline, evidence};
+}
+
+async function runOwnedSteps(tools, program, options = {}) {
+  const evidence = [];
+  const report = fields => withEvidence({steps: evidence.length, semantic_done: false, ...fields}, evidence);
+  try {
+    requireTools(tools);
+    if (Object.prototype.toString.call(program) !== "[object GeneratorFunction]")
+      throw Error("Need a synchronous generator function");
+    const steps = program();
+    let output;
+    while (!options.signal?.aborted) {
+      const {done, value} = steps.next(output);
+      if (options.signal?.aborted) break;
+      if (done) return report({status: "RETURNED", result: value});
+      const args = command(typeof value === "string" ? {cmd: value} : {...value});
+      const {row, output: next} = await runStep(tools, args, options, evidence);
+      if (row.status !== "TERMINAL" || row.exit_code !== 0 || row.reason) {
+        row.reason ??= "Nonzero exit";
+        return report({status: "STOPPED", failure: {stopped_at: evidence.length - 1, ...row}});
+      }
+      output = next;
+    }
+    throw Error("Cancellation requested");
+  } catch (error) {
+    return report({status: "STOPPED", failure: {reason: errorText(error)}});
+  }
+}
+
+if (typeof module !== "undefined")
+  module.exports = {waitOwnedCommand, observeOwnedCommand, runOwnedChecks, runOwnedSteps};

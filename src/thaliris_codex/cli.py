@@ -95,12 +95,17 @@ def _controller_evidence_output(root: Path, args: argparse.Namespace, out: dict)
         role = "controller"
     if role != "controller":
         return out
+    expected = getattr(args, "selected_task_id", None) or out.get("task_id")
     try:
+        if expected and core.selected_task(root) != expected:
+            return out  # A different task's evidence cannot explain this receipt.
         state = core._load_state(root)
-    except (ValueError, OSError, RuntimeError):
+        if expected and state.get("task_id") != expected:
+            return out
+        if "evidence" not in out and out.get("code") != TASK_REVISION_CONFLICT and state.get("evidence_continuity"):
+            out = {**out, "evidence": core.evidence_summary(state)}
+    except (ValueError, OSError, RuntimeError, KeyError, TypeError):
         return out if "evidence" in out or out.get("code") == TASK_REVISION_CONFLICT else {**out, "evidence": {"status": "UNKNOWN"}}
-    if "evidence" not in out and out.get("code") != TASK_REVISION_CONFLICT and state.get("evidence_continuity"):
-        out = {**out, "evidence": core.evidence_summary(state)}
     try:
         anchor = task_authority.read(root)
         lines = lifecycle.verification_lines(root, state, anchor["contract"] if anchor is not None else None)
@@ -168,6 +173,11 @@ def _ledger_input(args: argparse.Namespace) -> dict | None:
 def _ledger_write(root: Path, args: argparse.Namespace) -> dict:
     actor = codex_adapter.controller_actor(args.role)
     revision = args.base_revision
+    if args.command == "task-judge":
+        if args.usage and not args.close:
+            raise ValueError("task-judge --usage requires --close")
+        if args.close and not args.selected_task_id:
+            raise ValueError("pass --task-id <task> before task-judge --close")
     source = _ledger_input(args)
     grouped = args.command == "task-judge" and "groups" in source
     if grouped and not args.selected_task_id:
@@ -176,11 +186,22 @@ def _ledger_write(root: Path, args: argparse.Namespace) -> dict:
         if args.command == "task-update":
             out = task_update(root, actor, revision, source)
         elif args.command == "task-judge":
+            if args.close:
+                if core.selected_task(root) != args.selected_task_id:
+                    raise ThalirisError("TASK_IDENTITY_CONFLICT", "selected task changed before judgment")
+                codex_adapter.require_controller_owner(root, args.selected_task_id, args.controller_session_id_hash,
+                                                       "task-judge --close")
             if grouped:
                 from . import judgment_groups
                 source = judgment_groups.expand(root, revision, source)
             out = core.task_judge(root, actor, revision, source, compact_evidence=True,
                                   override_reason=args.override_reason)
+            if args.close and out.get("ok"):
+                # Core has committed. Keep this receipt even if the checkpoint
+                # or the separate close fails. Render current evidence only once.
+                receipt = {k: v for k, v in out.items() if k != "evidence"}
+                codex_adapter.checkpoint_committed(root, {"judgment": receipt})
+                return receipt
         elif args.command == "task-check":
             out = core.task_check(root, actor, revision, source, supersede=args.supersede)
         elif args.command == "task-promote":
@@ -196,6 +217,15 @@ def _ledger_write(root: Path, args: argparse.Namespace) -> dict:
         if out.get("ok"):
             task_authority.checkpoint(root)
         return out
+
+
+def _with_judgment(out: dict, judgment: dict) -> dict:
+    if judgment:
+        out["judgment"] = judgment
+        if not out.get("ok") and out.get("status") != "DONE":
+            out["recovery"] = ("Judgment recorded. Check task-status first. Retry only task-close if still needed. "
+                               + (out.get("recovery") or "")).rstrip()
+    return out
 
 
 def _write_utf8(text: str, *, newline: bool = True) -> None:
@@ -240,6 +270,12 @@ _INPUT_HELP = {
     "task-check": ('Controller-only: declare one check {"id","requirement_refs","command":[argv],"cwd","timeout_s","files":[...]} '
                    'or an atomic batch {"checks":[...]}; Core runs the argv without a shell'),
 }
+
+
+def _add_usage(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--usage", nargs="?", const=True, default=False, choices=("roles",), metavar="roles",
+                        help="read full native task history for tokens and credits, or use --usage roles for a compact breakdown")
+    parser.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
 
 
 def _parser(*, hook_only: bool = False) -> argparse.ArgumentParser:
@@ -396,7 +432,7 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("--base-revision", type=int, required=True)
     q.add_argument("--expected-authority-sha256", required=True)
     for name in ("task-update", "task-evidence-register", "task-judge", "task-check", "document-maintain"):
-        q = sub.add_parser(name, help=_INPUT_HELP.get(name))
+        q = sub.add_parser(name, help=_INPUT_HELP.get(name), allow_abbrev=name != "task-judge")
         q.add_argument("--role", required=True, choices=codex_adapter.role_choices())
         q.add_argument("--base-revision", required=True, type=int)
         if name == "document-maintain":
@@ -417,6 +453,10 @@ def _add_cli_commands(sub) -> None:
                 "and record your own task-observe before judging with the returned revision."
             )
             q.add_argument("--override-reason", help="recorded reason for judging satisfied while a declared check is not green")
+            q.add_argument("--close", action="store_true",
+                           help="with explicit --task-id, separately attempt task-close after judgment. "
+                                "Judgment persists on refusal. Overrides apply only to judgment. Required for --usage.")
+            _add_usage(q)
         if name == "task-check":
             q.add_argument("--supersede", action="store_true",
                            help="re-declare an existing check id, accepting its current command and file content")
@@ -459,12 +499,10 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("--request-id")
     q.add_argument("--case-id")
     q = sub.add_parser("task-recovery", help="retrieve the owning Controller's Inbox or capacity continuation")
-    q.add_argument("--usage", nargs="?", const=True, default=False, choices=("roles",), metavar="roles",
-                   help="read native token and standard-credit totals, or use --usage roles for a compact breakdown")
+    _add_usage(q)
     q.add_argument("--inbox-ref", help="exact Inbox receipt digest")
     q.add_argument("--predecessor", action="store_true", help="select the linked predecessor snapshot")
     q.add_argument("--task-id", help=argparse.SUPPRESS)
-    q.add_argument("--controller-session-id-hash", help=argparse.SUPPRESS)
     q = sub.add_parser("task-verify", help="run one declared check and record its result (Controller, or a bound child as its handoff producer)",
                        description=lifecycle.EVIDENCE_INVOCATION)
     q.add_argument("--role", choices=codex_adapter.role_choices(), help="optional when native producer identity is supplied by the Hook")
@@ -494,7 +532,8 @@ def _add_cli_commands(sub) -> None:
     q.add_argument("--producer-role", choices=codex_adapter.role_choices())
     q.add_argument("--source-ref", action="append", default=[])
     q.add_argument("--supersedes", action="append", default=[])
-    q = sub.add_parser("task-close")
+    q = sub.add_parser("task-close", allow_abbrev=False, help="close at the specified revision, optionally with --usage [roles]")
+    _add_usage(q)
     q.add_argument("--base-revision", required=True, type=int)
     q.add_argument("--override-reason", help="recorded reason for closing while a declared check is not green")
     q = sub.add_parser(
@@ -579,6 +618,7 @@ def main(argv: list[str] | None = None) -> int:
     args = None
     root = None
     attach_evidence = False
+    judgment = {}
     try:
         args = _parser(hook_only=hook_only).parse_args(argv)
         if args.command == "runtime-check":
@@ -803,6 +843,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "task-mode": out = task_authority.switch_mode(root, args.expected_authority_sha256, args.base_revision, args.mode, args.human_instruction)
         elif args.command in _LEDGER_WRITES:
             out = _ledger_write(root, args)
+            if args.command == "task-judge" and args.close and out.get("ok"):
+                judgment = out
+                out = codex_adapter.task_close(root, judgment["revision"], expected_task_id=args.selected_task_id,
+                                               controller_session_id_hash=args.controller_session_id_hash, usage=args.usage)
         elif args.command == "task-evidence-register":
             with _input_path(args.json, args.input) as source:
                 out = codex_adapter.task_evidence_register(root, args.role, args.base_revision, source, args.controller_session_id_hash)
@@ -852,15 +896,21 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "task-status": out = _task_status(root, suppress_protocol_notice=args.suppress_protocol_notice, evidence_offset=args.evidence_offset, view=args.view, since_revision=args.since_revision)
         elif args.command == "task-get": out = task_get(root, args.id)
         elif args.command == "artifact-get": out = artifact_get(root, args.id)
-        elif args.command == "task-close": out = codex_adapter.task_close(root, args.base_revision, override_reason=args.override_reason)
+        elif args.command == "task-close":
+            out = codex_adapter.task_close(root, args.base_revision, override_reason=args.override_reason,
+                                           expected_task_id=selected if args.usage else None,
+                                           controller_session_id_hash=args.controller_session_id_hash, usage=args.usage)
         elif args.command == "rollback": out = rollback(root, args.backup)
         elif args.command == "uninstall": out = codex_adapter.uninstall(root)
         else: out = {"ok": True, "version": __version__}
-        if args.command == "task-close" and out.get("ok"):
-            line = project_identity.offer(root, _identity_session_key(root, args))
-            if line:
-                out = {**out, "identity_offer": line}
-        out = _controller_evidence_output(root, args, out)
+        if (args.command == "task-close" or judgment) and out.get("ok"):
+            try:
+                line = project_identity.offer(root, _identity_session_key(root, args))
+                if line:
+                    out["identity_offer"] = line
+            except Exception:  # Suggestions are optional after a committed close.
+                out["identity_offer_status"] = "UNKNOWN"
+        out = _controller_evidence_output(root, args, _with_judgment(out, judgment))
         if args.command == "codex-bootstrap":
             out = codex_bootstrap.ordered_response(out)
         if args.command == "codex-bootstrap" or (args.command == "task-status" and args.view == "judge"):
@@ -870,7 +920,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(out, sort_keys=True, indent=2 if args.pretty else None, separators=None if args.pretty else (",", ":")))
         return 0 if out.get("ok", False) else 3
     except TaskStateSchemaIncompatible as exc:
-        result = codex_adapter.task_state_schema_error(root, exc)
+        result = _with_judgment(codex_adapter.task_state_schema_error(root, exc), judgment)
         if args is not None and args.command == "codex-bootstrap":
             result.update(codex_bootstrap.controller_guidance_fields(args.controller_guidance_sha256))
             result = codex_bootstrap.ordered_response(result)
@@ -884,7 +934,7 @@ def main(argv: list[str] | None = None) -> int:
             diagnostics.failure("dispatch")
             print(json.dumps({"ok": False, "error": "HOOK_DISPATCH_FAILED"}, separators=(",", ":")))
             return 2
-        result = error_envelope(exc)
+        result = _with_judgment(error_envelope(exc), judgment)
         if attach_evidence and args is not None and root is not None:
             result = _controller_evidence_output(root, args, result)
         if bootstrap_requested or (args is not None and args.command == "codex-bootstrap"):

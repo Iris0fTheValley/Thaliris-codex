@@ -147,7 +147,7 @@ _OWNED_COMMANDS = (
 )
 
 _LOCAL_CHECKS = (
-    " Batch finite noninteractive checks and waits via a native loop or runOwnedChecks for retained evidence. "
+    " Batch finite noninteractive work with native loops, runOwnedChecks or runOwnedSteps for branches. "
     "Stop on surprises and inspect originals. Reuse valid results without losing coverage."
 )
 
